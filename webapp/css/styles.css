@@ -4370,7 +4370,15 @@ tr.qrc-sel td { background: #fff1f1; }
 }
 
 /* ===== 🎯 Indicadores de Gestión Humana (sql/220) ===== */
-.ghi-card { max-width: 1240px; height: 94vh; max-height: 94vh; }
+/* 🎯 es una PÁGINA (no una ventana): mientras está abierta la app se ajusta al alto de la ventana, como el mapa
+   (.app.view-map), y así el título y las pestañas quedan fijos y baja solo el contenido */
+.app:has(#ghi-view:not([hidden])) { height: 100%; }
+.app:has(#ghi-view:not([hidden])) .main { overflow: hidden; }
+.ghi-vista .ghi-top { margin-bottom: 0; }
+.ghi-vista .ghi-top h2 { margin: 0; }
+.ghi-top-sub { color: var(--muted); font-size: 13px; }
+.ghi-vista .ghi-pest { padding: 8px 0 0; background: none; }
+.ghi-vista .ghi-body { padding: 14px 2px 24px; }
 .ghi-pest { display: flex; gap: 4px; padding: 8px 16px 0; border-bottom: 1px solid var(--border); background: #fafbfd; overflow-x: auto; flex: none; }
 .ghi-tab { border: 0; background: none; padding: 9px 12px; border-radius: 10px 10px 0 0; font-weight: 600; font-size: 13.5px; color: #52514e; white-space: nowrap; }
 .ghi-tab.on { background: var(--surface); color: var(--text); box-shadow: 0 -2px 0 var(--primary) inset; }
@@ -4553,6 +4561,15 @@ span.ghi-rep { font-size: 11px; }
 .ghi-comp-t thead th:not(:first-child) { text-align: right; }
 .ghi-comp-t thead th.ghi-tot { white-space: nowrap; }
 .ghi-comp-t td .ghi-rep { display: inline; margin-left: 4px; }
+/* 📝 notas por mes: arriba junto al número (ámbar si falta, azul si ya hay) y la marca en la tabla y la gráfica */
+.ghi-nota-top { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid #fde68a; background: #fffbeb; border-radius: 12px; font-size: 13px; }
+.ghi-nota-top.con { border-color: #cfe3fb; background: #f3f8ff; }
+.ghi-nota-ico { font-size: 18px; line-height: 1.2; }
+.ghi-nota-tx { flex: 1; min-width: 0; }
+.ghi-nota-tx p { margin: 3px 0; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
+.ghi-nota-tx small { color: var(--muted); }
+.ghi-nota-m { margin-left: 2px; font-size: 10px; }
+.ghi-g-nota { fill: #1c1c1c; }
 @media (max-width: 720px) {
   .ghi-tabla { width: max-content; min-width: 100%; }
   .ghc-act, .ghc-act-h { min-width: 170px; }
@@ -4561,9 +4578,13 @@ span.ghi-rep { font-size: 11px; }
   .ghc-anio-l { min-width: 150px; }
   .ghc-sub { font-size: 11.5px; }
   .ghi-afi .ghi-hb { grid-template-columns: minmax(0, 1fr) 80px; }
-  #ghi-modal { padding: 0; }
-  .ghi-card { height: 100vh; max-height: 100vh; border-radius: 0; }
-  .ghi-body { padding: 12px 12px 18px; }
+  .ghi-vista .ghi-body { padding: 10px 0 18px; }
+  .ghi-top-sub { display: none; }
+  .ghi-vista .ghi-top { gap: 8px; }
+  .ghi-vista .ghi-top h2 { flex-basis: 100%; font-size: 18px; }
+  .ghi-vista .ghi-top .btn { padding: 6px 12px; font-size: 13.5px; }
+  .ghi-nota-top { flex-wrap: wrap; }
+  .ghi-nota-top .btn { width: 100%; }
   .ghi-kpi-h { grid-column: 1 / -1; }
   .ghi-inds { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
   .ghi-ind { white-space: nowrap; flex: none; }
