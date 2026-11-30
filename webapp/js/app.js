@@ -21154,9 +21154,11 @@ async function ghiPintarInd() {
     + ghiGraficaHtml(filas, indDef.k, tp, hasta, ficha, prin)
     + ghiTablaHtml(filas, d, indDef.k, tp, hasta, ficha, prin)
     + ((indDef.k === 'TIPO_RETIRO' || indDef.k === 'MOTIVO_RETIRO') ? ghiRepartoHtml(filas, hasta) : '')
+    + ghiCompSec('Trayendo los otros años para compararlos…')
     + (indDef.k === 'INGRESO_APL' ? `<section class="ghi-hbars ghi-afi" data-ghi-afi-sec><h4 class="ghi-h4">🚌 Conductores activos por afiliado</h4>
         <p class="ghi-intro">Contando la planta de ${GHI_MESES_L[m]}…</p></section>` : '')
     + ghiAnalisisHtml(d, indDef, tp, h);
+  ghiCompPintar();
   if (indDef.k === 'INGRESO_APL') ghiAfiPintar();
 }
 function ghiFichaHtml(ficha, tp) {
@@ -21288,6 +21290,184 @@ function ghiRepartoHtml(filas, hasta) {
         aria-label="${esc(`${x.f.l}: ${x.t} en el año`)}"><i style="width:${Math.max(2, (x.t * 100) / max)}%"></i></button>
       <b>${ghiN(x.t)} <small>${ghiN(ghiPct(x.t, tot))} %</small></b><small class="ghi-hb-m">${GHI_MESES[_ghi.mes]}: ${ghiN(x.m)}</small></div>`).join('')}
     <div class="ghi-tip" hidden></div></section>`;
+}
+// 📆 Comparativo por año (las gráficas «COMPARATIVO AÑO» del Power BI de GH). Cada año sale de ghiFilas sobre SU
+// gh_ind_datos: son los mismos números de la tabla de ese año. Las hojas de vida están en el ERP desde 2026 (la hoja de GH
+// de 2026): antes se usa lo que Gestión Humana reportó en su Excel, marcado «GH» y con rayas. El tipo y la causa del retiro
+// y los reintegros están completos desde 2025; ingresos, retiros y planta se comparan desde 2022.
+const GHI_COMP_DESDE = { HV_VINCULADAS: 2025, HV_NEGADAS: 2025, INGRESO_APL: 2022, TIPO_RETIRO: 2025, MOTIVO_RETIRO: 2025, ROTACION: 2022, REINTEGROS: 2025 };
+const GHI_HV_ERP_DESDE = 2026;
+// 'periodo' = enero hasta el último mes cerrado en todos los años (comparación justa); 'anio' = cada año completo
+function ghiCompModo(h) { return h.mes === 0 ? 'anio' : (_ghi.compModo || 'periodo'); }
+function ghiCompHasta(anio, h, modo) { return modo === 'periodo' ? h.mes - 1 : (anio === h.anio ? h.mes : 11); }
+// El valor de un renglón en un año: v = total del periodo, p = % sobre su base, gh = salió del Excel de GH, arr = mes a mes
+function ghiCompValor(ind, k, anio, d, tp, filas, hy, cat) {
+  const f = filas.find((x) => x.k === k);
+  if (ind.startsWith('HV_') && k !== 'vinculadas' && anio < GHI_HV_ERP_DESDE) {
+    const r = f && f.rep ? ((((d.reportado || {})[ind] || {})[tp] || {})[f.rep]) : null;
+    const xs = Array.isArray(r) ? r.slice(0, hy + 1).filter((x) => x != null && x !== '') : [];
+    return { v: xs.length ? xs.reduce((s, x) => s + Number(x), 0) : null, p: null, gh: true, arr: Array.isArray(r) ? r : null, f };
+  }
+  if (!f) return { v: cat ? 0 : null, p: null, gh: false, arr: null, f: null };
+  const v = ghiTot(f, hy);
+  // en los indicadores de hojas de vida el % va sobre las hojas del mes: sin registro (antes de 2026) no hay sobre qué
+  const p = f.base && f.tot !== 'ultimo' && v != null && !(ind.startsWith('HV_') && anio < GHI_HV_ERP_DESDE) ? ghiPct(v, ghiTotBase(f, hy)) : null;
+  return { v, p, gh: false, arr: f.arr, f };
+}
+function ghiCompSec(txt) {
+  return `<section class="ghi-hbars ghi-comp" data-ghi-comp-sec><h4 class="ghi-h4">📆 Comparativo por año</h4><p class="ghi-intro">${esc(txt)}</p></section>`;
+}
+async function ghiCompPintar() {
+  const tok = (_ghi.compTok = (_ghi.compTok || 0) + 1);
+  const sec = () => (tok === _ghi.compTok ? ghiModal().querySelector('[data-ghi-comp-sec]') : null);
+  const h = ghiHoy(), ind = _ghi.ind, tp = _ghi.tipo;
+  const anios = [];
+  for (let y = Math.min(GHI_COMP_DESDE[ind] || h.anio - 1, _ghi.anio); y <= h.anio; y++) anios.push(y);
+  const datos = {};
+  await Promise.all(anios.map(async (y) => { try { datos[y] = await ghiDatos(y); } catch { /* ese año no se pudo traer: se salta */ } }));
+  const s = sec();
+  if (!s) return;
+  try {
+    s.outerHTML = ghiCompHtml(ind, tp, anios.filter((y) => datos[y]), datos, h);
+  } catch (e) {
+    s.outerHTML = ghiCompSec('No se pudo armar el comparativo: ' + (e.message || e));
+  }
+}
+function ghiCompHtml(ind, tp, anios, datos, h) {
+  if (!anios.length) return ghiCompSec('No se pudieron traer los otros años.');
+  const modo = ghiCompModo(h);
+  const sel = anios.includes(_ghi.anio) ? _ghi.anio : anios[anios.length - 1];
+  const ant = anios.includes(sel - 1) ? sel - 1 : null;
+  const hy = (y) => ghiCompHasta(y, h, modo);
+  const filasDe = {}, filasTodo = {};
+  anios.forEach((y) => { filasDe[y] = ghiFilas(ind, datos[y], tp, hy(y)); filasTodo[y] = ghiFilas(ind, datos[y], tp, y === h.anio ? h.mes : 11); });
+  // los renglones: los del año elegido en su orden y, al final, los que solo existan en otros años
+  const keys = [], def = {};
+  [sel, ...anios].forEach((y) => filasDe[y].forEach((f) => { if (!def[f.k]) { keys.push(f.k); def[f.k] = f; } }));
+  const ficha = (datos[sel].fichas || []).find((f) => f.codigo === ind);
+  const prinK = (ficha && def[ficha.principal] ? ficha.principal : null) || keys.find((k) => def[k].fuerte) || keys[0];
+  const val = {}, valTodo = {};
+  keys.forEach((k) => {
+    val[k] = {}; valTodo[k] = {};
+    anios.forEach((y) => {
+      val[k][y] = ghiCompValor(ind, k, y, datos[y], tp, filasDe[y], hy(y), def[k].cat);
+      valTodo[k][y] = ghiCompValor(ind, k, y, datos[y], tp, filasTodo[y], y === h.anio ? h.mes : 11, def[k].cat);
+    });
+  });
+  const prin = def[prinK];
+  const per = modo === 'periodo'
+    ? `enero a ${GHI_MESES_L[h.mes - 1].toLowerCase()} de cada año (los meses ya cerrados)`
+    : `cada año completo (${h.anio} va hasta ${GHI_MESES_L[h.mes].toLowerCase()}, en curso)`;
+  const seg = h.mes === 0 ? '' : `<div class="ghi-seg" role="group" aria-label="Periodo que se compara">${[['periodo', `Enero a ${GHI_MESES_L[h.mes - 1].toLowerCase()}`], ['anio', 'Año completo']]
+    .map(([k, t]) => `<button type="button" class="${modo === k ? 'on' : ''}" data-ghi-comp-modo="${k}" aria-pressed="${modo === k}">${esc(t)}</button>`).join('')}</div>`;
+  const conDato = anios.filter((y) => val[prinK][y].v != null);
+  const cab = `<div class="ghi-afi-top"><h4 class="ghi-h4">📆 Comparativo por año <small>${GHI_IND.find((x) => x.k === ind)?.sinTipo ? '' : `${tp === 'CONDUCTOR' ? 'conductores' : 'administrativos'} · `}${esc(per)}</small></h4>${seg}</div>`;
+  if (conDato.length < 2) {
+    const desde = ind.startsWith('HV_') ? `Las hojas de vida están en el ERP desde ${GHI_HV_ERP_DESDE}${conDato.length ? ' y Gestión Humana no reportó este dato de los años anteriores en su Excel' : ''}`
+      : `Este dato está completo en el ERP desde ${GHI_COMP_DESDE[ind] || anios[0]}`;
+    return `<section class="ghi-hbars ghi-comp" data-ghi-comp-sec>${cab}<p class="ghi-intro">${esc(desde)}: para comparar hace falta al menos otro año con datos.</p></section>`;
+  }
+  // cuánto cambió el año elegido frente al anterior
+  let cambio = '';
+  const vS = val[prinK][sel].v, vA = ant != null ? val[prinK][ant].v : null;
+  if (vS != null && vA != null) {
+    const dif = Number(vS) - Number(vA);
+    const txt = prin.fmt === 'pct' ? `${dif > 0 ? '+' : ''}${ghiN(dif)} puntos` : `${dif > 0 ? '+' : ''}${ghiN(dif)}${Number(vA) ? ` (${dif > 0 ? '+' : ''}${ghiN(ghiPct(dif, vA))} %)` : ''}`;
+    cambio = `<p class="ghi-intro"><b>${esc(prin.l)}</b>: ${ghiFmt(prin, vS)} en ${sel} frente a ${ghiFmt(prin, vA)} en ${ant} → <b>${esc(txt)}</b>.${val[prinK][ant].gh ? ' El de ' + ant + ' es lo que reportó Gestión Humana en su Excel.' : ''}</p>`;
+  }
+  return `<section class="ghi-hbars ghi-comp" data-ghi-comp-sec>${cab}${cambio}
+    ${ghiCompAniosSvg(prin, anios, val[prinK], valTodo[prinK], sel, modo, h)}
+    ${ant != null ? ghiCompMesesSvg(prin, sel, ant, val[prinK], h) : ''}
+    ${ghiCompTablaHtml(keys, def, anios, val, sel, ant, prinK)}
+    <p class="ghi-pie">Toca un año para abrirlo arriba.${anios.some((y) => keys.some((k) => val[k][y].gh)) ? ' Con rayas y <span class="ghi-rep">GH</span>: antes de que el ERP tuviera las hojas de vida, lo que Gestión Humana reportó en su Excel.' : ''}</p></section>`;
+}
+function ghiCompAncho() { return Math.max(320, Math.min(1180, (($('ghi-modal') && $('ghi-modal').querySelector('.ghi-body').clientWidth) || 760) - 62)); }
+const GHI_COMP_RAYAS = (id, c) => `<defs><pattern id="${id}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">`
+  + `<rect width="6" height="6" fill="#fff"/><rect width="3" height="6" fill="${c}"/></pattern></defs>`;
+// Un total por año, una barra por año (todas del mismo color; el año elegido con la etiqueta en negrilla)
+function ghiCompAniosSvg(prin, anios, vals, valsTodo, sel, modo, h) {
+  const W = Math.min(ghiCompAncho(), 160 + anios.length * 120), H = 190, pl = 42, pr = 12, pt = 22, pb = 26;
+  let max = Math.max(1, ...anios.map((y) => Number(vals[y].v) || 0));
+  const paso = ghiPaso(max);
+  max = Math.ceil(max / paso) * paso;
+  const yv = (v) => pt + (H - pt - pb) * (1 - v / max);
+  const band = (W - pl - pr) / anios.length, bw = Math.min(56, band * 0.5);
+  const suf = prin.fmt === 'pct' ? ' %' : '';
+  let g = GHI_COMP_RAYAS('ghi-comp-rayas', GHI_C1), hits = '';
+  for (let t = 0; t <= max + 1e-9; t += paso) {
+    g += `<line x1="${pl}" x2="${W - pr}" y1="${yv(t)}" y2="${yv(t)}" class="ghi-g-grid"/><text x="${pl - 6}" y="${yv(t) + 4}" class="ghi-g-ax" text-anchor="end">${ghiN(t)}${suf}</text>`;
+  }
+  anios.forEach((y, i) => {
+    const cx = pl + band * i + band / 2, x = vals[y];
+    g += `<text x="${cx}" y="${H - 8}" class="ghi-g-ax${y === sel ? ' sel' : ''}" text-anchor="middle">${y}${y === h.anio && modo === 'anio' ? '*' : ''}</text>`;
+    if (x.v != null && Number(x.v) > 0) {
+      const v = Number(x.v);
+      g += `<path d="${ghiBarra(cx - bw / 2, yv(v), bw, yv(0) - yv(v))}" fill="${x.gh ? 'url(#ghi-comp-rayas)' : GHI_C1}"${x.gh ? ` stroke="${GHI_C1}" stroke-width="1"` : ''}/>`;
+    }
+    if (x.v != null) g += `<text x="${cx}" y="${yv(Number(x.v) || 0) - 6}" class="ghi-g-lab" text-anchor="middle">${ghiFmt(prin, x.v)}</text>`;
+    const todo = valsTodo[y];
+    const tip = `${y}: ${prin.l} ${x.v == null ? 'sin dato' : ghiFmt(prin, x.v)}${modo === 'periodo' && todo.v != null && y < h.anio ? ` · todo el año ${ghiFmt(prin, todo.v)}` : ''}${x.gh ? ' · según el Excel de GH' : ''}`;
+    hits += `<rect x="${pl + band * i}" y="${pt}" width="${band}" height="${H - pt - pb}" class="ghi-g-hit" data-tip="${esc(tip)}" data-ghi-comp-anio="${y}"/>`;
+  });
+  const t = `${prin.l}, total de cada año`;
+  return `<figure class="ghi-graf ghi-comp-g"><figcaption class="ghi-g-t">${esc(t)}${modo === 'anio' ? ` <small>* ${h.anio} va en curso</small>` : ''}</figcaption>
+    <svg viewBox="0 0 ${W} ${H}" style="max-width:${W}px" role="img" aria-label="${esc(t + ': ' + anios.map((y) => `${y} ${vals[y].v == null ? 'sin dato' : ghiFmt(prin, vals[y].v)}`).join(', '))}">${g}${hits}</svg><div class="ghi-tip" hidden></div></figure>`;
+}
+// Mes a mes: el año elegido (azul) junto al anterior (naranja)
+function ghiCompMesesSvg(prin, sel, ant, vals, h) {
+  const aS = vals[sel].arr, aA = vals[ant].arr;
+  if (!aS || !aA) return '';
+  const hasta = { [sel]: sel === h.anio ? h.mes : 11, [ant]: ant === h.anio ? h.mes : 11 };
+  const series = [{ y: ant, arr: aA, c: GHI_C2, gh: vals[ant].gh }, { y: sel, arr: aS, c: GHI_C1, gh: vals[sel].gh }];
+  const W = ghiCompAncho(), H = W < 560 ? 190 : 210, pl = 42, pr = 12, pt = 16, pb = 26;
+  let max = Math.max(1, ...series.flatMap((s) => s.arr.slice(0, hasta[s.y] + 1).map((x) => Number(x) || 0)));
+  const paso = ghiPaso(max);
+  max = Math.ceil(max / paso) * paso;
+  const yv = (v) => pt + (H - pt - pb) * (1 - v / max);
+  const band = (W - pl - pr) / 12, bw = Math.min(17, band * 0.34);
+  const suf = prin.fmt === 'pct' ? ' %' : '';
+  let g = GHI_COMP_RAYAS('ghi-comp-rayas2', GHI_C2), hits = '';
+  for (let t = 0; t <= max + 1e-9; t += paso) {
+    g += `<line x1="${pl}" x2="${W - pr}" y1="${yv(t)}" y2="${yv(t)}" class="ghi-g-grid"/><text x="${pl - 6}" y="${yv(t) + 4}" class="ghi-g-ax" text-anchor="end">${ghiN(t)}${suf}</text>`;
+  }
+  for (let i = 0; i < 12; i++) {
+    const cx = pl + band * i + band / 2;
+    g += `<text x="${cx}" y="${H - 8}" class="ghi-g-ax" text-anchor="middle">${band < 30 ? GHI_MESES[i][0] : GHI_MESES[i]}</text>`;
+    series.forEach((s, j) => {
+      if (i > hasta[s.y]) return;
+      const v = Number(s.arr[i]);
+      if (!(v > 0)) return;
+      const x = cx - (2 * bw + 2) / 2 + j * (bw + 2);
+      g += `<path d="${ghiBarra(x, yv(v), bw, yv(0) - yv(v))}" fill="${s.gh ? 'url(#ghi-comp-rayas2)' : s.c}"${s.gh ? ` stroke="${s.c}" stroke-width="1"` : ''}/>`;
+    });
+    const tip = `${GHI_MESES_L[i]}: ` + series.map((s) => `${s.y} ${i > hasta[s.y] || s.arr[i] == null ? '—' : ghiFmt(prin, s.arr[i])}`).join(' · ');
+    hits += `<rect x="${pl + band * i}" y="${pt}" width="${band}" height="${H - pt - pb}" class="ghi-g-hit ghi-comp-hit" data-tip="${esc(tip)}"/>`;
+  }
+  const t = `${prin.l}: ${sel} mes a mes junto a ${ant}`;
+  return `<figure class="ghi-graf ghi-comp-g"><figcaption class="ghi-g-t">${esc(t)}</figcaption>
+    <div class="ghi-ley">${series.map((s) => `<span><i style="background:${s.c}"></i>${s.y}${s.gh ? ' (Excel de GH)' : ''}</span>`).join('')}</div>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t)}">${g}${hits}</svg><div class="ghi-tip" hidden></div></figure>`;
+}
+// Todos los renglones del indicador, un año por columna, y el cambio del año elegido frente al anterior
+function ghiCompTablaHtml(keys, def, anios, val, sel, ant, prinK) {
+  const filas = keys.filter((k) => !def[k].cat || anios.some((y) => Number(val[k][y].v) > 0));
+  const celda = (k, y) => {
+    const x = val[k][y];
+    if (x.v == null) return `<td class="${y === sel ? 'sel' : ''}"><span class="ghi-n0">—</span></td>`;
+    return `<td class="${y === sel ? 'sel' : ''}"><span class="ghi-n0">${ghiFmt(def[k], x.v)}</span>${x.gh ? '<small class="ghi-rep">GH</small>' : ''}${x.p != null ? `<small class="ghi-p">${ghiN(x.p)} %</small>` : ''}</td>`;
+  };
+  const dif = (k) => {
+    if (ant == null) return '';
+    const a = val[k][ant].v, b = val[k][sel].v;
+    if (a == null || b == null) return '<td class="ghi-tot">—</td>';
+    const d = Number(b) - Number(a);
+    return `<td class="ghi-tot">${d > 0 ? '+' : ''}${def[k].fmt === 'pct' ? `${ghiN(d)} pts` : ghiFmt(def[k], d)}</td>`;
+  };
+  return `<div class="ghi-tabla-wrap"><table class="ghi-tabla ghi-comp-t"><thead><tr><th scope="col">Parámetro</th>
+      ${anios.map((y) => `<th scope="col" class="${y === sel ? 'sel' : ''}"><button type="button" data-ghi-comp-anio="${y}">${y}</button></th>`).join('')}
+      ${ant != null ? `<th scope="col" class="ghi-tot">${sel} vs ${ant}</th>` : ''}</tr></thead>
+    <tbody>${filas.map((k) => `<tr class="${k === prinK || def[k].fuerte ? 'ghi-fuerte' : ''}${def[k].sub ? ' ghi-sub' : ''}${def[k].alerta ? ' ghi-alerta' : ''}">
+      <th scope="row">${esc(def[k].l)}</th>${anios.map((y) => celda(k, y)).join('')}${dif(k)}</tr>`).join('')}</tbody></table></div>`;
 }
 // 🚌 Conductores activos por afiliado (la página «Conductor afiliado-APL» del Power BI de GH). Es la planta de
 // conductores al cierre del mes elegido — la MISMA cuenta del indicador (gh_ind_quienes 'planta'), así que las barras
@@ -21424,6 +21604,8 @@ async function ghiClick(e) {
   if ((x = b('[data-ghi-tipo]'))) { if (!x.disabled) { _ghi.tipo = x.dataset.ghiTipo; ghiIr('ind'); } return; }
   if ((x = b('[data-ghi-mes]'))) { _ghi.mes = Number(x.dataset.ghiMes); ghiPintarInd(); return; }
   if ((x = b('[data-ghi-q]'))) { const [fi, mi] = x.dataset.ghiQ.split(':'); ghiQuienes(_ghi.filas[Number(fi)], mi === 'all' ? null : Number(mi)); return; }
+  if ((x = b('[data-ghi-comp-anio]'))) { const y = Number(x.dataset.ghiCompAnio); if (y !== _ghi.anio) { _ghi.anio = y; _ghi.mes = null; ghiIr('ind'); } return; }
+  if ((x = b('[data-ghi-comp-modo]'))) { _ghi.compModo = x.dataset.ghiCompModo; ghiCompPintar(); return; }
   if ((x = b('[data-ghi-afi]'))) { ghiAfiQuienes(Number(x.dataset.ghiAfi)); return; }
   if (b('[data-ghi-afi-xls]')) { ghiAfiExcel(); return; }
   if (b('[data-ghi-xls]')) { ghiExcel(); return; }
@@ -27129,7 +27311,7 @@ async function cargarPerfilStats() {
   body.innerHTML = '<div class="loading">Leyendo el perfil sociodemográfico…</div>';
   // Se trae la identificación (id, cédula, nombre…) para poder mostrar QUIÉNES son en cada dato
   const COLS_P = 'id,cedula,nombre,codigo,celular,tipo,estado,sexo,fecha_nacimiento,fecha_ingreso,fecha_retiro,estado_civil,escolaridad,estrato,tipo_vivienda,'
-    + 'ciudad,personas_a_cargo,tiene_hijos,convive_pareja,eps,afp,arl,tipo_sangre,uso_lentes,tipo_contrato,cargo,area,salario,'
+    + 'ciudad,personas_a_cargo,tiene_hijos,convive_pareja,eps,afp,fondo_cesantias,arl,tipo_sangre,uso_lentes,tipo_contrato,cargo,area,salario,'
     + 'categoria_licencia,licencia_vencimiento,estado_restriccion,por_corregir,habeas_data_aceptado_en';
   const leerTodo = async (tabla, cols) => {
     const out = [];
@@ -27665,6 +27847,7 @@ function renderPerfilStats() {
     g = seccion('🩺 Salud y seguridad social');
     g.appendChild(pstBarras('EPS', pstContar(P, (p) => p.eps)));
     g.appendChild(pstBarras('Fondo de pensiones', pstContar(P, (p) => p.afp)));
+    g.appendChild(pstBarras('Fondo de cesantías', pstContar(P, (p) => p.fondo_cesantias, { orden: L.fondo_cesantias })));
     g.appendChild(pstBarras('Tipo de sangre', pstContar(P, (p) => p.tipo_sangre, { orden: L.tipo_sangre })));
     g.appendChild(pstBarras('Uso de lentes', pstContar(P, (p) => p.uso_lentes, { orden: L.si_no })));
   }

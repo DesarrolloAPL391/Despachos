@@ -4546,6 +4546,13 @@ span.ghi-rep { font-size: 11px; }
 .ghc-chip.no { background: #fdecec; color: #991b1b; }
 .ghc-chip.na { background: #f1f0ee; color: #78716c; }
 .ghf-form label.ghc-chk { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
+/* 📆 comparativo por año: dentro de su recuadro, las gráficas y la tabla sin borde doble */
+.ghi-comp .ghi-graf { border: 0; padding: 6px 0 0; margin: 0 0 6px; }
+.ghi-comp .ghi-tabla-wrap { margin-top: 6px; }
+.ghi-comp .ghi-afi-top .ghi-seg { margin: 6px 0; }
+.ghi-comp-t thead th:not(:first-child) { text-align: right; }
+.ghi-comp-t thead th.ghi-tot { white-space: nowrap; }
+.ghi-comp-t td .ghi-rep { display: inline; margin-left: 4px; }
 @media (max-width: 720px) {
   .ghi-tabla { width: max-content; min-width: 100%; }
   .ghc-act, .ghc-act-h { min-width: 170px; }

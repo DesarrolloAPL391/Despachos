@@ -10,7 +10,7 @@ export const TOMTOM_KEY = '465FQuidHJ1iGwmTWyGQJOkuXO1JF9MU';
 export const PAGE_SIZE = 50;
 
 // Versión visible del aplicativo (mantener igual al número de caché en sw.js)
-export const APP_VERSION = 'v388';
+export const APP_VERSION = 'v389';
 
 // Etiqueta para opciones de un FK (string = columna, función = formato libre)
 const labelVeh = (r) => `${r.numero ?? ''}${r.placa ? ' · ' + r.placa : ''}`;
@@ -257,6 +257,8 @@ export const PERFIL_LISTAS = {
   eps: ['SURA', 'SALUD TOTAL', 'NUEVA EPS', 'SAVIA SALUD', 'SANITAS', 'COOSALUD', 'COOMEVA', 'MEDIMÁS', 'COMPENSAR',
     'FAMISANAR', 'CAJACOPI', 'SANIDAD MILITAR', 'FAMILIAR DE COLOMBIA'],
   afp: ['PROTECCIÓN', 'PORVENIR', 'COLPENSIONES', 'COLFONDOS', 'SKANDIA', 'NO APLICA'],
+  // Colpensiones no maneja cesantías; el Fondo Nacional del Ahorro sí (sql/222)
+  fondo_cesantias: ['PORVENIR', 'PROTECCIÓN', 'COLFONDOS', 'SKANDIA', 'FONDO NACIONAL DEL AHORRO', 'NO APLICA'],
   sexo: ['MASCULINO', 'FEMENINO'],
   tipo_sangre: ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'],
   estado_civil: ['SOLTERO(A)', 'UNIÓN LIBRE', 'CASADO(A)', 'SEPARADO(A)', 'DIVORCIADO(A)', 'VIUDO(A)'],
@@ -589,6 +591,8 @@ const PERFIL_FIELDS = [
   { key: 'novedad_retiro', label: 'Novedad de retiro', type: 'text', section: 'Laboral' },
   { key: 'eps', label: 'EPS', type: 'enum', options: PL.eps, section: 'Seguridad social' },
   { key: 'afp', label: 'Fondo de pensiones (AFP)', type: 'enum', options: PL.afp, section: 'Seguridad social' },
+  { key: 'fondo_cesantias', label: 'Fondo de cesantías', type: 'enum', options: PL.fondo_cesantias, section: 'Seguridad social',
+    hint: 'Llega de la columna «FONDO DE CESANTIAS» de la hoja de personal (si viene vacía no borra) o del link de actualización.' },
   { key: 'arl', label: 'ARL', type: 'text', section: 'Seguridad social' },
   { key: 'categoria_licencia', label: 'Categoría de licencia', type: 'enum', options: PL.categoria_licencia, section: 'Licencia y restricción', hint: 'Aplica a conductores.' },
   { key: 'numero_licencia', label: 'Número de licencia', type: 'text', section: 'Licencia y restricción' },
