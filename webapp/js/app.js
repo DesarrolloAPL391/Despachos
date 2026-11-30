@@ -15729,8 +15729,8 @@ function thMapa() {
       { k: 'estadisticas', icon: '📊', l: 'Estadísticas del personal', e: 'si',
         que: 'Cumpleaños, rotación (ingresos y retiros), demografía, laboral y salarios, salud y seguridad social, familia, licencias y calidad de los datos.',
         donde: '👥 Talento humano → 📊 Estadísticas', quien: 'Gestión Humana', ver: isTalentoHumano, abrir: () => openPerfilStats('resumen') },
-      { k: 'por_afiliado', icon: '🚌', l: 'Conductores por afiliado', e: 'parte', id: 'nav-th-porafi',
-        que: 'Los ingresos con afiliado o directos con APL salen en 🎯 Indicadores de Gestión Humana; falta la cuenta de conductores activos por cada afiliado (página Afiliados del Power BI).',
+      { k: 'por_afiliado', icon: '🚌', l: 'Conductores por afiliado', e: 'si', id: 'nav-th-porafi',
+        que: 'Cuántos conductores activos tiene cada afiliado y cuántos son directos con APL, al cierre de cada mes, con la lista de quiénes son (la página Afiliados del Power BI); y los ingresos de cada mes con afiliado o directos.',
         donde: '👥 Talento humano → 🎯 Indicadores de Gestión Humana → Ingreso con afiliado o APL', quien: 'Gestión Humana',
         ver: isTalentoHumano, abrir: () => openGhInd('ind', 'INGRESO_APL') },
     ] },
@@ -21147,7 +21147,10 @@ async function ghiPintarInd() {
     + ghiGraficaHtml(filas, indDef.k, tp, hasta, ficha, prin)
     + ghiTablaHtml(filas, d, indDef.k, tp, hasta, ficha, prin)
     + ((indDef.k === 'TIPO_RETIRO' || indDef.k === 'MOTIVO_RETIRO') ? ghiRepartoHtml(filas, hasta) : '')
+    + (indDef.k === 'INGRESO_APL' ? `<section class="ghi-hbars ghi-afi" data-ghi-afi-sec><h4 class="ghi-h4">🚌 Conductores activos por afiliado</h4>
+        <p class="ghi-intro">Contando la planta de ${GHI_MESES_L[m]}…</p></section>` : '')
     + ghiAnalisisHtml(d, indDef, tp, h);
+  if (indDef.k === 'INGRESO_APL') ghiAfiPintar();
 }
 function ghiFichaHtml(ficha, tp) {
   if (!ficha) return '';
@@ -21279,6 +21282,94 @@ function ghiRepartoHtml(filas, hasta) {
       <b>${ghiN(x.t)} <small>${ghiN(ghiPct(x.t, tot))} %</small></b><small class="ghi-hb-m">${GHI_MESES[_ghi.mes]}: ${ghiN(x.m)}</small></div>`).join('')}
     <div class="ghi-tip" hidden></div></section>`;
 }
+// 🚌 Conductores activos por afiliado (la página «Conductor afiliado-APL» del Power BI de GH). Es la planta de
+// conductores al cierre del mes elegido — la MISMA cuenta del indicador (gh_ind_quienes 'planta'), así que las barras
+// suman la planta — repartida por el propietario de su vinculación. ghiEsApl es ESPEJO de _gh_es_apl (sql/220).
+// Colores como la gráfica de arriba: directos APL azul, afiliados naranja; sin propietario en gris (falta el dato).
+function ghiEsApl(t) { return /^\s*(APL\b|AUTOBUSES|SUPERNUMERARIO)/.test(String(t || '').toUpperCase()); }
+async function ghiAfiDatos(anio, mes) {
+  const k = `${anio}-${mes}`;
+  if (_ghi.afi && _ghi.afi.k === k) return _ghi.afi;
+  const { data, error } = await sb.rpc('gh_ind_quienes', { p_anio: anio, p_mes: mes + 1, p_tipo: 'CONDUCTOR', p_clave: 'planta' });
+  if (error) throw new Error(error.message);
+  const pl = data || [];
+  const ids = pl.map((r) => r.id).filter((x) => x != null);
+  const prop = {};
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data: v, error: e2 } = await sb.from('perfil_vinculaciones').select('id, nombre_propietario').in('id', ids.slice(i, i + 150));
+    if (e2) throw new Error(e2.message);
+    (v || []).forEach((x) => { prop[x.id] = x.nombre_propietario; });
+  }
+  const grupos = new Map();
+  pl.forEach((r) => {
+    const np = String(prop[r.id] || '').replace(/\s+/g, ' ').trim();
+    const g = !np ? 'SIN' : ghiEsApl(np) ? 'APL' : 'AFI';
+    const key = g === 'AFI' ? 'A:' + np.toUpperCase() : g;
+    if (!grupos.has(key)) grupos.set(key, { g, l: g === 'APL' ? 'Directos con APL' : g === 'SIN' ? 'Sin propietario en el perfil' : np, filas: [] });
+    grupos.get(key).filas.push({ ...r, propietario: np });
+  });
+  const afi = [...grupos.values()].filter((x) => x.g === 'AFI').sort((x, y) => y.filas.length - x.filas.length || x.l.localeCompare(y.l, 'es'));
+  const lista = [grupos.get('APL'), ...afi, grupos.get('SIN')].filter(Boolean);
+  _ghi.afi = { k, total: pl.length, lista, afiliados: afi.length };
+  return _ghi.afi;
+}
+async function ghiAfiPintar() {
+  const k = `${_ghi.anio}-${_ghi.mes}`;
+  const sec = () => (_ghi.ind === 'INGRESO_APL' && `${_ghi.anio}-${_ghi.mes}` === k ? ghiModal().querySelector('[data-ghi-afi-sec]') : null);
+  try {
+    const a = await ghiAfiDatos(_ghi.anio, _ghi.mes);
+    const s = sec();
+    if (s) s.outerHTML = ghiAfiHtml(a);
+  } catch (e) {
+    const s = sec();
+    if (s) s.querySelector('.ghi-intro').textContent = 'No se pudo contar la planta por afiliado: ' + (e.message || e);
+  }
+}
+function ghiAfiHtml(a) {
+  const TOP = 12;
+  const max = Math.max(1, ...a.lista.map((x) => x.filas.length));
+  const n = (g) => a.lista.filter((x) => x.g === g).reduce((s, x) => s + x.filas.length, 0);
+  const fila = (x) => {
+    const i = a.lista.indexOf(x), c = x.filas.length, p = ghiPct(c, a.total);
+    return `<div class="ghi-hb ghi-afi-${x.g.toLowerCase()}${x.g === 'SIN' ? ' ghi-alerta' : ''}"><span class="ghi-hb-l">${esc(x.l)}</span>
+      <button type="button" class="ghi-hb-bar" data-ghi-afi="${i}" data-tip="${esc(`${x.l}: ${c} ${c === 1 ? 'conductor' : 'conductores'} (${ghiN(p)} % de la planta)`)}"
+        aria-label="${esc(`${x.l}: ${c} conductores`)}"><i style="width:${Math.max(2, (c * 100) / max)}%"></i></button>
+      <b>${ghiN(c)} <small>${ghiN(p)} %</small></b></div>`;
+  };
+  const afi = a.lista.filter((x) => x.g === 'AFI');
+  const sin = a.lista.find((x) => x.g === 'SIN');
+  return `<section class="ghi-hbars ghi-afi" data-ghi-afi-sec>
+    <div class="ghi-afi-top"><h4 class="ghi-h4">🚌 Conductores activos por afiliado <small>planta al cierre de ${GHI_MESES_L[_ghi.mes]} ${_ghi.anio}</small></h4>
+      <button type="button" class="btn btn-sm" data-ghi-afi-xls>⬇️ Excel</button></div>
+    <p class="ghi-intro"><b>${ghiN(a.total)}</b> conductores en planta: <b>${ghiN(n('APL'))}</b> directos con APL y <b>${ghiN(n('AFI'))}</b>
+      con <b>${ghiN(a.afiliados)}</b> ${a.afiliados === 1 ? 'afiliado' : 'afiliados'}${sin ? `; a <b>${ghiN(sin.filas.length)}</b> les falta el propietario en el perfil` : ''}.
+      Toca una barra para ver quiénes son.</p>
+    ${a.lista.filter((x) => x.g === 'APL').map(fila).join('')}
+    ${afi.slice(0, TOP).map(fila).join('')}
+    ${afi.length > TOP ? `<details class="ghi-afi-mas"><summary>Ver los otros ${afi.length - TOP} afiliados</summary>${afi.slice(TOP).map(fila).join('')}</details>` : ''}
+    ${sin ? fila(sin) : ''}
+    <div class="ghi-tip" hidden></div></section>`;
+}
+const GHI_AFI_COLS = [['nombre', 'Nombre'], ['cedula', 'Cédula'], ['cargo', 'Cargo'], ['fecha_ingreso', 'Ingreso', 'f'], ['propietario', 'Propietario']];
+function ghiAfiQuienes(i) {
+  const x = _ghi.afi && _ghi.afi.lista[i];
+  if (!x) return;
+  const filas = [...x.filas].sort((p, q) => String(p.nombre || '').localeCompare(String(q.nombre || ''), 'es'));
+  ghiQMostrar(`${x.g === 'AFI' ? 'Conductores de ' + x.l : x.l} · ${GHI_MESES_L[_ghi.mes]} ${_ghi.anio}`, GHI_AFI_COLS, filas);
+}
+function ghiAfiExcel() {
+  const a = _ghi.afi;
+  if (!a) return;
+  const cuando = `${GHI_MESES_L[_ghi.mes]} ${_ghi.anio}`;
+  const res = [[`CONDUCTORES ACTIVOS POR AFILIADO · planta al cierre de ${cuando}`], [], ['AFILIADO', 'CONDUCTORES', '% DE LA PLANTA'],
+    ...a.lista.map((x) => [x.l, x.filas.length, ghiPct(x.filas.length, a.total)]), ['TOTAL', a.total, a.total ? 100 : '']];
+  const det = [['AFILIADO', 'NOMBRE', 'CÉDULA', 'CARGO', 'INGRESO', 'PROPIETARIO EN EL PERFIL']];
+  a.lista.forEach((x) => [...x.filas].sort((p, q) => String(p.nombre || '').localeCompare(String(q.nombre || ''), 'es'))
+    .forEach((r) => det.push([x.l, r.nombre || '', r.cedula || '', r.cargo || '', fechaLegible(r.fecha_ingreso || ''), r.propietario || ''])));
+  ghiXlsx(`Conductores por afiliado ${cuando}.xlsx`, [
+    { nombre: 'Por afiliado', aoa: res, cols: [{ wch: 44 }, { wch: 14 }, { wch: 16 }] },
+    { nombre: 'Conductores', aoa: det, cols: [{ wch: 40 }, { wch: 40 }, { wch: 14 }, { wch: 26 }, { wch: 12 }, { wch: 40 }] }]);
+}
 function ghiAnalisisHtml(d, indDef, tp, h) {
   const tpA = indDef.sinTipo ? 'CONDUCTOR' : tp;
   const mes = ghiMesIso(_ghi.anio, _ghi.mes);
@@ -21321,6 +21412,8 @@ async function ghiClick(e) {
   if ((x = b('[data-ghi-tipo]'))) { if (!x.disabled) { _ghi.tipo = x.dataset.ghiTipo; ghiIr('ind'); } return; }
   if ((x = b('[data-ghi-mes]'))) { _ghi.mes = Number(x.dataset.ghiMes); ghiPintarInd(); return; }
   if ((x = b('[data-ghi-q]'))) { const [fi, mi] = x.dataset.ghiQ.split(':'); ghiQuienes(_ghi.filas[Number(fi)], mi === 'all' ? null : Number(mi)); return; }
+  if ((x = b('[data-ghi-afi]'))) { ghiAfiQuienes(Number(x.dataset.ghiAfi)); return; }
+  if (b('[data-ghi-afi-xls]')) { ghiAfiExcel(); return; }
   if (b('[data-ghi-xls]')) { ghiExcel(); return; }
   if ((x = b('[data-ghi-an-guardar]'))) { ghiAnGuardar(x); return; }
   if (b('[data-ghi-meta-editar]')) { const f = m.querySelector('[data-ghi-meta-form]'); if (f) f.hidden = false; return; }
@@ -21429,8 +21522,14 @@ async function ghiQuienes(f, mes) {
   const { data, error } = await sb.rpc('gh_ind_quienes', { p_anio: _ghi.anio, p_mes: mes == null ? null : mes + 1,
     p_tipo: _ghi.tipo, p_clave: f.q.clave, p_valor: f.q.valor ?? null });
   if (error) { body.innerHTML = `<div class="cump-empty">No se pudo cargar: ${esc(error.message)}</div>`; return; }
-  const filas = data || [];
-  const cols = GHI_QCOLS[ghiQTipo(f.q.clave)];
+  ghiQMostrar(tit, GHI_QCOLS[ghiQTipo(f.q.clave)], data || []);
+}
+// La lista de quiénes son (la usan las cuentas del indicador y las barras por afiliado)
+function ghiQMostrar(tit, cols, filas) {
+  const qm = ghiQModal();
+  qm.querySelector('h3').textContent = tit;
+  const body = qm.querySelector('.ghq-body');
+  qm.hidden = false;
   _ghi.q = { tit, cols, filas };
   const val = (r, k, t) => (t === 'b' ? (r[k] ? 'Sí' : '') : t === 'f' ? fechaLegible(r[k] || '') : (r[k] ?? ''));
   body.innerHTML = `<p class="ghq-n"><b>${filas.length}</b> ${filas.length === 1 ? 'registro' : 'registros'}</p>`

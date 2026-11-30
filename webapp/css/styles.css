@@ -4495,7 +4495,14 @@ span.ghi-rep { font-size: 11px; }
 .ghf-info { margin: -4px 0 0; font-size: 12.5px; color: #52514e; min-height: 0; }
 .ghf-info:empty { display: none; }
 .ghf-orig { font-size: 12px; color: #8a8780; margin: 0; }
+/* 🚌 conductores activos por afiliado: directos APL azul y afiliados naranja, como la gráfica de ingresos */
+.ghi-afi-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
+.ghi-afi .ghi-hb { grid-template-columns: minmax(150px, 300px) minmax(0, 1fr) 96px; }
+.ghi-afi .ghi-afi-apl .ghi-hb-bar i { background: #257de0; }
+.ghi-afi .ghi-afi-afi .ghi-hb-bar i { background: #f47230; }
+.ghi-afi-mas > summary { cursor: pointer; font-size: 13px; color: var(--primary, #1f6fd1); padding: 6px 0; }
 @media (max-width: 720px) {
+  .ghi-afi .ghi-hb { grid-template-columns: minmax(0, 1fr) 80px; }
   #ghi-modal { padding: 0; }
   .ghi-card { height: 100vh; max-height: 100vh; border-radius: 0; }
   .ghi-body { padding: 12px 12px 18px; }
