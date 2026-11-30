@@ -828,6 +828,8 @@ function buildSidebar() {
       const gSt = addNavGroup(gTh, '📊', 'Estadísticas', 'thstats');
       PST_BLOQUES.forEach((b) => addNavAction(gSt, b.icon, b.label, () => openPerfilStats(b.key), 'nav-pst-' + b.key));
     }
+    // 🎯 Indicadores de Gestión Humana (sql/220): el aviso son los retiros de 2026 sin tipo o sin causa
+    if (isTalentoHumano()) addNavAction(gTh, '🎯', `Indicadores de Gestión Humana${GH_SIN_MOTIVO ? ` <span class="nav-badge">${GH_SIN_MOTIVO}</span>` : ''}`, () => openGhInd('ind'), 'nav-ghind');
     if (isTalentoHumano()) addNavAction(gTh, '📨', `Actualizaciones de datos${PERFIL_ACT_PEND ? ` <span class="nav-badge">${PERFIL_ACT_PEND}</span>` : ''}`, openPerfilActualizaciones, 'nav-perfil-act');
     if (isTalentoHumano()) addNavAction(gTh, '📢', 'Link general (para todos)', openPerfilLink, 'nav-perfil-link');
     if (isTalentoHumano()) addNavAction(gTh, '✍️', 'Firmas del certificado', openCertFirmas, 'nav-cert-firmas');
@@ -7060,11 +7062,11 @@ async function cargarAlertasDocumentos() {
 }
 async function refrescarAlertasDocs() {
   // Gestión Humana no ve vehículos ni licencias: solo sus contadores de Talento humano
-  if (isGestionHumana()) { await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarPqrsfAcceso(false), refrescarPermisos(false), refrescarVacaciones(false), refrescarAntecedentes(false), refrescarIngresos(false)]); buildSidebar(); return; }
+  if (isGestionHumana()) { await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarPqrsfAcceso(false), refrescarPermisos(false), refrescarVacaciones(false), refrescarAntecedentes(false), refrescarIngresos(false), refrescarGhPend(false)]); buildSidebar(); return; }
   try { DOC_ALERTAS = await cargarAlertasDocumentos(); } catch { DOC_ALERTAS = []; }
   try { PV_REPROG = await cargarPreventivasReprog(); } catch { PV_REPROG = []; }
   try { const { data } = await sb.rpc('doc_desbloqueos_pendientes_n'); DESBLOQ_PEND = data || 0; } catch { DESBLOQ_PEND = 0; }
-  if (isTalentoHumano()) await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarAntecedentes(false)]);
+  if (isTalentoHumano()) await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarAntecedentes(false), refrescarGhPend(false)]);
   await refrescarPqrsfAcceso(false);
   await refrescarPermisos(false);
   await refrescarVacaciones(false);
@@ -15677,6 +15679,12 @@ function thMapa() {
       { k: 'aspirantes', icon: '🧑‍✈️', l: 'Aspirantes a conductor', e: 'si', id: 'nav-aspirantes', badge: () => ASP_NUEVOS,
         que: 'El aspirante se inscribe por el link y sube sus documentos; Gestión Humana lo lleva por etapas y al contratarlo queda en el perfil.',
         quien: 'Gestión Humana', ver: isTalentoHumano, abrir: openAspirantes, link: aspLinkUrl },
+      { k: 'hv_recibidas', icon: '📄', l: 'Hojas de vida recibidas', e: 'si', id: 'nav-th-hvrec',
+        que: 'Cada hoja de vida que llega con sus tres filtros (Gestión Humana, Junta / Gerencia, exámenes) y el resultado, como en el Excel de GH; de ahí salen los indicadores de vinculadas y negadas.',
+        donde: '👥 Talento humano → 🎯 Indicadores de Gestión Humana → 📄 Hojas de vida', quien: 'Gestión Humana', ver: isTalentoHumano, abrir: () => openGhInd('hv') },
+      { k: 'reintegros', icon: '🔁', l: 'Solicitudes de reintegro', e: 'si', id: 'nav-th-reint',
+        que: 'Quién pide volver, con qué afiliado, la carpeta, el concepto de las áreas y la respuesta (autorizado o no).',
+        donde: '👥 Talento humano → 🎯 Indicadores de Gestión Humana → 🔁 Reintegros', quien: 'Gestión Humana', ver: isTalentoHumano, abrir: () => openGhInd('re') },
       { k: 'hoja_vida', icon: '📋', l: 'Hoja de vida FO-GH-03', e: 'si',
         que: 'La llena el colaborador por su link (5 pasos y firma) o el aspirante; Gestión Humana completa su parte y la saca en PDF.',
         donde: 'Perfil sociodemográfico → abrir a la persona → 📋 Hoja de vida (PDF)', quien: 'Gestión Humana',
@@ -15715,11 +15723,16 @@ function thMapa() {
       { k: 'sync', icon: '🔄', l: 'Personal desde la hoja', e: 'si', id: 'nav-th-sync',
         que: 'Conductores y administrativos se traen solos de la hoja de Google dos veces al día.',
         donde: '⚙️ Administración → 🔄 Personal desde la hoja', quien: 'Administración', ver: isAdmin, abrir: openSyncPersonal },
+      { k: 'indicadores', icon: '🎯', l: 'Indicadores de Gestión Humana', e: 'si',
+        que: 'Los 5 indicadores del libro de GH (hojas de vida vinculadas y negadas, ingreso con afiliado o APL, tipo de desvinculación y motivo de retiro) más rotación y reintegros, mes a mes y sin digitar números: salen del personal. GH escribe el análisis y las acciones del mes; se baja en Excel con el formato del libro.',
+        donde: '👥 Talento humano → 🎯 Indicadores de Gestión Humana', quien: 'Gestión Humana y Gerencia', ver: isTalentoHumano, abrir: () => openGhInd('ind') },
       { k: 'estadisticas', icon: '📊', l: 'Estadísticas del personal', e: 'si',
         que: 'Cumpleaños, rotación (ingresos y retiros), demografía, laboral y salarios, salud y seguridad social, familia, licencias y calidad de los datos.',
         donde: '👥 Talento humano → 📊 Estadísticas', quien: 'Gestión Humana', ver: isTalentoHumano, abrir: () => openPerfilStats('resumen') },
-      { k: 'por_afiliado', icon: '🚌', l: 'Conductores por afiliado', e: 'no',
-        que: 'Está en el Power BI de indicadores de Gestión Humana (página Afiliados) y no en las estadísticas de la app.', quien: 'Gestión Humana' },
+      { k: 'por_afiliado', icon: '🚌', l: 'Conductores por afiliado', e: 'parte', id: 'nav-th-porafi',
+        que: 'Los ingresos con afiliado o directos con APL salen en 🎯 Indicadores de Gestión Humana; falta la cuenta de conductores activos por cada afiliado (página Afiliados del Power BI).',
+        donde: '👥 Talento humano → 🎯 Indicadores de Gestión Humana → Ingreso con afiliado o APL', quien: 'Gestión Humana',
+        ver: isTalentoHumano, abrir: () => openGhInd('ind', 'INGRESO_APL') },
     ] },
     { k: 'tiempo', icon: '📅', t: 'Tiempo y ausencias', items: [
       { k: 'permisos', icon: '📝', l: 'Permisos y licencias', e: 'si', id: 'nav-permisos', badge: () => PERM_MIOS,
@@ -15784,9 +15797,9 @@ function thMapa() {
         que: 'Lo que falta configurar de cada módulo nuevo.', quien: 'Gestión Humana y administración', ver: isTalentoHumano, abrir: () => openNovedades() },
     ] },
     { k: 'retiro', icon: '🚪', t: 'Retiro', items: [
-      { k: 'retiro', icon: '🗂️', l: 'Registro del retiro', e: 'parte',
-        que: 'El historial guarda la fecha y el motivo del retiro, y la rotación sale en las estadísticas. No hay un paso a paso del retiro.',
-        donde: '👥 Talento humano → 📊 Estadísticas → Rotación', quien: 'Gestión Humana', ver: isTalentoHumano, abrir: () => openPerfilStats('rotacion') },
+      { k: 'retiro', icon: '🗂️', l: 'Tipo y causa del retiro', e: 'si', id: 'nav-th-retiro', badge: () => GH_SIN_MOTIVO,
+        que: 'Cada retiro con su tipo (renuncia, justa causa, periodo de prueba…) y su causa (motivos personales, salario, mejor oportunidad…) en la bandeja 🚪; de ahí salen los indicadores de tipo de desvinculación y motivo de retiro. No hay un paso a paso del retiro (paz y salvo, entrevista).',
+        donde: '👥 Talento humano → 🎯 Indicadores de Gestión Humana → 🚪 Retiros sin motivo', quien: 'Gestión Humana', ver: isTalentoHumano, abrir: () => openGhInd('pend') },
       { k: 'paz_salvo', icon: '🧾', l: 'Paz y salvo', e: 'no',
         que: 'Que cada área confirme que la persona no debe nada (dotación, carné, herramientas, dinero). La app del Kardex tiene uno; esta no.', quien: 'Gestión Humana y las áreas' },
       { k: 'entrevista_retiro', icon: '💬', l: 'Entrevista de retiro', e: 'no',
@@ -15807,10 +15820,11 @@ function thItem(k) {
 // y lleva al mapa; las estadísticas siguen en su submenú, debajo de Datos del personal.
 function thMenuPorEtapas(gTh) {
   addNavAction(gTh, '🗺️', 'Mapa: qué hay y qué falta', () => openThMapa(), 'nav-th-mapa');
+  addNavAction(gTh, '🎯', `Indicadores de Gestión Humana${GH_SIN_MOTIVO ? ` <span class="nav-badge">${GH_SIN_MOTIVO}</span>` : ''}`, () => openGhInd('ind'), 'nav-ghind');
   thMapa().forEach((et) => {
     const g = addNavGroup(gTh, et.icon, et.t, 'th-' + et.k);
     et.items.forEach((it) => {
-      if (it.k === 'estadisticas') return;
+      if (it.k === 'estadisticas' || it.k === 'indicadores') return;   // las dos tienen su entrada propia arriba
       if (it.e === 'no' || !thAbrir(it)) { thNavFalta(g, it); return; }
       if (!thVer(it)) return;
       if (it.tabla) { addTableBtn(g, it.tabla); return; }
@@ -20824,6 +20838,1010 @@ async function cargarAntecedentes() {
         <td class="ant-falta">${falta.length ? esc(falta.length > 4 ? `${falta.length} datos por llenar` : falta.join(' · ')) : 'Solo falta la firma'}</td>
         <td><button type="button" class="btn btn-sm" data-antabrir="${i}">📋 Verificar</button></td></tr>`;
   }).join('')}</tbody></table></div>`;
+}
+
+// ===================================================================================
+// 🎯 INDICADORES DE GESTIÓN HUMANA (sql/220, 29/11/2026) — los del libro de GH, automáticos.
+// Pedido: "yo tengo los indicadores que nos faltan … organizar todo para que los indicadores sean automáticos".
+// gh_ind_datos(año) trae el año mes por mes: vinculadas = ingresos del Personal, directos APL = el carro es de la
+// empresa o va de supernumerario, retiros con su tipo y causa (bandeja 🚪), hojas de vida del registro 📄 y
+// reintegros 🔁. Gestión Humana solo escribe el análisis y las acciones del mes. Lo ven admin y GH.
+// ghiHvEstado es ESPEJO de _gh_hv_estado (sql/220): si cambia una, cambiar la otra.
+// Gráficas (dataviz): una serie en azul #257de0; ingreso APL/afiliado azul + naranja #f47230 (validados; el
+// naranja queda bajo 3:1 sobre blanco, por eso la gráfica va siempre con su leyenda y su tabla de números).
+// ===================================================================================
+const GHI_MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+const GHI_MESES_L = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+const GHI_IND = [
+  { k: 'HV_VINCULADAS', icon: '📄', l: 'Hojas de vida vinculadas', soloCond: true },
+  { k: 'HV_NEGADAS', icon: '🚫', l: 'Hojas de vida negadas', soloCond: true },
+  { k: 'INGRESO_APL', icon: '🚌', l: 'Ingreso con afiliado o APL', soloCond: true },
+  { k: 'TIPO_RETIRO', icon: '🚪', l: 'Tipo de desvinculación' },
+  { k: 'MOTIVO_RETIRO', icon: '💬', l: 'Motivo de retiro' },
+  { k: 'ROTACION', icon: '🔄', l: 'Rotación' },
+  { k: 'REINTEGROS', icon: '🔁', l: 'Reintegros', sinTipo: true },
+];
+const GHI_GRUPOS = {
+  APROBADO: ['Aprobada', 'chip-green'], PENDIENTE: ['En proceso', 'chip-gray'], APLAZADA: ['Aplazada por exámenes', 'chip-amber'],
+  RENUNCIO: ['Renunció al proceso', 'chip-amber'], NEGADA_GH: ['Negada por Gestión Humana', 'chip-red'],
+  NEGADA_GERENCIA: ['Negada por Gerencia', 'chip-red'], NEGADA_JUNTA: ['Negada por la Junta Directiva', 'chip-red'],
+  NEGADA_SST: ['Negada por SST / exámenes', 'chip-red'], NEGADA_CONDUCCION: ['Negada en la prueba de conducción', 'chip-red'],
+  NEGADA_AFILIADO: ['El afiliado no la quiso', 'chip-red'],
+};
+const GHI_C1 = '#257de0', GHI_C2 = '#f47230';
+const _ghi = {
+  anio: null, tipo: 'CONDUCTOR', ind: 'HV_VINCULADAS', pest: 'ind', mes: null, cache: {}, filas: [], q: null,
+  hv: [], hvFil: { anio: null, mes: '', grupo: '', q: '' }, re: [], reFil: { anio: null, resp: '', q: '' },
+  pend: null, pendDesde: '2026-01-01',
+};
+let GH_SIN_MOTIVO = 0;   // retiros de 2026 sin tipo o sin causa (badge del menú)
+async function refrescarGhPend(rebuild = true) {
+  if (!isTalentoHumano()) { GH_SIN_MOTIVO = 0; return; }
+  try { const { data, error } = await sb.rpc('gh_retiros_pendientes_n'); GH_SIN_MOTIVO = error ? 0 : (Number(data) || 0); }
+  catch { GH_SIN_MOTIVO = 0; }
+  if (rebuild) buildSidebar();
+}
+function ghiHoy() { const h = hoyServidor(); return { anio: Number(h.slice(0, 4)), mes: Number(h.slice(5, 7)) - 1, iso: h }; }
+function ghiN(v) { return v == null || v === '' || isNaN(Number(v)) ? '' : Number(v).toLocaleString('es-CO', { maximumFractionDigits: 1 }); }
+function ghiPct(a, b) { return a == null || !Number(b) ? null : Math.round((Number(a) * 1000) / Number(b)) / 10; }
+function ghiMesIso(anio, m) { return `${anio}-${String(m + 1).padStart(2, '0')}-01`; }
+function ghiListas() { const d = _ghi.cache[_ghi.anio] || Object.values(_ghi.cache)[0]; return (d && d.listas) || {}; }
+function ghiFmt(f, v) {
+  if (v == null || v === '' || isNaN(Number(v))) return '—';
+  return f.fmt === 'pct' ? `${ghiN(v)} %` : f.fmt === 'dias' ? `${ghiN(v)} d` : ghiN(v);
+}
+function ghiSuma(a, hasta) { return a.slice(0, hasta + 1).reduce((s, x) => s + (x == null ? 0 : Number(x)), 0); }
+function ghiProm(a, hasta) { const v = a.slice(0, hasta + 1).filter((x) => x != null).map(Number); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; }
+function ghiTot(f, hasta) {
+  if (f.totVal !== undefined) return f.totVal;
+  const v = f.arr.slice(0, hasta + 1).filter((x) => x != null);
+  if (!v.length) return null;
+  return f.tot === 'ultimo' ? Number(v[v.length - 1]) : ghiSuma(f.arr, hasta);
+}
+function ghiTotBase(f, hasta) {
+  if (!f.base) return null;
+  return f.baseProm ? ghiProm(f.base, hasta) : ghiSuma(f.base, hasta);
+}
+
+// Estado de una hoja de vida — ESPEJO de _gh_hv_estado (sql/220)
+function ghiHvEstado(f1, f2, f3, res) {
+  const g = {};
+  (ghiListas().HV_ESTADO || []).forEach((x) => { g[x.valor] = x.grupo; });
+  const f = [f1, f2, f3];
+  let estado = null, grupo = null, etapa = null;
+  if (res) {
+    estado = res; grupo = g[res] || null; etapa = 4;
+    if (grupo === 'NEGADA') { const i = f.findIndex((v) => v && (g[v] || '') !== 'APROBADO'); if (i >= 0) etapa = i + 1; }
+  } else {
+    const i = f.findIndex((v) => v && (g[v] || '') !== 'APROBADO');
+    if (i >= 0) { estado = f[i]; grupo = g[f[i]] || null; etapa = i + 1; }
+    else { estado = 'En proceso'; grupo = 'PENDIENTE'; etapa = f3 ? 4 : f2 ? 3 : f1 ? 2 : 1; }
+  }
+  if (grupo === 'NEGADA') grupo = etapa === 2 ? 'NEGADA_JUNTA' : etapa === 3 ? 'NEGADA_SST' : 'NEGADA_GH';
+  return { estado, grupo, etapa };
+}
+
+// Los renglones de cada indicador, como en el libro de GH (parámetro × mes). q = la lista de quiénes son;
+// rep = el parámetro de lo que GH reportó en su Excel; base = sobre qué se saca el %.
+function ghiFilas(ind, d, tp, hasta) {
+  const s = (d.serie && d.serie[tp]) || {}, hv = (d.hv && d.hv[tp]) || {}, re = d.reintegros || {};
+  const z = Array(12).fill(0);
+  const a = (x) => (Array.isArray(x) ? x : z);
+  const L = (n) => ((d.listas && d.listas[n]) || []).map((x) => x.valor);
+  if (ind === 'HV_VINCULADAS') {
+    const b = a(hv.recibidas);
+    return [
+      { k: 'hv', l: 'Hojas de vida del mes', arr: b, rep: 'hv', kpi: true },
+      { k: 'registradas', l: 'registradas en el ERP', arr: a(hv.registradas), q: { clave: 'hv' }, sub: true },
+      { k: 'ingresos_sin_hv', l: 'ingresaron sin hoja de vida registrada', arr: a(hv.ingresos_sin_hv), q: { clave: 'ingresos_sin_hv' }, sub: true, alerta: true },
+      { k: 'vinculadas', l: 'Vinculadas (ingresaron)', arr: a(s.ingresos), base: b, q: { clave: 'vinculadas' }, rep: 'vinculadas', fuerte: true },
+      { k: 'negadas', l: 'Negadas', arr: a(hv.negadas), base: b, q: { clave: 'hv_negadas' }, rep: 'negadas' },
+      { k: 'renunciaron', l: 'Renunciaron al proceso', arr: a(hv.renunciaron), base: b, q: { clave: 'hv_grupo', valor: 'RENUNCIO' }, rep: 'renunciaron' },
+      { k: 'pendientes', l: 'Pendientes / en proceso', arr: a(hv.pendientes), base: b, q: { clave: 'hv_grupo', valor: 'PENDIENTE' }, rep: 'pendientes' },
+      { k: 'aplazadas', l: 'Aplazadas por exámenes médicos', arr: a(hv.aplazadas), base: b, q: { clave: 'hv_grupo', valor: 'APLAZADA' }, rep: 'aplazadas' },
+    ];
+  }
+  if (ind === 'HV_NEGADAS') {
+    const b = a(hv.recibidas);
+    const neg = (k, l, grupo, rep) => ({ k, l, arr: a(hv[k]), base: b, q: { clave: 'hv_grupo', valor: grupo }, rep, sub: true });
+    return [
+      { k: 'hv', l: 'Hojas de vida del mes', arr: b, rep: 'hv', kpi: true },
+      { k: 'vinculadas', l: 'Ingresaron', arr: a(s.ingresos), base: b, q: { clave: 'vinculadas' }, rep: 'vinculadas' },
+      { k: 'reingresos', l: 'Eran de reingreso (ya habían trabajado)', arr: a(hv.reingresos), base: b, rep: 'reingresos' },
+      { k: 'renunciaron', l: 'Renunciaron al proceso', arr: a(hv.renunciaron), base: b, q: { clave: 'hv_grupo', valor: 'RENUNCIO' }, rep: 'renunciaron' },
+      neg('neg_gerencia', 'Negadas por Gerencia', 'NEGADA_GERENCIA', 'neg_gerencia'),
+      neg('neg_gh', 'Negadas por Gestión Humana', 'NEGADA_GH', 'neg_gh'),
+      neg('neg_junta', 'Negadas por la Junta Directiva', 'NEGADA_JUNTA', 'neg_junta'),
+      neg('neg_sst', 'Negadas por SST / exámenes médicos', 'NEGADA_SST'),
+      neg('neg_conduccion', 'Negadas en la prueba de conducción', 'NEGADA_CONDUCCION'),
+      neg('neg_afiliado', 'El afiliado indicó no contratar', 'NEGADA_AFILIADO'),
+      { k: 'negadas', l: 'Total negadas', arr: a(hv.negadas), base: b, q: { clave: 'hv_negadas' }, rep: 'negadas', fuerte: true },
+      { k: 'aplazadas', l: 'Aplazadas por exámenes médicos', arr: a(hv.aplazadas), base: b, q: { clave: 'hv_grupo', valor: 'APLAZADA' }, rep: 'aplazadas' },
+    ];
+  }
+  if (ind === 'INGRESO_APL') {
+    const b = a(s.ingresos);
+    return [
+      { k: 'ingresos', l: 'Conductores que ingresaron', arr: b, q: { clave: 'ingresos' }, kpi: true },
+      { k: 'apl', l: 'Directos con APL', arr: a(s.apl), base: b, q: { clave: 'apl' }, rep: 'apl', fuerte: true },
+      { k: 'afiliado', l: 'Con afiliado (propietario)', arr: a(s.afiliado), base: b, q: { clave: 'afiliado' }, rep: 'afiliado' },
+      { k: 'sin_prop', l: 'Sin propietario en el perfil', arr: a(s.sin_prop), base: b, q: { clave: 'sin_prop' }, alerta: true },
+    ];
+  }
+  if (ind === 'TIPO_RETIRO' || ind === 'MOTIVO_RETIRO') {
+    const esTipo = ind === 'TIPO_RETIRO', obj = (esTipo ? s.tipo : s.causa) || {}, b = a(s.retiros);
+    const vals = L(esTipo ? 'RETIRO_TIPO' : 'RETIRO_CAUSA');
+    Object.keys(obj).forEach((v) => { if (!vals.includes(v)) vals.push(v); });   // «(sin tipo)» y valores viejos al final
+    return [
+      { k: 'planta', l: 'Planta al cierre del mes', arr: s.planta || z, q: { clave: 'planta' }, rep: 'planta', tot: 'ultimo', kpi: true },
+      { k: 'retiros', l: 'Retiros', arr: b, base: s.planta || z, baseProm: true, q: { clave: 'retiros' }, rep: 'retiros', fuerte: true },
+      ...vals.map((v) => ({ k: 'v:' + v, l: v, arr: a(obj[v]), base: b, q: { clave: esTipo ? 'tipo' : 'causa', valor: v }, rep: v, sub: true,
+        alerta: v.startsWith('(sin'), cat: true })),
+    ];
+  }
+  if (ind === 'ROTACION') {
+    const pl = s.planta || z, rt = a(s.retiros), dp = s.dias_prom || z;
+    const pp = ghiProm(pl, hasta), sr = ghiSuma(rt, hasta);
+    const rows = [
+      { k: 'planta', l: 'Planta al cierre del mes', arr: pl, q: { clave: 'planta' }, tot: 'ultimo' },
+      { k: 'ingresos', l: 'Ingresos', arr: a(s.ingresos), q: { clave: 'ingresos' } },
+      { k: 'reingresos', l: 'de ellos, reingresos', arr: a(s.reingresos), base: a(s.ingresos), q: { clave: 'reingresos' }, sub: true },
+      { k: 'retiros', l: 'Retiros', arr: rt, q: { clave: 'retiros' }, kpi: true },
+      { k: 'rotacion', l: 'Índice de rotación', arr: rt.map((v, i) => (pl[i] ? ghiPct(v, pl[i]) : null)), fmt: 'pct', fuerte: true,
+        totVal: pp ? ghiPct(sr, pp) : null },
+      { k: 'antes_90', l: 'Se fueron antes de 3 meses', arr: a(s.antes_90), base: rt, q: { clave: 'antes_90' } },
+      { k: 'dias_prom', l: 'Días promedio que duraron los que se fueron', arr: dp, fmt: 'dias',
+        totVal: sr ? Math.round(dp.slice(0, hasta + 1).reduce((t, x, i) => t + (x == null ? 0 : Number(x) * Number(rt[i] || 0)), 0) / sr) : null },
+    ];
+    if (tp === 'ADMINISTRATIVO') {
+      Object.entries(s.area || {}).sort((x, y) => ghiSuma(y[1], 11) - ghiSuma(x[1], 11))
+        .forEach(([v, arr]) => rows.push({ k: 'a:' + v, l: 'Retiros · ' + v, arr, base: rt, q: { clave: 'area', valor: v }, sub: true }));
+    }
+    return rows;
+  }
+  const b = a(re.solicitudes);
+  return [
+    { k: 'solicitudes', l: 'Solicitudes de reintegro', arr: b, q: { clave: 'reintegros' }, fuerte: true, kpi: true },
+    { k: 'autorizados', l: 'Autorizadas', arr: a(re.autorizados), base: b, q: { clave: 'reintegros', valor: 'Autorizado' }, sub: true },
+    { k: 'no_autorizados', l: 'No autorizadas', arr: a(re.no_autorizados), base: b, q: { clave: 'reintegros', valor: 'No autorizado' }, sub: true },
+    { k: 'otras', l: 'Otra respuesta (aplazada, se retiró…)', arr: a(re.otras), base: b, sub: true },
+    { k: 'sin_respuesta', l: 'Sin respuesta todavía', arr: a(re.sin_respuesta), base: b, q: { clave: 'reintegros', valor: '(sin respuesta)' }, sub: true, alerta: true },
+    { k: 'reingresaron', l: 'Autorizadas que ya reingresaron', arr: a(re.reingresaron), base: a(re.autorizados) },
+  ];
+}
+function ghiMeta(ficha, tp) {
+  if (!ficha) return null;
+  const m = tp === 'ADMINISTRATIVO' ? ficha.meta_admin : ficha.meta_conductor;
+  return m == null || m === '' ? null : Number(m);
+}
+function ghiCumple(ficha, tp, val) {
+  const meta = ghiMeta(ficha, tp);
+  if (meta == null || val == null || !meta) return null;
+  const pct = Number(val) / meta;
+  const ok = ficha.sentido === 'MENOR' ? Number(val) <= meta : pct >= Number(ficha.cumple_desde || 0.8);
+  return { meta, pct, ok };
+}
+function ghiRango(ficha, tp) {
+  const meta = ghiMeta(ficha, tp);
+  if (meta == null) return 'Sin meta: se sigue la tendencia.';
+  return ficha.sentido === 'MENOR' ? `Tope de ${ghiN(meta)} al mes: cumple si no lo pasa.`
+    : `Meta de ${ghiN(meta)} al mes: cumple si llega al ${Math.round(Number(ficha.cumple_desde || 0.8) * 100)} % o más.`;
+}
+
+// ---------------- la ventana ----------------
+function ghiModal() {
+  let m = $('ghi-modal');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'ghi-modal'; m.className = 'modal'; m.hidden = true;
+  m.innerHTML = `<div class="modal-card ghi-card">
+    <div class="modal-head"><h3>🎯 Indicadores de Gestión Humana</h3><span class="spacer"></span>
+      <button type="button" class="icon-btn" data-ghi-recargar title="Recargar" aria-label="Recargar">🔄</button>
+      <button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
+    <nav class="ghi-pest" role="tablist" aria-label="Secciones"></nav>
+    <div class="ghi-body"><div class="loading">Cargando…</div></div>
+  </div>`;
+  m.addEventListener('click', ghiClick);
+  m.addEventListener('change', ghiCambio);
+  m.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.matches('[data-ghi-hvf="q"]')) { _ghi.hvFil.q = t.value; ghiHvTabla(); }
+    if (t.matches('[data-ghi-ref="q"]')) { _ghi.reFil.q = t.value; ghiReTabla(); }
+  });
+  m.addEventListener('mouseover', ghiTip);
+  m.addEventListener('mouseout', (e) => { if (e.target.closest('[data-tip]')) ghiTipOcultar(); });
+  // la ficha queda abierta o cerrada aunque se cambie de mes (el toggle no burbujea: se escucha en captura)
+  m.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('.ghi-ficha')) _ghi.fichaAbierta = e.target.open; }, true);
+  document.body.appendChild(m);
+  return m;
+}
+function ghiPestanas() {
+  const p = [['ind', '🎯 Indicadores'], ['pend', `🚪 Retiros sin motivo${GH_SIN_MOTIVO ? ` <span class="nav-badge">${GH_SIN_MOTIVO}</span>` : ''}`],
+    ['hv', '📄 Hojas de vida'], ['re', '🔁 Reintegros']];
+  ghiModal().querySelector('.ghi-pest').innerHTML = p.map(([k, t]) =>
+    `<button type="button" role="tab" class="ghi-tab${_ghi.pest === k ? ' on' : ''}" aria-selected="${_ghi.pest === k}" data-ghi-pest="${k}">${t}</button>`).join('');
+}
+async function openGhInd(pest = 'ind', ind = null) {
+  if (!isTalentoHumano()) return;
+  closeMenu();
+  const h = ghiHoy();
+  if (_ghi.anio == null) { _ghi.anio = h.anio; _ghi.hvFil.anio = h.anio; _ghi.reFil.anio = h.anio; }
+  if (ind) { _ghi.ind = ind; if (GHI_IND.find((x) => x.k === ind)?.soloCond) _ghi.tipo = 'CONDUCTOR'; }
+  ghiModal().hidden = false;
+  await ghiIr(pest);
+}
+async function ghiIr(pest) {
+  _ghi.pest = pest;
+  ghiPestanas();
+  const body = ghiModal().querySelector('.ghi-body');
+  body.innerHTML = '<div class="loading">Cargando…</div>';
+  try {
+    if (pest === 'ind') await ghiPintarInd();
+    else if (pest === 'pend') await ghiPintarPend();
+    else if (pest === 'hv') await ghiPintarHv();
+    else await ghiPintarRe();
+  } catch (e) {
+    body.innerHTML = `<div class="cump-empty">No se pudo cargar: ${esc(e.message || e)}</div>`;
+  }
+}
+async function ghiDatos(anio, fresco = false) {
+  if (!fresco && _ghi.cache[anio]) return _ghi.cache[anio];
+  const { data, error } = await sb.rpc('gh_ind_datos', { p_anio: anio });
+  if (error) throw new Error(error.message);
+  _ghi.cache[anio] = data;
+  return data;
+}
+
+// ---------------- 🎯 un indicador ----------------
+async function ghiPintarInd() {
+  const body = ghiModal().querySelector('.ghi-body');
+  const h = ghiHoy();
+  const d = await ghiDatos(_ghi.anio);
+  const indDef = GHI_IND.find((x) => x.k === _ghi.ind) || GHI_IND[0];
+  if (indDef.soloCond) _ghi.tipo = 'CONDUCTOR';
+  const tp = _ghi.tipo;
+  const hasta = _ghi.anio === h.anio ? h.mes : 11;
+  if (_ghi.mes == null || _ghi.mes > hasta) _ghi.mes = _ghi.anio === h.anio ? Math.max(0, h.mes - 1) : 11;
+  const m = _ghi.mes;
+  const ficha = (d.fichas || []).find((f) => f.codigo === indDef.k);
+  const filas = ghiFilas(indDef.k, d, tp, hasta);
+  _ghi.filas = filas;
+  const anios = [];
+  for (let y = h.anio; y >= 2020; y--) anios.push(y);
+  const barra = `<div class="ghi-barra">
+      <label class="ghi-sel">Año <select data-ghi-anio aria-label="Año">${anios.map((y) => `<option${y === _ghi.anio ? ' selected' : ''}>${y}</option>`).join('')}</select></label>
+      ${indDef.sinTipo ? '' : `<div class="ghi-seg" role="group" aria-label="Personal">${[['CONDUCTOR', '🚌 Conductores'], ['ADMINISTRATIVO', '🏢 Administrativos']].map(([k, t]) =>
+        `<button type="button" class="${tp === k ? 'on' : ''}" data-ghi-tipo="${k}"${indDef.soloCond && k !== 'CONDUCTOR' ? ' disabled title="Este indicador es de conductores"' : ''}>${t}</button>`).join('')}</div>`}
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-sm" data-ghi-xls>⬇️ Excel de todos los indicadores</button></div>
+    <div class="ghi-inds" role="tablist" aria-label="Indicador">${GHI_IND.map((x) => `<button type="button" class="ghi-ind${x.k === indDef.k ? ' on' : ''}" data-ghi-ind="${x.k}">${x.icon} ${esc(x.l)}</button>`).join('')}</div>`;
+  // lo del mes elegido
+  const prin = filas.find((f) => f.k === (ficha && ficha.principal)) || filas.find((f) => f.fuerte) || filas[0];
+  const val = prin.arr[m];
+  const cu = ghiCumple(ficha, tp, val);
+  const tiles = [`<div class="ghi-kpi ghi-kpi-h"><span>${esc(prin.l)} · ${GHI_MESES_L[m]} ${_ghi.anio}</span><b>${ghiFmt(prin, val)}</b>
+      ${cu ? `<em class="chip ${cu.ok ? 'chip-green' : 'chip-red'}">${cu.ok ? '✅ Cumple' : '❌ No cumple'} · meta ${ghiN(cu.meta)}</em>` : ''}</div>`];
+  if (prin.base && prin.base[m] != null) {
+    const p = ghiPct(val, prin.base[m]);
+    const sobre = (filas.find((f) => f.arr === prin.base) || {}).l;
+    if (p != null) tiles.push(`<div class="ghi-kpi"><span>${prin.k === 'retiros' ? 'Rotación del mes' : `% sobre ${esc((sobre || 'el total').toLowerCase())}`}</span><b>${ghiN(p)} %</b></div>`);
+  }
+  filas.filter((f) => f.kpi && f !== prin).forEach((f) => tiles.push(`<div class="ghi-kpi"><span>${esc(f.l)}</span><b>${ghiFmt(f, f.arr[m])}</b></div>`));
+  const tPrin = ghiTot(prin, hasta);
+  if (tPrin != null) tiles.push(`<div class="ghi-kpi"><span>En lo que va de ${_ghi.anio}</span><b>${ghiFmt(prin, tPrin)}</b></div>`);
+  const avisos = [];
+  if ((indDef.k === 'TIPO_RETIRO' || indDef.k === 'MOTIVO_RETIRO') && (d.pendientes?.sin_motivo || 0) > 0) {
+    avisos.push(`⚠️ <b>${d.pendientes.sin_motivo}</b> retiros de 2026 no tienen el tipo o la causa: aquí salen como «(sin tipo)» o «(sin causa)».
+      <button type="button" class="btn btn-sm" data-ghi-pest="pend">🚪 Completarlos</button>`);
+  }
+  if (indDef.k.startsWith('HV_')) {
+    const sinHv = Number(((d.hv?.[tp]?.ingresos_sin_hv) || [])[m] || 0);
+    if (sinHv) avisos.push(`ℹ️ En ${GHI_MESES_L[m]} ingresaron <b>${sinHv}</b> personas sin hoja de vida registrada: cuentan igual como hojas de vida del mes.
+      <button type="button" class="btn btn-sm" data-ghi-pest="hv">📄 Registrarlas</button>`);
+  }
+  if (_ghi.anio === h.anio && m === h.mes) avisos.push('⏳ Este mes va en curso: los números cambian hasta que termine.');
+  if (indDef.k === 'ROTACION' || indDef.k === 'REINTEGROS') avisos.push('ℹ️ Este indicador no está en el libro de GH: lo agrega el ERP (del Power BI y del formato de reintegros).');
+  body.innerHTML = barra + ghiFichaHtml(ficha, tp)
+    + `<div class="ghi-kpis">${tiles.join('')}</div>`
+    + (avisos.length ? `<div class="ghi-avisos">${avisos.map((x) => `<p>${x}</p>`).join('')}</div>` : '')
+    + ghiGraficaHtml(filas, indDef.k, tp, hasta, ficha, prin)
+    + ghiTablaHtml(filas, d, indDef.k, tp, hasta, ficha, prin)
+    + ((indDef.k === 'TIPO_RETIRO' || indDef.k === 'MOTIVO_RETIRO') ? ghiRepartoHtml(filas, hasta) : '')
+    + ghiAnalisisHtml(d, indDef, tp, h);
+}
+function ghiFichaHtml(ficha, tp) {
+  if (!ficha) return '';
+  const dl = [['Objetivo', ficha.objetivo], ['Nombre del indicador', ficha.nombre], ['Proceso', ficha.proceso], ['Responsable', ficha.responsable],
+    ['Conocen el resultado', ficha.conocer], ['Rangos de medición y meta', ghiRango(ficha, tp)], ['Origen de la información', ficha.fuente],
+    ['Fórmula', ficha.formula], ['Frecuencia', ficha.frecuencia], ['Tendencia', ficha.tendencia], ['Unidad', ficha.unidad]]
+    .filter(([, v]) => v).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  const cd = Math.round(Number(ficha.cumple_desde || 0.8) * 100);
+  return `<details class="ghi-ficha"${_ghi.fichaAbierta ? ' open' : ''}><summary>📋 Ficha del indicador <small>objetivo, fórmula, meta y responsable</small></summary>
+    <dl class="ghi-dl">${dl}</dl>
+    ${ficha.nota ? `<p class="ghi-nota">ℹ️ ${esc(ficha.nota)}</p>` : ''}
+    <div class="ghi-ficha-pie">${ficha.actualizado_en ? `<small>Cambiada por ${esc(ficha.actualizado_por || '')} el ${esc(fmtFechaHora(ficha.actualizado_en))}</small>` : ''}
+      <span class="spacer"></span><button type="button" class="btn btn-sm" data-ghi-meta-editar>✏️ Cambiar la meta</button></div>
+    <form class="ghi-meta-form" data-ghi-meta-form hidden>
+      <label>Meta conductores <input type="number" min="0" step="1" name="meta_conductor" value="${esc(ficha.meta_conductor ?? '')}"></label>
+      <label>Meta administrativos <input type="number" min="0" step="1" name="meta_admin" value="${esc(ficha.meta_admin ?? '')}"></label>
+      <label>La meta es <select name="sentido"><option value="MAYOR"${ficha.sentido === 'MAYOR' ? ' selected' : ''}>un mínimo (hay que llegar)</option>
+        <option value="MENOR"${ficha.sentido === 'MENOR' ? ' selected' : ''}>un tope (no hay que pasarla)</option></select></label>
+      <label>Cumple desde el (%) <input type="number" min="1" max="100" step="1" name="cumple_desde" value="${cd}"></label>
+      <label class="ghi-meta-nota">Nota <textarea name="nota" rows="2" maxlength="600">${esc(ficha.nota || '')}</textarea></label>
+      <div class="ghi-meta-acc"><button type="button" class="btn btn-sm" data-ghi-meta-cancelar>Cancelar</button>
+        <button type="button" class="btn btn-sm btn-primary" data-ghi-meta-guardar>Guardar la meta</button></div>
+    </form></details>`;
+}
+function ghiBarra(x, yTop, w, h) {
+  const r = Math.min(4, w / 2, h);
+  return `M${x},${yTop + h} V${yTop + r} Q${x},${yTop} ${x + r},${yTop} H${x + w - r} Q${x + w},${yTop} ${x + w},${yTop + r} V${yTop + h} Z`;
+}
+function ghiPaso(max) { return [1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000].find((p) => max / p <= 5) || 2000; }
+function ghiGraficaHtml(filas, ind, tp, hasta, ficha, prin) {
+  const series = ind === 'INGRESO_APL' ? [filas.find((f) => f.k === 'apl'), filas.find((f) => f.k === 'afiliado')].filter(Boolean) : [prin];
+  const cols = [GHI_C1, GHI_C2];
+  const meta = ghiMeta(ficha, tp);
+  // El dibujo se arma al ancho que tiene (1 unidad = 1 px): así las letras quedan de su tamaño en el PC y en el celular
+  const W = Math.max(320, Math.min(1180, (($('ghi-modal') && $('ghi-modal').querySelector('.ghi-body').clientWidth) || 760) - 62));
+  const H = W < 560 ? 200 : 230, pl = 42, pr = 64, pt = 18, pb = 26;
+  const vals = series.flatMap((s) => s.arr.slice(0, hasta + 1).map((x) => Number(x)).filter((x) => !isNaN(x)));
+  let max = Math.max(1, ...vals, meta || 0);
+  const paso = ghiPaso(max);
+  max = Math.ceil(max / paso) * paso;
+  const y = (v) => pt + (H - pt - pb) * (1 - v / max);
+  const band = (W - pl - pr) / 12;
+  const bw = series.length === 1 ? Math.min(28, band * 0.56) : Math.min(17, band * 0.34);
+  const ancho = series.length * bw + (series.length - 1) * 2;
+  const suf = series[0].fmt === 'pct' ? ' %' : '';
+  let g = '';
+  for (let t = 0; t <= max + 1e-9; t += paso) {
+    g += `<line x1="${pl}" x2="${W - pr}" y1="${y(t)}" y2="${y(t)}" class="ghi-g-grid"/><text x="${pl - 6}" y="${y(t) + 4}" class="ghi-g-ax" text-anchor="end">${ghiN(t)}${suf}</text>`;
+  }
+  let hits = '';
+  for (let i = 0; i < 12; i++) {
+    const cx = pl + band * i + band / 2;
+    g += `<text x="${cx}" y="${H - 8}" class="ghi-g-ax${i === _ghi.mes ? ' sel' : ''}" text-anchor="middle">${band < 30 ? GHI_MESES[i][0] : GHI_MESES[i]}</text>`;
+    if (i > hasta) continue;
+    series.forEach((s, j) => {
+      const v = Number(s.arr[i]);
+      if (!(v > 0)) return;
+      const x = cx - ancho / 2 + j * (bw + 2);
+      g += `<path d="${ghiBarra(x, y(v), bw, y(0) - y(v))}" fill="${cols[j]}"/>`;
+      if (i === _ghi.mes) g += `<text x="${x + bw / 2}" y="${y(v) - 5}" class="ghi-g-lab" text-anchor="middle">${ghiFmt(s, v)}</text>`;
+    });
+    const tip = `${GHI_MESES_L[i]}: ` + series.map((s) => `${s.l} ${ghiFmt(s, s.arr[i])}`).join(' · ') + (meta != null ? ` · meta ${ghiN(meta)}` : '');
+    hits += `<rect x="${pl + band * i}" y="${pt}" width="${band}" height="${H - pt - pb}" class="ghi-g-hit" data-tip="${esc(tip)}" data-ghi-mes="${i}"/>`;
+  }
+  if (meta != null) {
+    g += `<line x1="${pl}" x2="${W - pr}" y1="${y(meta)}" y2="${y(meta)}" class="ghi-g-meta"/>`
+      + `<text x="${W - pr + 5}" y="${y(meta) + 4}" class="ghi-g-mt">Meta ${ghiN(meta)}</text>`;
+  }
+  const ley = series.length > 1 ? `<div class="ghi-ley">${series.map((s, j) => `<span><i style="background:${cols[j]}"></i>${esc(s.l)}</span>`).join('')}</div>` : '';
+  const titulo = series.length === 1 ? `${series[0].l} por mes` : 'Conductores que ingresan, por mes';
+  return `<figure class="ghi-graf"><figcaption class="ghi-g-t">${esc(titulo)} <small>toca un mes para verlo</small></figcaption>${ley}
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(titulo + ' en ' + _ghi.anio)}">${g}${hits}</svg><div class="ghi-tip" hidden></div></figure>`;
+}
+function ghiTablaHtml(filas, d, ind, tp, hasta, ficha, prin) {
+  const rep = (((d.reportado || {})[ind] || {})[tp]) || {};
+  const meta = ghiMeta(ficha, tp);
+  const fut = (i) => i > hasta;
+  const sel = (i) => (i === _ghi.mes ? ' sel' : '');
+  const cel = (f, fi, i) => {
+    if (fut(i)) return '<td class="ghi-fut"></td>';
+    const v = f.arr[i];
+    const txt = ghiFmt(f, v);
+    let x = f.q && Number(v) > 0
+      ? `<button type="button" class="ghi-n" data-ghi-q="${fi}:${i}" title="Ver quiénes son">${txt}</button>`
+      : `<span class="ghi-n0">${txt}</span>`;
+    if (f.base && v != null) { const p = ghiPct(v, f.base[i]); if (p != null) x += `<small class="ghi-p">${ghiN(p)} %</small>`; }
+    const r = rep[f.rep];
+    if (r && r[i] != null && v != null && Number(r[i]) !== Number(v)) x += `<small class="ghi-rep" data-tip="Lo que Gestión Humana reportó en su Excel">GH ${ghiN(r[i])}</small>`;
+    return `<td class="${sel(i).trim()}">${x}</td>`;
+  };
+  const tot = (f, fi) => {
+    const t = ghiTot(f, hasta);
+    let x = t == null ? '—' : (f.q && t > 0 && f.tot !== 'ultimo' ? `<button type="button" class="ghi-n" data-ghi-q="${fi}:all" title="Ver quiénes son">${ghiFmt(f, t)}</button>` : `<b>${ghiFmt(f, t)}</b>`);
+    const bt = ghiTotBase(f, hasta);
+    if (bt && t != null && f.tot !== 'ultimo') x += `<small class="ghi-p">${ghiN(ghiPct(t, bt))} %</small>`;
+    return `<td class="ghi-tot">${x}</td>`;
+  };
+  let filasHtml = '';
+  if (meta != null) {
+    filasHtml += `<tr class="ghi-meta-f"><th scope="row">Meta</th>${GHI_MESES.map((_, i) => `<td class="${sel(i).trim()}">${fut(i) ? '' : ghiN(meta)}</td>`).join('')}<td class="ghi-tot"></td></tr>`;
+  }
+  filas.forEach((f, fi) => {
+    filasHtml += `<tr class="${f.fuerte ? 'ghi-fuerte' : ''}${f.sub ? ' ghi-sub' : ''}${f.alerta ? ' ghi-alerta' : ''}">
+      <th scope="row">${esc(f.l)}</th>${GHI_MESES.map((_, i) => cel(f, fi, i)).join('')}${tot(f, fi)}</tr>`;
+  });
+  if (meta != null) {
+    filasHtml += `<tr class="ghi-cu"><th scope="row">¿Cumple?</th>${GHI_MESES.map((_, i) => {
+      if (fut(i)) return '<td class="ghi-fut"></td>';
+      const c = ghiCumple(ficha, tp, prin.arr[i]);
+      return `<td class="${sel(i).trim()}">${c ? `<span class="ghi-cu-${c.ok ? 'si' : 'no'}" title="${c.ok ? 'Cumple' : 'No cumple'} (${ghiN(Math.round(c.pct * 100))} % de la meta)">${c.ok ? '✅' : '❌'}</span>` : ''}</td>`;
+    }).join('')}<td class="ghi-tot"></td></tr>`;
+  }
+  const hayRep = Object.keys(rep).length > 0;
+  return `<div class="ghi-tabla-wrap"><table class="ghi-tabla"><thead><tr><th scope="col">Parámetro</th>
+      ${GHI_MESES.map((mm, i) => `<th scope="col" class="${sel(i).trim()}"><button type="button" data-ghi-mes="${i}"${fut(i) ? ' disabled' : ''}>${mm}</button></th>`).join('')}
+      <th scope="col" class="ghi-tot">Total ${_ghi.anio}</th></tr></thead><tbody>${filasHtml}</tbody></table><div class="ghi-tip" hidden></div></div>
+    <p class="ghi-pie">Toca un número para ver quiénes son.${hayRep ? ' En gris <span class="ghi-rep">GH 21</span>: lo que Gestión Humana reportó en su Excel, cuando no coincide con lo que calcula el ERP.' : ''}</p>`;
+}
+// ¿Cómo se reparten? (tipo o causa): barras del año, una sola tinta, con su número al lado
+function ghiRepartoHtml(filas, hasta) {
+  const cats = filas.filter((f) => f.cat).map((f) => ({ f, fi: filas.indexOf(f), t: ghiSuma(f.arr, hasta), m: Number(f.arr[_ghi.mes] || 0) }))
+    .filter((x) => x.t > 0).sort((a, b) => b.t - a.t);
+  if (!cats.length) return '';
+  const tot = cats.reduce((s, x) => s + x.t, 0), max = cats[0].t;
+  return `<section class="ghi-hbars"><h4 class="ghi-h4">¿Cómo se reparten? <small>en lo que va de ${_ghi.anio} · y en ${GHI_MESES_L[_ghi.mes]}</small></h4>
+    ${cats.map((x) => `<div class="ghi-hb${x.f.alerta ? ' ghi-alerta' : ''}"><span class="ghi-hb-l">${esc(x.f.l)}</span>
+      <button type="button" class="ghi-hb-bar" data-ghi-q="${x.fi}:all" data-tip="${esc(`${x.f.l}: ${x.t} en el año (${ghiN(ghiPct(x.t, tot))} %) · ${x.m} en ${GHI_MESES_L[_ghi.mes]}`)}"
+        aria-label="${esc(`${x.f.l}: ${x.t} en el año`)}"><i style="width:${Math.max(2, (x.t * 100) / max)}%"></i></button>
+      <b>${ghiN(x.t)} <small>${ghiN(ghiPct(x.t, tot))} %</small></b><small class="ghi-hb-m">${GHI_MESES[_ghi.mes]}: ${ghiN(x.m)}</small></div>`).join('')}
+    <div class="ghi-tip" hidden></div></section>`;
+}
+function ghiAnalisisHtml(d, indDef, tp, h) {
+  const tpA = indDef.sinTipo ? 'CONDUCTOR' : tp;
+  const mes = ghiMesIso(_ghi.anio, _ghi.mes);
+  const a = (d.analisis || []).find((x) => x.codigo === indDef.k && x.tipo_persona === tpA && String(x.mes).slice(0, 10) === mes);
+  const futuro = _ghi.anio > h.anio || (_ghi.anio === h.anio && _ghi.mes > h.mes);
+  const antes = (d.analisis || []).filter((x) => x.codigo === indDef.k && x.tipo_persona === tpA && String(x.mes).slice(0, 10) !== mes)
+    .sort((x, y) => String(y.mes).localeCompare(String(x.mes)));
+  return `<section class="ghi-an"><h4 class="ghi-h4">📝 Análisis y acciones · ${GHI_MESES_L[_ghi.mes]} ${_ghi.anio}${indDef.sinTipo ? '' : ` · ${tp === 'CONDUCTOR' ? 'conductores' : 'administrativos'}`}</h4>
+    <p class="ghi-intro">Los números salen solos; lo único que se escribe es la lectura del mes y lo que se va a hacer.</p>
+    <div class="ghi-an-g"><label>Análisis<textarea data-ghi-an rows="4" maxlength="3000"${futuro ? ' disabled' : ''} placeholder="Ej.: En octubre se registraron 30 retiros, 22 por renuncia voluntaria…">${esc(a?.analisis || '')}</textarea></label>
+      <label>Acciones de mejora<textarea data-ghi-ac rows="4" maxlength="3000"${futuro ? ' disabled' : ''} placeholder="Ej.: Seguir con actividades de clima laboral…">${esc(a?.acciones || '')}</textarea></label></div>
+    <div class="ghi-an-pie"><small>${a ? `Guardado por ${esc(a.por || '')} el ${esc(fmtFechaHora(a.en))}` : 'Todavía sin análisis para este mes.'}</small><span class="spacer"></span>
+      <button type="button" class="btn btn-sm btn-primary" data-ghi-an-guardar${futuro ? ' disabled' : ''}>Guardar análisis</button></div>
+    ${antes.length ? `<details class="ghi-an-antes"><summary>Análisis de otros meses (${antes.length})</summary>${antes.map((x) =>
+      `<div><b>${GHI_MESES_L[Number(String(x.mes).slice(5, 7)) - 1]}</b><p>${esc(x.analisis || '—')}</p>${x.acciones ? `<p><i>Acciones:</i> ${esc(x.acciones)}</p>` : ''}</div>`).join('')}</details>` : ''}
+  </section>`;
+}
+function ghiTip(e) {
+  const t = e.target.closest('[data-tip]');
+  if (!t) return;
+  const caja = t.closest('.ghi-graf, .ghi-tabla-wrap, .ghi-hbars');
+  const tip = caja && caja.querySelector('.ghi-tip');
+  if (!tip) return;
+  tip.textContent = t.dataset.tip;
+  tip.hidden = false;
+  const r = t.getBoundingClientRect(), c = caja.getBoundingClientRect();
+  tip.style.left = Math.max(4, Math.min(c.width - 230, r.left - c.left + r.width / 2 - 115)) + 'px';
+  tip.style.top = Math.max(0, r.top - c.top + (caja.scrollTop || 0) - 40) + 'px';
+}
+function ghiTipOcultar() { const m = $('ghi-modal'); if (m) m.querySelectorAll('.ghi-tip').forEach((x) => { x.hidden = true; }); }
+
+async function ghiClick(e) {
+  const m = ghiModal();
+  if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
+  const b = (s) => e.target.closest(s);
+  let x;
+  if (b('[data-ghi-recargar]')) { _ghi.cache = {}; await refrescarGhPend(false); ghiIr(_ghi.pest); return; }
+  if ((x = b('[data-ghi-pest]'))) { ghiIr(x.dataset.ghiPest); return; }
+  if ((x = b('[data-ghi-ind]'))) { _ghi.ind = x.dataset.ghiInd; ghiIr('ind'); return; }
+  if ((x = b('[data-ghi-tipo]'))) { if (!x.disabled) { _ghi.tipo = x.dataset.ghiTipo; ghiIr('ind'); } return; }
+  if ((x = b('[data-ghi-mes]'))) { _ghi.mes = Number(x.dataset.ghiMes); ghiPintarInd(); return; }
+  if ((x = b('[data-ghi-q]'))) { const [fi, mi] = x.dataset.ghiQ.split(':'); ghiQuienes(_ghi.filas[Number(fi)], mi === 'all' ? null : Number(mi)); return; }
+  if (b('[data-ghi-xls]')) { ghiExcel(); return; }
+  if ((x = b('[data-ghi-an-guardar]'))) { ghiAnGuardar(x); return; }
+  if (b('[data-ghi-meta-editar]')) { const f = m.querySelector('[data-ghi-meta-form]'); if (f) f.hidden = false; return; }
+  if (b('[data-ghi-meta-cancelar]')) { const f = m.querySelector('[data-ghi-meta-form]'); if (f) f.hidden = true; return; }
+  if ((x = b('[data-ghi-meta-guardar]'))) { ghiMetaGuardar(x); return; }
+  if ((x = b('[data-ghi-pend-guardar]'))) { ghiPendGuardar(x.closest('[data-ghi-pend-id]')); return; }
+  if (b('[data-ghi-hv-nueva]')) { ghiHvForm(null); return; }
+  if ((x = b('[data-ghi-hv-editar]'))) { ghiHvForm(_ghi.hv.find((r) => String(r.id) === x.dataset.ghiHvEditar)); return; }
+  if (b('[data-ghi-hv-xls]')) { ghiHvExcel(); return; }
+  if (b('[data-ghi-re-nueva]')) { ghiReForm(null); return; }
+  if ((x = b('[data-ghi-re-editar]'))) { ghiReForm(_ghi.re.find((r) => String(r.id) === x.dataset.ghiReEditar)); return; }
+  if (b('[data-ghi-re-xls]')) { ghiReExcel(); }
+}
+function ghiCambio(e) {
+  const t = e.target;
+  if (t.matches('[data-ghi-anio]')) { _ghi.anio = Number(t.value); _ghi.mes = null; ghiIr('ind'); return; }
+  if (t.matches('[data-ghi-pend-desde]')) { _ghi.pendDesde = t.value; ghiIr('pend'); return; }
+  if (t.matches('[data-ghi-hvf]')) {
+    const k = t.dataset.ghiHvf;
+    if (k === 'q') return;
+    _ghi.hvFil[k] = k === 'anio' ? Number(t.value) : t.value;
+    if (k === 'anio') ghiIr('hv'); else ghiHvTabla();
+    return;
+  }
+  if (t.matches('[data-ghi-ref]')) {
+    const k = t.dataset.ghiRef;
+    if (k === 'q') return;
+    _ghi.reFil[k] = k === 'anio' ? Number(t.value) : t.value;
+    if (k === 'anio') ghiIr('re'); else ghiReTabla();
+  }
+}
+async function ghiAnGuardar(btn) {
+  const m = ghiModal();
+  const indDef = GHI_IND.find((x) => x.k === _ghi.ind);
+  btn.disabled = true;
+  const { data, error } = await sb.rpc('gh_ind_analisis_guardar', {
+    p_codigo: _ghi.ind, p_tipo: indDef.sinTipo ? 'CONDUCTOR' : _ghi.tipo, p_mes: ghiMesIso(_ghi.anio, _ghi.mes),
+    p_analisis: m.querySelector('[data-ghi-an]')?.value || '', p_acciones: m.querySelector('[data-ghi-ac]')?.value || '' });
+  btn.disabled = false;
+  if (error) { toast('No se pudo guardar: ' + error.message, 'err'); return; }
+  toast(data && data.borrado ? 'Análisis borrado.' : 'Análisis guardado.', 'ok');
+  await ghiDatos(_ghi.anio, true);
+  ghiPintarInd();
+}
+async function ghiMetaGuardar(btn) {
+  const f = ghiModal().querySelector('[data-ghi-meta-form]');
+  if (!f) return;
+  const v = (n) => f.querySelector(`[name="${n}"]`).value;
+  const cd = Number(v('cumple_desde'));
+  if (!(cd >= 1 && cd <= 100)) { toast('El % para cumplir va de 1 a 100.', 'err'); return; }
+  btn.disabled = true;
+  const { error } = await sb.rpc('gh_ind_ficha_guardar', { p_codigo: _ghi.ind,
+    p_cambios: { meta_conductor: v('meta_conductor'), meta_admin: v('meta_admin'), sentido: v('sentido'), cumple_desde: cd / 100, nota: v('nota') } });
+  btn.disabled = false;
+  if (error) { toast('No se pudo guardar: ' + error.message, 'err'); return; }
+  toast('Meta guardada.', 'ok');
+  _ghi.cache = {};
+  ghiIr('ind');
+}
+
+// ---------------- quiénes son ----------------
+const GHI_QCOLS = {
+  ing: [['nombre', 'Nombre'], ['cedula', 'Cédula'], ['cargo', 'Cargo'], ['fecha_ingreso', 'Ingreso', 'f'], ['propietario', 'Propietario'],
+    ['directo_apl', 'Directo APL', 'b'], ['reingreso', 'Reingreso', 'b']],
+  ret: [['nombre', 'Nombre'], ['cedula', 'Cédula'], ['cargo', 'Cargo'], ['area', 'Área'], ['fecha_ingreso', 'Ingreso', 'f'], ['fecha_retiro', 'Retiro', 'f'],
+    ['dias', 'Días'], ['retiro_tipo', 'Tipo'], ['retiro_causa', 'Causa'], ['retiro_detalle', 'Detalle']],
+  pla: [['nombre', 'Nombre'], ['cedula', 'Cédula'], ['cargo', 'Cargo'], ['area', 'Área'], ['fecha_ingreso', 'Ingreso', 'f']],
+  hv: [['fecha_recibida', 'Fecha', 'f'], ['nombre', 'Nombre'], ['cedula', 'Cédula'], ['filtro1', '1er filtro'], ['filtro2', '2º filtro'],
+    ['filtro3', '3er filtro'], ['resultado', 'Resultado'], ['estado', 'Estado']],
+  re: [['fecha_solicitud', 'Solicitud', 'f'], ['nombre', 'Nombre'], ['cedula', 'Cédula'], ['solicita_con', 'Solicita con'], ['respuesta', 'Respuesta'],
+    ['fecha_respuesta', 'Respuesta el', 'f']],
+};
+function ghiQTipo(c) {
+  if (['retiros', 'antes_90', 'sin_motivo', 'tipo', 'causa', 'area'].includes(c)) return 'ret';
+  if (c === 'planta') return 'pla';
+  if (c.startsWith('hv')) return 'hv';
+  return c === 'reintegros' ? 're' : 'ing';
+}
+function ghiQModal() {
+  let m = $('ghq-modal');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'ghq-modal'; m.className = 'modal ghi-sub-modal'; m.hidden = true;
+  m.innerHTML = `<div class="modal-card ghq-card"><div class="modal-head"><h3></h3><span class="spacer"></span>
+      <button type="button" class="btn btn-sm" data-ghq-xls>⬇️ Excel</button>
+      <button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div><div class="ghq-body"></div></div>`;
+  m.addEventListener('click', (e) => {
+    if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
+    if (e.target.closest('[data-ghq-xls]') && _ghi.q) {
+      const q = _ghi.q;
+      ghiXlsx(`${q.tit.replace(/[^\wáéíóúñÁÉÍÓÚÑ ·-]/g, '').slice(0, 60)}.xlsx`, [{ nombre: 'Personas', aoa: [q.cols.map((c) => c[1]),
+        ...q.filas.map((r) => q.cols.map(([k, , t]) => (t === 'b' ? (r[k] ? 'Sí' : '') : (t === 'f' ? fechaLegible(r[k] || '') : (r[k] ?? '')))))] }]);
+    }
+  });
+  document.body.appendChild(m);
+  return m;
+}
+async function ghiQuienes(f, mes) {
+  if (!f || !f.q) return;
+  const qm = ghiQModal();
+  const tit = `${f.l} · ${mes == null ? 'en lo que va de ' + _ghi.anio : GHI_MESES_L[mes] + ' ' + _ghi.anio}`;
+  qm.querySelector('h3').textContent = tit;
+  const body = qm.querySelector('.ghq-body');
+  body.innerHTML = '<div class="loading">Cargando…</div>';
+  qm.hidden = false;
+  const { data, error } = await sb.rpc('gh_ind_quienes', { p_anio: _ghi.anio, p_mes: mes == null ? null : mes + 1,
+    p_tipo: _ghi.tipo, p_clave: f.q.clave, p_valor: f.q.valor ?? null });
+  if (error) { body.innerHTML = `<div class="cump-empty">No se pudo cargar: ${esc(error.message)}</div>`; return; }
+  const filas = data || [];
+  const cols = GHI_QCOLS[ghiQTipo(f.q.clave)];
+  _ghi.q = { tit, cols, filas };
+  const val = (r, k, t) => (t === 'b' ? (r[k] ? 'Sí' : '') : t === 'f' ? fechaLegible(r[k] || '') : (r[k] ?? ''));
+  body.innerHTML = `<p class="ghq-n"><b>${filas.length}</b> ${filas.length === 1 ? 'registro' : 'registros'}</p>`
+    + (filas.length ? `<div class="pst-tabla-wrap"><table class="pst-tabla ghq-tabla"><thead><tr>${cols.map((c) => `<th>${esc(c[1])}</th>`).join('')}</tr></thead>
+      <tbody>${filas.map((r) => `<tr>${cols.map(([k, , t]) => `<td>${esc(val(r, k, t))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+      : '<div class="rst-empty">No hay nadie en esta cuenta.</div>');
+}
+
+// ---------------- Excel con el formato del libro de GH (una hoja por indicador) ----------------
+async function ghiXlsx(archivo, hojas) {
+  try {
+    const XLSX = await import('https://esm.sh/xlsx@0.18.5');
+    const wb = XLSX.utils.book_new();
+    hojas.forEach((h) => {
+      const ws = XLSX.utils.aoa_to_sheet(h.aoa);
+      ws['!cols'] = h.cols || [{ wch: 44 }, ...Array(30).fill({ wch: 10 })];
+      XLSX.utils.book_append_sheet(wb, ws, h.nombre.slice(0, 31));
+    });
+    const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+    const blob = new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = archivo;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (e) { toast('No se pudo armar el Excel: ' + (e.message || e), 'err'); }
+}
+async function ghiExcel() {
+  const d = await ghiDatos(_ghi.anio);
+  const h = ghiHoy();
+  const hasta = _ghi.anio === h.anio ? h.mes : 11;
+  const hojas = [];
+  GHI_IND.forEach((ind) => {
+    const tps = ind.sinTipo || ind.soloCond ? ['CONDUCTOR'] : ['CONDUCTOR', 'ADMINISTRATIVO'];
+    tps.forEach((tp) => {
+      const ficha = (d.fichas || []).find((f) => f.codigo === ind.k) || {};
+      const filas = ghiFilas(ind.k, d, tp, hasta);
+      const prin = filas.find((f) => f.k === ficha.principal) || filas.find((f) => f.fuerte) || filas[0];
+      const aoa = [['INDICADORES · GESTIÓN HUMANA'], [],
+        ['OBJETIVO', ficha.objetivo || ''], ['NOMBRE DEL INDICADOR', ficha.nombre || ind.l], ['PROCESO', ficha.proceso || ''],
+        ['RESPONSABLE', ficha.responsable || ''], ['CONOCER EL RESULTADO', ficha.conocer || ''], ['RANGOS DE MEDICIÓN Y META', ghiRango(ficha, tp)],
+        ['ORIGEN DE LA INFORMACIÓN', ficha.fuente || ''], ['FÓRMULA', ficha.formula || ''], ['FRECUENCIA', ficha.frecuencia || ''],
+        ['TENDENCIA', ficha.tendencia || ''], ['UNIDAD', ficha.unidad || '%'], [],
+        [`AÑO ${_ghi.anio}${ind.sinTipo ? '' : ' · ' + (tp === 'CONDUCTOR' ? 'CONDUCTORES' : 'ADMINISTRATIVOS')}`]];
+      const cab = ['PARÁMETROS'];
+      GHI_MESES_L.forEach((mm) => cab.push(mm, '%'));
+      cab.push(`TOTAL ${_ghi.anio}`, '%');
+      aoa.push(cab);
+      const meta = ghiMeta(ficha, tp);
+      if (meta != null) { const r = ['META']; for (let i = 0; i < 12; i++) r.push(i <= hasta ? meta : '', ''); aoa.push(r); }
+      filas.forEach((f) => {
+        const r = [(f.sub ? '   ' : '') + f.l];
+        for (let i = 0; i < 12; i++) {
+          if (i > hasta) { r.push('', ''); continue; }
+          const v = f.arr[i];
+          r.push(v == null ? '' : Number(v));
+          const p = f.base ? ghiPct(v, f.base[i]) : null;
+          r.push(p == null ? '' : p);
+        }
+        const t = ghiTot(f, hasta), bt = ghiTotBase(f, hasta);
+        r.push(t == null ? '' : t, bt && t != null && f.tot !== 'ultimo' ? ghiPct(t, bt) : '');
+        aoa.push(r);
+      });
+      if (meta != null) {
+        const r = ['¿CUMPLE?'];
+        for (let i = 0; i < 12; i++) { const c = i <= hasta ? ghiCumple(ficha, tp, prin.arr[i]) : null; r.push(c ? (c.ok ? 'CUMPLE' : 'NO CUMPLE') : '', ''); }
+        aoa.push(r);
+      }
+      const an = (d.analisis || []).filter((x) => x.codigo === ind.k && x.tipo_persona === tp).sort((x, y) => String(x.mes).localeCompare(String(y.mes)));
+      aoa.push([], ['MES', 'ANÁLISIS', 'ACCIONES']);
+      an.forEach((x) => aoa.push([GHI_MESES_L[Number(String(x.mes).slice(5, 7)) - 1], x.analisis || '', x.acciones || '']));
+      if (!an.length) aoa.push(['', 'Sin análisis registrados en el ERP para este año.']);
+      hojas.push({ nombre: ind.l.replace(/[\\/?*[\]:]/g, '') + (tps.length > 1 ? (tp === 'CONDUCTOR' ? ' (cond)' : ' (adm)') : ''), aoa });
+    });
+  });
+  await ghiXlsx(`Indicadores_Gestion_Humana_${_ghi.anio}.xlsx`, hojas);
+}
+
+// ---------------- 🚪 bandeja: retiros sin tipo o sin causa ----------------
+async function ghiPintarPend() {
+  const body = ghiModal().querySelector('.ghi-body');
+  await ghiDatos(_ghi.anio || ghiHoy().anio);
+  const { data, error } = await sb.rpc('gh_retiros_pendientes', { p_desde: _ghi.pendDesde });
+  if (error) throw new Error(error.message);
+  _ghi.pend = data || { sin_motivo: [], abiertas: [] };
+  const L = ghiListas();
+  const opt = (lista, sel) => '<option value="">Elige…</option>'
+    + (L[lista] || []).map((x) => `<option${x.valor === sel ? ' selected' : ''}>${esc(x.valor)}</option>`).join('');
+  const sm = _ghi.pend.sin_motivo || [], ab = _ghi.pend.abiertas || [];
+  const desde = [['2026-01-01', 'Desde enero de 2026'], ['2024-07-01', 'Desde julio de 2024 (inicio del formato de retiros)'], ['2019-01-01', 'Todos']];
+  const persona = (r) => `<td><b>${esc(r.nombre || '(sin nombre en el perfil)')}</b><small>${esc(r.cedula || '')} · ${r.tipo === 'CONDUCTOR' ? 'Conductor' : 'Administrativo'}${r.cargo ? ' · ' + esc(r.cargo) : ''}</small></td>`;
+  body.innerHTML = `<p class="ghi-intro">Cada retiro necesita su <b>tipo</b> (renuncia, justa causa, periodo de prueba…) y su <b>causa</b>
+      (motivos personales, salario, mejor oportunidad…). Con eso salen solos los indicadores de tipo de desvinculación y de motivo de retiro.
+      Los retiros llegan de la hoja de personal; aquí se completa lo que la hoja no trae.</p>
+    <div class="ghi-barra"><label class="ghi-sel">Mostrar <select data-ghi-pend-desde>${desde.map(([k, t]) => `<option value="${k}"${k === _ghi.pendDesde ? ' selected' : ''}>${t}</option>`).join('')}</select></label></div>
+    <h4 class="ghi-h4">🚪 Retiros sin tipo o sin causa <small>${sm.length}</small></h4>
+    ${sm.length ? `<div class="pst-tabla-wrap"><table class="pst-tabla ghi-pend"><thead><tr><th>Persona</th><th>Ingreso → retiro</th>
+        <th>Lo que dicen la hoja o el formato</th><th>Tipo</th><th>Causa</th><th>Detalle</th><th></th></tr></thead><tbody>
+      ${sm.map((r) => `<tr data-ghi-pend-id="${r.id}">${persona(r)}
+        <td>${esc(fechaLegible(r.fecha_ingreso || ''))} → <b>${esc(fechaLegible(r.fecha_retiro || ''))}</b><small>${r.dias != null ? ghiN(r.dias) + ' días' : ''}</small></td>
+        <td class="ghi-pista">${esc([r.novedad_retiro, r.retiro_detalle].filter(Boolean).join(' · ') || '—')}</td>
+        <td><select data-f="tipo" aria-label="Tipo de retiro">${opt('RETIRO_TIPO', r.retiro_tipo)}</select></td>
+        <td><select data-f="causa" aria-label="Causa del retiro">${opt('RETIRO_CAUSA', r.retiro_causa)}</select></td>
+        <td><input type="text" data-f="detalle" maxlength="300" placeholder="Opcional" aria-label="Detalle"></td>
+        <td><button type="button" class="btn btn-sm btn-primary" data-ghi-pend-guardar>Guardar</button></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="rst-empty">Todos los retiros de este periodo tienen su tipo y su causa. 👏</div>'}
+    <h4 class="ghi-h4">📂 Vinculaciones abiertas de personas que ya no están <small>${ab.length}</small></h4>
+    <p class="ghi-intro">El perfil dice que la persona ya no trabaja (o tiene una vinculación más nueva), pero esta vinculación quedó sin
+      fecha de retiro y así se contaría en la planta. Ponle la fecha, el tipo y la causa.</p>
+    ${ab.length ? `<div class="pst-tabla-wrap"><table class="pst-tabla ghi-pend"><thead><tr><th>Persona</th><th>Ingreso</th><th>Por qué sale aquí</th>
+        <th>Fecha de retiro</th><th>Tipo</th><th>Causa</th><th></th></tr></thead><tbody>
+      ${ab.map((r) => {
+    const sug = r.fecha_retiro_perfil && r.fecha_retiro_perfil >= r.fecha_ingreso && !r.duplicada ? r.fecha_retiro_perfil : '';
+    return `<tr data-ghi-pend-id="${r.id}">${persona(r)}<td>${esc(fechaLegible(r.fecha_ingreso || ''))}</td>
+        <td class="ghi-pista">${r.duplicada ? 'Tiene otra vinculación más nueva abierta' : `El perfil está ${esc(r.estado_persona || 'sin estado')}`}${r.fecha_retiro_perfil ? ` · el perfil dice retiro el ${esc(fechaLegible(r.fecha_retiro_perfil))}` : ''}</td>
+        <td><input type="date" data-f="fecha" value="${esc(sug)}" min="${esc(r.fecha_ingreso || '')}" max="${esc(ghiHoy().iso)}" aria-label="Fecha de retiro"></td>
+        <td><select data-f="tipo" aria-label="Tipo de retiro">${opt('RETIRO_TIPO', null)}</select></td>
+        <td><select data-f="causa" aria-label="Causa del retiro">${opt('RETIRO_CAUSA', null)}</select></td>
+        <td><button type="button" class="btn btn-sm btn-primary" data-ghi-pend-guardar>Guardar</button></td></tr>`;
+  }).join('')}</tbody></table></div>` : '<div class="rst-empty">No hay vinculaciones abiertas de personas retiradas. 👏</div>'}`;
+}
+async function ghiPendGuardar(tr) {
+  if (!tr) return;
+  const g = (k) => tr.querySelector(`[data-f="${k}"]`)?.value || '';
+  const tipo = g('tipo'), causa = g('causa'), conFecha = !!tr.querySelector('[data-f="fecha"]');
+  if (!tipo || !causa) { toast('Elige el tipo y la causa del retiro.', 'err'); return; }
+  if (conFecha && !g('fecha')) { toast('Pon la fecha del retiro.', 'err'); return; }
+  const btn = tr.querySelector('[data-ghi-pend-guardar]');
+  btn.disabled = true;
+  const { error } = await sb.rpc('gh_retiro_motivo', { p_id: Number(tr.dataset.ghiPendId), p_tipo: tipo, p_causa: causa,
+    p_detalle: g('detalle') || null, p_fecha_retiro: conFecha ? g('fecha') : null });
+  if (error) { btn.disabled = false; toast(error.message, 'err'); return; }
+  tr.classList.add('ghi-hecho');
+  tr.innerHTML = `<td colspan="7">✅ Guardado: ${esc(tipo)} · ${esc(causa)}</td>`;
+  _ghi.cache = {};
+  await refrescarGhPend(true);
+  ghiPestanas();
+}
+
+// ---------------- 📄 hojas de vida recibidas (las mismas columnas del Excel de GH) ----------------
+async function ghiTraer(qFn) {
+  const out = [];
+  for (let desde = 0; ; desde += 1000) {
+    const { data, error } = await qFn().range(desde, desde + 999);
+    if (error) throw new Error(error.message);
+    out.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+async function ghiIngresosDe(ceds, desde) {
+  const ing = {};
+  for (let i = 0; i < ceds.length; i += 150) {
+    const { data } = await sb.from('perfil_vinculaciones').select('cedula,fecha_ingreso').in('cedula', ceds.slice(i, i + 150)).gte('fecha_ingreso', desde);
+    (data || []).forEach((v) => { (ing[v.cedula] = ing[v.cedula] || []).push(v.fecha_ingreso); });
+  }
+  return ing;
+}
+async function ghiPintarHv() {
+  const body = ghiModal().querySelector('.ghi-body');
+  const h = ghiHoy();
+  await ghiDatos(_ghi.anio || h.anio);
+  const fil = _ghi.hvFil;
+  if (!fil.anio) fil.anio = h.anio;
+  const rows = await ghiTraer(() => sb.from('gh_hojas_vida').select('*').gte('fecha_recibida', `${fil.anio}-01-01`).lt('fecha_recibida', `${fil.anio + 1}-01-01`)
+    .order('fecha_recibida', { ascending: false }).order('id', { ascending: false }));
+  // ¿Ingresó? Misma ventana que el indicador: de 15 días antes a 150 días después de la hoja de vida
+  const ing = await ghiIngresosDe([...new Set(rows.map((r) => r.cedula).filter(Boolean))], `${fil.anio - 1}-07-01`);
+  rows.forEach((r) => {
+    const e = ghiHvEstado(r.filtro1, r.filtro2, r.filtro3, r.resultado);
+    r._estado = e.estado; r._grupo = e.grupo;
+    const t0 = Date.parse(r.fecha_recibida);
+    r._ingreso = (ing[r.cedula] || []).find((fi) => { const dd = (Date.parse(fi) - t0) / 864e5; return dd >= -15 && dd <= 150; }) || null;
+  });
+  _ghi.hv = rows;
+  const anios = [];
+  for (let y = h.anio; y >= 2025; y--) anios.push(y);
+  body.innerHTML = `<p class="ghi-intro">Cada hoja de vida que llega, con sus tres filtros: <b>1º</b> Gestión Humana (requisitos, antecedentes,
+      SARLAFT, referencias), <b>2º</b> Junta / Gerencia y <b>3º</b> exámenes médicos y prueba de conducción. El estado sale solo: el resultado final o,
+      si no lo tiene, el primer filtro que no pasó. De aquí salen los indicadores de hojas de vida vinculadas y negadas.</p>
+    <div class="ghi-barra">
+      <label class="ghi-sel">Año <select data-ghi-hvf="anio">${anios.map((y) => `<option${y === fil.anio ? ' selected' : ''}>${y}</option>`).join('')}</select></label>
+      <label class="ghi-sel">Mes <select data-ghi-hvf="mes"><option value="">Todo el año</option>${GHI_MESES_L.map((mm, i) => `<option value="${i + 1}"${String(i + 1) === String(fil.mes) ? ' selected' : ''}>${mm}</option>`).join('')}</select></label>
+      <label class="ghi-sel">Estado <select data-ghi-hvf="grupo"><option value="">Todos</option>${Object.entries(GHI_GRUPOS).map(([k, [t]]) => `<option value="${k}"${k === fil.grupo ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+      <input type="search" class="ghi-buscar" data-ghi-hvf="q" value="${esc(fil.q)}" placeholder="Buscar nombre o cédula" aria-label="Buscar">
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-sm" data-ghi-hv-xls>⬇️ Excel</button>
+      <button type="button" class="btn btn-sm btn-primary" data-ghi-hv-nueva>➕ Nueva hoja de vida</button></div>
+    <div class="ghi-hv-res"></div><div class="ghi-hv-lista"></div>`;
+  ghiHvTabla();
+}
+function ghiHvFiltradas() {
+  const f = _ghi.hvFil, q = (f.q || '').trim().toUpperCase();
+  return _ghi.hv.filter((r) => (!f.mes || Number(String(r.fecha_recibida).slice(5, 7)) === Number(f.mes))
+    && (!f.grupo || r._grupo === f.grupo)
+    && (!q || String(r.nombre || '').includes(q) || String(r.cedula || '').includes(q.replace(/\D/g, '') || '¬')));
+}
+function ghiHvTabla() {
+  const m = $('ghi-modal');
+  const lista = m && m.querySelector('.ghi-hv-lista');
+  if (!lista) return;
+  const rows = ghiHvFiltradas();
+  const cuenta = {};
+  rows.forEach((r) => { cuenta[r._grupo] = (cuenta[r._grupo] || 0) + 1; });
+  m.querySelector('.ghi-hv-res').innerHTML = `<span><b>${rows.length}</b> hojas de vida ·</span> `
+    + Object.entries(GHI_GRUPOS).filter(([k]) => cuenta[k]).map(([k, [t, c]]) => `<span class="chip ${c}">${esc(t)}: ${cuenta[k]}</span>`).join(' ')
+    + ` · <span class="chip chip-green">Ingresaron: ${rows.filter((r) => r._ingreso).length}</span>`;
+  const fch = (r) => (r.fecha_exacta === false ? `${GHI_MESES[Number(String(r.fecha_recibida).slice(5, 7)) - 1]} ${String(r.fecha_recibida).slice(0, 4)} <small>(solo el mes)</small>` : esc(fechaLegible(r.fecha_recibida)));
+  lista.innerHTML = rows.length ? `<div class="pst-tabla-wrap"><table class="pst-tabla ghi-hv"><thead><tr><th>Fecha</th><th>Persona</th>
+      <th>1er filtro · GH</th><th>2º filtro · Junta</th><th>3er filtro · exámenes</th><th>Resultado</th><th>Estado</th><th>¿Ingresó?</th><th></th></tr></thead><tbody>
+    ${rows.slice(0, 600).map((r) => { const [t, c] = GHI_GRUPOS[r._grupo] || [r._estado, 'chip-gray']; return `<tr>
+      <td>${fch(r)}</td><td><b>${esc(r.nombre)}</b><small>${esc(r.cedula || 'sin cédula')}${r.tipo === 'ADMINISTRATIVO' ? ' · administrativo' : ''}</small></td>
+      <td>${esc(r.filtro1 || '—')}</td><td>${esc(r.filtro2 || '—')}</td><td>${esc(r.filtro3 || '—')}</td><td>${esc(r.resultado || '—')}</td>
+      <td><span class="chip ${c}">${esc(t)}</span></td><td>${r._ingreso ? `✅ ${esc(fechaLegible(r._ingreso))}` : ''}</td>
+      <td><button type="button" class="btn btn-sm" data-ghi-hv-editar="${r.id}" aria-label="Editar">✏️</button></td></tr>`; }).join('')}
+    </tbody></table></div>${rows.length > 600 ? '<p class="ghi-pie">Se muestran las 600 más recientes; usa los filtros o el Excel para ver todo.</p>' : ''}`
+    : '<div class="rst-empty">No hay hojas de vida con estos filtros.</div>';
+}
+function ghiHvExcel() {
+  const rows = ghiHvFiltradas();
+  ghiXlsx(`Hojas_de_vida_${_ghi.hvFil.anio}.xlsx`, [{ nombre: 'Hojas de vida', cols: [{ wch: 12 }, { wch: 14 }, { wch: 36 }, { wch: 14 }, { wch: 24 }, { wch: 24 }, { wch: 24 }, { wch: 24 }, { wch: 26 }, { wch: 12 }, { wch: 30 }],
+    aoa: [['FECHA', 'CÉDULA', 'NOMBRE', 'TIPO', 'PRIMER FILTRO', 'SEGUNDO FILTRO JUNTA', 'TERCER FILTRO EXÁMENES MÉDICOS', 'RESULTADO FINAL', 'ESTADO', 'INGRESÓ', 'OBSERVACIÓN'],
+      ...rows.map((r) => [r.fecha_exacta === false ? GHI_MESES_L[Number(String(r.fecha_recibida).slice(5, 7)) - 1].toUpperCase() : fechaLegible(r.fecha_recibida),
+        r.cedula || '', r.nombre, r.tipo, r.filtro1 || '', r.filtro2 || '', r.filtro3 || '', r.resultado || '', (GHI_GRUPOS[r._grupo] || [r._estado])[0],
+        r._ingreso ? fechaLegible(r._ingreso) : '', r.observacion || ''])] }]);
+}
+// Formulario de una hoja de vida / un reintegro (ventana encima de la de indicadores)
+function ghiFModal() {
+  let m = $('ghf-modal');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'ghf-modal'; m.className = 'modal ghi-sub-modal'; m.hidden = true;
+  m.innerHTML = `<div class="modal-card ghf-card"><div class="modal-head"><h3></h3><span class="spacer"></span>
+      <button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
+    <form class="ghf-form" novalidate></form>
+    <div class="modal-foot"><button type="button" class="btn btn-danger btn-sm" data-ghf-borrar hidden>🗑️ Borrar</button><span class="spacer"></span>
+      <button type="button" class="btn" data-x>Cancelar</button><button type="button" class="btn btn-primary" data-ghf-guardar>Guardar</button></div></div>`;
+  m.addEventListener('click', (e) => {
+    if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
+    if (e.target.closest('[data-ghf-guardar]') && m._guardar) m._guardar(e.target.closest('[data-ghf-guardar]'));
+    if (e.target.closest('[data-ghf-borrar]') && m._borrar) m._borrar();
+  });
+  m.addEventListener('change', (e) => { if (e.target.matches('[name="cedula"]') && m._cedula) m._cedula(e.target.value); });
+  document.body.appendChild(m);
+  return m;
+}
+function ghiOpts(lista, sel, vacio = '—') {
+  return `<option value="">${vacio}</option>` + ((ghiListas()[lista] || []).map((x) => `<option${x.valor === sel ? ' selected' : ''}>${esc(x.valor)}</option>`).join(''));
+}
+// Al escribir la cédula: si ya está en el perfil, trae el nombre y avisa si es un reingreso o si sigue activa
+async function ghiBuscarCedula(m, ced) {
+  const info = m.querySelector('[data-ghf-info]');
+  const c = String(ced || '').replace(/\D/g, '');
+  if (!info) return null;
+  if (c.length < 5) { info.textContent = ''; return null; }
+  const { data } = await sb.from('perfilsociodemografico').select('nombre,estado,tipo,cargo,fecha_retiro').eq('cedula', c).maybeSingle();
+  if (!data) { info.textContent = 'No está en el perfil: sería un ingreso nuevo.'; return null; }
+  const nom = m.querySelector('[name="nombre"]');
+  if (nom && !nom.value.trim()) nom.value = data.nombre || '';
+  info.innerHTML = data.estado === 'ACTIVO'
+    ? `⚠️ <b>${esc(data.nombre || '')}</b> está <b>activo</b> en el perfil (${esc(data.cargo || data.tipo || '')}).`
+    : `🔁 <b>${esc(data.nombre || '')}</b> ya trabajó aquí${data.fecha_retiro ? ` (retiro ${esc(fechaLegible(data.fecha_retiro))})` : ''}: si ingresa es un <b>reingreso</b>.`;
+  return data;
+}
+function ghiHvForm(r) {
+  const m = ghiFModal();
+  const h = ghiHoy();
+  m.querySelector('h3').textContent = r ? '📄 Hoja de vida' : '📄 Nueva hoja de vida';
+  m.querySelector('.ghf-form').innerHTML = `
+    <label>Fecha en que llegó <input type="date" name="fecha_recibida" required max="${h.iso}" value="${esc(r ? r.fecha_recibida : h.iso)}">
+      ${r && r.fecha_exacta === false ? '<small>Del Excel de GH venía solo el mes: se guardó el día 1.</small>' : ''}</label>
+    <label>Personal <select name="tipo"><option value="CONDUCTOR"${!r || r.tipo === 'CONDUCTOR' ? ' selected' : ''}>Conductor</option>
+      <option value="ADMINISTRATIVO"${r && r.tipo === 'ADMINISTRATIVO' ? ' selected' : ''}>Administrativo</option></select></label>
+    <label>Cédula <input type="text" name="cedula" inputmode="numeric" maxlength="15" value="${esc(r?.cedula || '')}"></label>
+    <label>Nombre completo <input type="text" name="nombre" required maxlength="120" value="${esc(r?.nombre || '')}"></label>
+    <p class="ghf-info ghf-ancho" data-ghf-info></p>
+    <label>Cargo al que aspira <input type="text" name="cargo" maxlength="80" value="${esc(r?.cargo || '')}" placeholder="Conductor"></label>
+    <label>1er filtro · Gestión Humana <select name="filtro1">${ghiOpts('HV_ESTADO', r?.filtro1)}</select></label>
+    <label>2º filtro · Junta / Gerencia <select name="filtro2">${ghiOpts('HV_ESTADO', r?.filtro2)}</select></label>
+    <label>3er filtro · exámenes médicos <select name="filtro3">${ghiOpts('HV_ESTADO', r?.filtro3)}</select></label>
+    <label>Resultado final <select name="resultado">${ghiOpts('HV_ESTADO', r?.resultado, 'Todavía no')}</select></label>
+    <label class="ghf-ancho">Observación <textarea name="observacion" rows="2" maxlength="500">${esc(r?.observacion || '')}</textarea></label>
+    ${r && r.texto_original ? `<p class="ghf-ancho ghf-orig">En el Excel de GH decía: ${esc(['filtro1', 'filtro2', 'filtro3', 'resultado'].map((k) => r.texto_original[k]).filter(Boolean).join(' · ') || '—')}</p>` : ''}`;
+  m._cedula = (v) => ghiBuscarCedula(m, v);
+  m.querySelector('[data-ghf-borrar]').hidden = !r;
+  m._borrar = async () => {
+    if (!(await confirmAction({ title: 'Borrar la hoja de vida', message: `Se borra la hoja de vida de ${r.nombre}. Los indicadores se recalculan sin ella.`, okLabel: 'Borrar', danger: true }))) return;
+    const { error } = await sb.from('gh_hojas_vida').delete().eq('id', r.id);
+    if (error) { toast('No se pudo borrar: ' + error.message, 'err'); return; }
+    m.hidden = true; toast('Hoja de vida borrada.', 'ok'); _ghi.cache = {}; ghiIr('hv');
+  };
+  m._guardar = async (btn) => {
+    const f = m.querySelector('.ghf-form');
+    const v = (n) => (f.querySelector(`[name="${n}"]`).value || '').trim();
+    if (!v('fecha_recibida')) { toast('Pon la fecha en que llegó la hoja de vida.', 'err'); return; }
+    if (!v('nombre')) { toast('Falta el nombre.', 'err'); return; }
+    const p = { fecha_recibida: v('fecha_recibida'), tipo: v('tipo'), cedula: v('cedula') || null, nombre: v('nombre'), cargo: v('cargo') || null,
+      filtro1: v('filtro1') || null, filtro2: v('filtro2') || null, filtro3: v('filtro3') || null, resultado: v('resultado') || null, observacion: v('observacion') || null };
+    if (!r || p.fecha_recibida !== r.fecha_recibida) p.fecha_exacta = true;
+    btn.disabled = true;
+    const { error } = r ? await sb.from('gh_hojas_vida').update(p).eq('id', r.id) : await sb.from('gh_hojas_vida').insert(p);
+    btn.disabled = false;
+    if (error) { toast('No se pudo guardar: ' + error.message, 'err'); return; }
+    m.hidden = true; toast('Hoja de vida guardada.', 'ok'); _ghi.cache = {}; ghiIr('hv');
+  };
+  m.hidden = false;
+  if (r?.cedula) ghiBuscarCedula(m, r.cedula);
+}
+
+// ---------------- 🔁 solicitudes de reintegro ----------------
+async function ghiPintarRe() {
+  const body = ghiModal().querySelector('.ghi-body');
+  const h = ghiHoy();
+  await ghiDatos(_ghi.anio || h.anio);
+  const fil = _ghi.reFil;
+  if (fil.anio == null) fil.anio = h.anio;
+  const rows = await ghiTraer(() => {
+    let q = sb.from('gh_reintegros').select('*');
+    q = fil.anio === 0 ? q.is('fecha_solicitud', null) : q.gte('fecha_solicitud', `${fil.anio}-01-01`).lt('fecha_solicitud', `${fil.anio + 1}-01-01`);
+    return q.order('fecha_solicitud', { ascending: false, nullsFirst: false }).order('id', { ascending: false });
+  });
+  const ing = await ghiIngresosDe([...new Set(rows.map((r) => r.cedula).filter(Boolean))], `${fil.anio === 0 ? 2019 : fil.anio}-01-01`);
+  rows.forEach((r) => { r._ingreso = r.fecha_solicitud ? ((ing[r.cedula] || []).filter((fi) => fi >= r.fecha_solicitud).sort()[0] || null) : null; });
+  _ghi.re = rows;
+  const anios = [];
+  for (let y = h.anio; y >= 2025; y--) anios.push(y);
+  body.innerHTML = `<p class="ghi-intro">Las solicitudes de personas retiradas que piden volver: con qué afiliado, la carpeta, cuándo se pidió concepto a las áreas y la respuesta.</p>
+    <div class="ghi-barra">
+      <label class="ghi-sel">Año <select data-ghi-ref="anio">${anios.map((y) => `<option value="${y}"${y === fil.anio ? ' selected' : ''}>${y}</option>`).join('')}
+        <option value="0"${fil.anio === 0 ? ' selected' : ''}>Sin fecha</option></select></label>
+      <label class="ghi-sel">Respuesta <select data-ghi-ref="resp"><option value="">Todas</option><option value="(sin respuesta)"${fil.resp === '(sin respuesta)' ? ' selected' : ''}>Sin respuesta</option>
+        ${(ghiListas().REINTEGRO_RESPUESTA || []).map((x) => `<option${x.valor === fil.resp ? ' selected' : ''}>${esc(x.valor)}</option>`).join('')}</select></label>
+      <input type="search" class="ghi-buscar" data-ghi-ref="q" value="${esc(fil.q)}" placeholder="Buscar nombre o cédula" aria-label="Buscar">
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-sm" data-ghi-re-xls>⬇️ Excel</button>
+      <button type="button" class="btn btn-sm btn-primary" data-ghi-re-nueva>➕ Nueva solicitud</button></div>
+    <div class="ghi-hv-res"></div><div class="ghi-re-lista"></div>`;
+  ghiReTabla();
+}
+function ghiReFiltradas() {
+  const f = _ghi.reFil, q = (f.q || '').trim().toUpperCase();
+  return _ghi.re.filter((r) => (!f.resp || (f.resp === '(sin respuesta)' ? !r.respuesta : r.respuesta === f.resp))
+    && (!q || String(r.nombre || '').includes(q) || String(r.cedula || '').includes(q.replace(/\D/g, '') || '¬')));
+}
+const GHI_RESP_CHIP = { Autorizado: 'chip-green', 'No autorizado': 'chip-red', Aplazado: 'chip-amber', 'Se retira del proceso': 'chip-gray', 'Contratado por otra empresa': 'chip-gray' };
+function ghiReTabla() {
+  const m = $('ghi-modal');
+  const lista = m && m.querySelector('.ghi-re-lista');
+  if (!lista) return;
+  const rows = ghiReFiltradas();
+  const c = {};
+  rows.forEach((r) => { const k = r.respuesta || 'Sin respuesta'; c[k] = (c[k] || 0) + 1; });
+  m.querySelector('.ghi-hv-res').innerHTML = `<span><b>${rows.length}</b> solicitudes ·</span> ` + Object.entries(c).map(([k, n]) => `<span class="chip ${GHI_RESP_CHIP[k] || 'chip-gray'}">${esc(k)}: ${n}</span>`).join(' ')
+    + ` · <span class="chip chip-green">Ya reingresaron: ${rows.filter((r) => r._ingreso).length}</span>`;
+  lista.innerHTML = rows.length ? `<div class="pst-tabla-wrap"><table class="pst-tabla ghi-hv"><thead><tr><th>Solicitud</th><th>Persona</th><th>Solicita con</th>
+      <th>Carpeta</th><th>Pedido a áreas</th><th>Respuesta</th><th>¿Reingresó?</th><th></th></tr></thead><tbody>
+    ${rows.slice(0, 600).map((r) => `<tr><td>${r.fecha_solicitud ? esc(fechaLegible(r.fecha_solicitud)) : '<small>sin fecha</small>'}</td>
+      <td><b>${esc(r.nombre || '(sin nombre)')}</b><small>${esc(r.cedula)}</small></td><td>${esc(r.solicita_con || '—')}</td><td>${esc(r.carpeta || '')}</td>
+      <td>${esc(fechaLegible(r.fecha_areas || ''))}</td>
+      <td>${r.respuesta ? `<span class="chip ${GHI_RESP_CHIP[r.respuesta] || 'chip-gray'}">${esc(r.respuesta)}</span>${r.fecha_respuesta ? `<small>${esc(fechaLegible(r.fecha_respuesta))}</small>` : ''}` : '<span class="chip chip-gray">Sin respuesta</span>'}</td>
+      <td>${r._ingreso ? `✅ ${esc(fechaLegible(r._ingreso))}` : ''}</td>
+      <td><button type="button" class="btn btn-sm" data-ghi-re-editar="${r.id}" aria-label="Editar">✏️</button></td></tr>`).join('')}
+    </tbody></table></div>${rows.length > 600 ? '<p class="ghi-pie">Se muestran las 600 más recientes; usa los filtros o el Excel.</p>' : ''}`
+    : '<div class="rst-empty">No hay solicitudes con estos filtros.</div>';
+}
+function ghiReExcel() {
+  const rows = ghiReFiltradas();
+  ghiXlsx(`Reintegros_${_ghi.reFil.anio || 'sin_fecha'}.xlsx`, [{ nombre: 'Reintegros', cols: [{ wch: 14 }, { wch: 34 }, { wch: 30 }, { wch: 30 }, { wch: 10 }, { wch: 14 }, { wch: 18 }, { wch: 14 }, { wch: 14 }, { wch: 30 }],
+    aoa: [['CÉDULA', 'APELLIDO Y NOMBRES', 'AFILIADOS CON LOS QUE TRABAJÓ', 'SOLICITUD REINGRESO CON', 'CARPETA', 'FECHA DE SOLICITUD', 'RESPUESTA', 'FECHA RESPUESTA', 'REINGRESÓ', 'OBSERVACIÓN'],
+      ...rows.map((r) => [r.cedula, r.nombre || '', r.afiliados_anteriores || '', r.solicita_con || '', r.carpeta || '', fechaLegible(r.fecha_solicitud || ''),
+        r.respuesta || '', fechaLegible(r.fecha_respuesta || ''), r._ingreso ? fechaLegible(r._ingreso) : '', r.observacion || ''])] }]);
+}
+function ghiReForm(r) {
+  const m = ghiFModal();
+  const h = ghiHoy();
+  m.querySelector('h3').textContent = r ? '🔁 Solicitud de reintegro' : '🔁 Nueva solicitud de reintegro';
+  m.querySelector('.ghf-form').innerHTML = `
+    <label>Cédula <input type="text" name="cedula" inputmode="numeric" maxlength="15" required value="${esc(r?.cedula || '')}"></label>
+    <label>Nombre <input type="text" name="nombre" maxlength="120" value="${esc(r?.nombre || '')}" placeholder="Sale solo del perfil"></label>
+    <p class="ghf-info ghf-ancho" data-ghf-info></p>
+    <label>Fecha de la solicitud <input type="date" name="fecha_solicitud" max="${h.iso}" value="${esc(r ? (r.fecha_solicitud || '') : h.iso)}"></label>
+    <label>Solicita el reingreso con <input type="text" name="solicita_con" maxlength="120" value="${esc(r?.solicita_con || '')}" placeholder="Afiliado o APL"></label>
+    <label class="ghf-ancho">Afiliados con los que trabajó antes <input type="text" name="afiliados_anteriores" maxlength="250" value="${esc(r?.afiliados_anteriores || '')}"></label>
+    <label>Carpeta <input type="text" name="carpeta" maxlength="30" value="${esc(r?.carpeta || '')}"></label>
+    <label>Se pidió concepto a las áreas el <input type="date" name="fecha_areas" max="${h.iso}" value="${esc(r?.fecha_areas || '')}"></label>
+    <label>Respuesta <select name="respuesta">${ghiOpts('REINTEGRO_RESPUESTA', r?.respuesta, 'Todavía sin respuesta')}</select></label>
+    <label>Fecha de la respuesta <input type="date" name="fecha_respuesta" max="${h.iso}" value="${esc(r?.fecha_respuesta || '')}"></label>
+    <label class="ghf-ancho">Observación <textarea name="observacion" rows="2" maxlength="500">${esc(r?.observacion || '')}</textarea></label>`;
+  m._cedula = (v) => ghiBuscarCedula(m, v);
+  m.querySelector('[data-ghf-borrar]').hidden = !r;
+  m._borrar = async () => {
+    if (!(await confirmAction({ title: 'Borrar la solicitud', message: `Se borra la solicitud de reintegro de ${r.nombre || r.cedula}.`, okLabel: 'Borrar', danger: true }))) return;
+    const { error } = await sb.from('gh_reintegros').delete().eq('id', r.id);
+    if (error) { toast('No se pudo borrar: ' + error.message, 'err'); return; }
+    m.hidden = true; toast('Solicitud borrada.', 'ok'); _ghi.cache = {}; ghiIr('re');
+  };
+  m._guardar = async (btn) => {
+    const f = m.querySelector('.ghf-form');
+    const v = (n) => (f.querySelector(`[name="${n}"]`).value || '').trim();
+    if (!v('cedula').replace(/\D/g, '')) { toast('Falta la cédula.', 'err'); return; }
+    const p = { cedula: v('cedula'), nombre: v('nombre') || null, fecha_solicitud: v('fecha_solicitud') || null, solicita_con: v('solicita_con') || null,
+      afiliados_anteriores: v('afiliados_anteriores') || null, carpeta: v('carpeta') || null, fecha_areas: v('fecha_areas') || null,
+      respuesta: v('respuesta') || null, fecha_respuesta: v('fecha_respuesta') || null, observacion: v('observacion') || null };
+    if (p.respuesta && !p.fecha_respuesta) p.fecha_respuesta = h.iso;
+    btn.disabled = true;
+    const { error } = r ? await sb.from('gh_reintegros').update(p).eq('id', r.id) : await sb.from('gh_reintegros').insert(p);
+    btn.disabled = false;
+    if (error) { toast('No se pudo guardar: ' + error.message, 'err'); return; }
+    m.hidden = true; toast('Solicitud guardada.', 'ok'); _ghi.cache = {}; ghiIr('re');
+  };
+  m.hidden = false;
+  if (r?.cedula) ghiBuscarCedula(m, r.cedula);
 }
 
 // ===================================================================================

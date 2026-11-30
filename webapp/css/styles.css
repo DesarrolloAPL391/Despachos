@@ -4368,3 +4368,151 @@ tr.qrc-sel td { background: #fff1f1; }
   .pf-doc-acc { width: 100%; padding-left: 36px; }
   .pf-foto-abrir { align-self: flex-start; }
 }
+
+/* ===== 🎯 Indicadores de Gestión Humana (sql/220) ===== */
+.ghi-card { max-width: 1240px; height: 94vh; max-height: 94vh; }
+.ghi-pest { display: flex; gap: 4px; padding: 8px 16px 0; border-bottom: 1px solid var(--border); background: #fafbfd; overflow-x: auto; flex: none; }
+.ghi-tab { border: 0; background: none; padding: 9px 12px; border-radius: 10px 10px 0 0; font-weight: 600; font-size: 13.5px; color: #52514e; white-space: nowrap; }
+.ghi-tab.on { background: var(--surface); color: var(--text); box-shadow: 0 -2px 0 var(--primary) inset; }
+.ghi-body { padding: 14px 18px 22px; overflow-y: auto; flex: 1; min-height: 0; }
+.ghi-intro { color: var(--muted); font-size: 13px; margin: 0 0 10px; line-height: 1.5; }
+.ghi-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+.ghi-barra .spacer { flex: 1; }
+.ghi-sel { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.ghi-sel select, .ghi-buscar { padding: 6px 8px; border: 1px solid #d6d3d1; border-radius: 8px; background: #fff; font-size: 13px; }
+.ghi-buscar { min-width: 200px; }
+.ghi-seg { display: inline-flex; border: 1px solid #d6d3d1; border-radius: 9px; overflow: hidden; }
+.ghi-seg button { border: 0; background: #fff; padding: 6px 12px; font-size: 13px; }
+.ghi-seg button + button { border-left: 1px solid #d6d3d1; }
+.ghi-seg button.on { background: #1c1c1c; color: #fff; }
+.ghi-seg button:disabled { color: #b5b3ae; cursor: not-allowed; }
+.ghi-inds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.ghi-ind { border: 1px solid #d6d3d1; background: #fff; border-radius: 999px; padding: 6px 12px; font-size: 13px; }
+.ghi-ind.on { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+.ghi-ficha { border: 1px solid #e7e5e4; border-radius: 12px; padding: 8px 12px; margin-bottom: 12px; background: #fcfcfb; }
+.ghi-ficha summary { cursor: pointer; font-weight: 600; font-size: 13.5px; }
+.ghi-ficha summary small { color: var(--muted); font-weight: 400; margin-left: 4px; }
+.ghi-dl { display: grid; grid-template-columns: minmax(150px, 220px) minmax(0, 1fr); gap: 4px 14px; margin: 10px 0 6px; font-size: 13px; }
+.ghi-dl dt { font-weight: 600; color: #52514e; }
+.ghi-dl dd { margin: 0; overflow-wrap: anywhere; }
+.ghi-nota { font-size: 12.5px; color: #92400e; background: #fffbeb; border-radius: 8px; padding: 6px 9px; margin: 6px 0; }
+.ghi-ficha-pie { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.ghi-ficha-pie .spacer { flex: 1; }
+.ghi-meta-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 12px; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
+.ghi-meta-form label { display: flex; flex-direction: column; gap: 4px; }
+.ghi-meta-form input, .ghi-meta-form select, .ghi-meta-form textarea { padding: 6px 8px; border: 1px solid #d6d3d1; border-radius: 8px; font-size: 13px; }
+.ghi-meta-nota { grid-column: 1 / -1; }
+.ghi-meta-acc { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
+.ghi-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.ghi-kpi { border: 1px solid #e7e5e4; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; background: #fff; }
+.ghi-kpi span { font-size: 12px; color: var(--muted); }
+.ghi-kpi b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.ghi-kpi-h { grid-column: span 2; }
+.ghi-kpi-h b { font-size: 30px; }
+.ghi-kpi em { font-style: normal; align-self: flex-start; }
+.ghi-avisos { margin-bottom: 10px; }
+.ghi-avisos p { margin: 0 0 6px; font-size: 13px; line-height: 1.6; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 7px 10px; }
+.ghi-avisos p .btn { margin-left: 8px; vertical-align: baseline; }
+.ghi-graf { position: relative; margin: 0 0 12px; border: 1px solid #e7e5e4; border-radius: 12px; padding: 10px 12px 4px; background: #fff; }
+.ghi-graf svg { width: 100%; height: auto; display: block; }
+.ghi-g-t { font-weight: 600; font-size: 13.5px; }
+.ghi-g-t small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+.ghi-g-grid { stroke: #ecebe8; stroke-width: 1; }
+.ghi-g-ax { fill: #6b6b6b; font-size: 11px; }
+.ghi-g-ax.sel { fill: #1c1c1c; font-weight: 700; }
+.ghi-g-lab { fill: #1c1c1c; font-size: 12px; font-weight: 700; }
+.ghi-g-meta { stroke: #52514e; stroke-width: 1.5; stroke-dasharray: 5 4; }
+.ghi-g-mt { fill: #52514e; font-size: 11.5px; font-weight: 600; }
+.ghi-g-hit { fill: transparent; cursor: pointer; }
+.ghi-g-hit:hover { fill: rgba(0, 0, 0, .035); }
+.ghi-ley { display: flex; gap: 14px; font-size: 12.5px; color: #52514e; margin: 4px 0 0; }
+.ghi-ley i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.ghi-tip { position: absolute; z-index: 5; max-width: 230px; background: #1c1c1c; color: #fff; font-size: 12px; line-height: 1.35; padding: 6px 8px; border-radius: 7px; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
+.ghi-tabla-wrap { position: relative; overflow-x: auto; border: 1px solid #e7e5e4; border-radius: 12px; background: #fff; }
+.ghi-tabla { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ghi-tabla th, .ghi-tabla td { padding: 5px 6px; border-bottom: 1px solid #efeeeb; text-align: right; vertical-align: top; white-space: nowrap; }
+.ghi-tabla th[scope="row"] { text-align: left; font-weight: 500; white-space: normal; min-width: 200px; position: sticky; left: 0; background: #fff; z-index: 1; }
+.ghi-tabla thead th { background: #fafaf9; font-size: 12px; color: #52514e; position: sticky; top: 0; }
+.ghi-tabla thead th:first-child { text-align: left; left: 0; z-index: 2; }
+.ghi-tabla thead th button { border: 0; background: none; font: inherit; color: inherit; padding: 2px 4px; border-radius: 6px; }
+.ghi-tabla thead th button:not(:disabled):hover { background: #ecebe8; }
+.ghi-tabla .sel { background: #fff7ed; }
+.ghi-tabla thead th.sel { background: #ffedd5; color: #1c1c1c; }
+.ghi-tabla .ghi-fut { background: #fafaf9; }
+.ghi-tabla .ghi-tot { background: #f5f5f4; font-weight: 600; }
+.ghi-tabla tr.ghi-fuerte th, .ghi-tabla tr.ghi-fuerte td { font-weight: 700; }
+.ghi-tabla tr.ghi-sub th[scope="row"] { padding-left: 20px; color: #52514e; }
+.ghi-tabla tr.ghi-alerta th[scope="row"] { color: #b45309; }
+.ghi-tabla tr.ghi-meta-f th, .ghi-tabla tr.ghi-meta-f td { color: #52514e; font-style: italic; }
+.ghi-tabla td small { display: block; font-size: 11px; color: #6b6b6b; font-weight: 400; }
+.ghi-n { border: 0; background: none; font: inherit; color: #1d4ed8; padding: 0 2px; text-decoration: underline; text-decoration-color: #bfdbfe; text-underline-offset: 2px; }
+.ghi-n:hover { text-decoration-color: currentColor; }
+.ghi-rep { color: #8a8780 !important; }
+span.ghi-rep { font-size: 11px; }
+.ghi-cu-si, .ghi-cu-no { font-size: 13px; }
+.ghi-pie { font-size: 12px; color: var(--muted); margin: 6px 2px 14px; }
+.ghi-h4 { margin: 14px 0 8px; font-size: 14.5px; }
+.ghi-h4 small { color: var(--muted); font-weight: 400; margin-left: 4px; }
+.ghi-hbars { position: relative; border: 1px solid #e7e5e4; border-radius: 12px; padding: 4px 12px 10px; margin-bottom: 12px; background: #fff; }
+.ghi-hb { display: grid; grid-template-columns: minmax(150px, 240px) minmax(0, 1fr) 90px 64px; align-items: center; gap: 10px; font-size: 13px; padding: 3px 0; }
+.ghi-hb-l { overflow-wrap: anywhere; }
+.ghi-hb-bar { border: 0; background: none; padding: 4px 0; cursor: pointer; text-align: left; }
+.ghi-hb-bar i { display: block; height: 14px; border-radius: 0 4px 4px 0; background: #257de0; }
+.ghi-hb b { font-variant-numeric: tabular-nums; text-align: right; }
+.ghi-hb b small { color: var(--muted); font-weight: 400; }
+.ghi-hb-m { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ghi-hb.ghi-alerta .ghi-hb-l { color: #b45309; }
+.ghi-hb.ghi-alerta .ghi-hb-bar i { background: #a8a29e; }
+.ghi-an { border: 1px solid #e7e5e4; border-radius: 12px; padding: 4px 14px 12px; background: #fcfcfb; }
+.ghi-an-g { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ghi-an-g label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.ghi-an-g textarea { padding: 8px; border: 1px solid #d6d3d1; border-radius: 9px; font-size: 13px; resize: vertical; color: var(--text); font-weight: 400; }
+.ghi-an-pie { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); }
+.ghi-an-pie .spacer { flex: 1; }
+.ghi-an-antes { margin-top: 10px; font-size: 13px; }
+.ghi-an-antes summary { cursor: pointer; color: #1d4ed8; }
+.ghi-an-antes p { margin: 2px 0 6px; }
+.ghi-pend td, .ghi-hv td { vertical-align: top; }
+.ghi-pend td small, .ghi-hv td small { display: block; color: var(--muted); font-size: 11.5px; }
+.ghi-pend td:not(:first-child), .ghi-hv td:not(:first-child), .ghi-pend th:not(:first-child), .ghi-hv th:not(:first-child) { text-align: left; }
+.ghi-pend select, .ghi-pend input { padding: 5px 6px; border: 1px solid #d6d3d1; border-radius: 7px; font-size: 12.5px; width: 100%; min-width: 130px; max-width: 180px; }
+.ghi-pend input[data-f="detalle"] { min-width: 100px; max-width: 130px; }
+.ghi-pend input[type="date"] { min-width: 135px; }
+.ghi-pista { color: #52514e; font-size: 12px; max-width: 200px; white-space: normal; }
+.ghi-hecho td { color: #15803d; font-weight: 600; background: #f0fdf4; }
+.ghi-hv-res { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; margin-bottom: 8px; }
+.ghi-sub-modal { z-index: 2100; }
+.ghq-card { max-width: 1040px; }
+.ghq-body { padding: 12px 16px 18px; overflow-y: auto; }
+.ghq-n { margin: 0 0 8px; font-size: 13px; }
+.ghq-tabla td:not(:first-child), .ghq-tabla th:not(:first-child) { text-align: left; }
+.ghf-card { max-width: 720px; }
+.ghf-form { padding: 16px 20px; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+.ghf-form label { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--muted); font-weight: 500; min-width: 0; }
+.ghf-form input, .ghf-form select, .ghf-form textarea { padding: 8px 9px; border: 1px solid #d6d3d1; border-radius: 9px; font-size: 14px; color: var(--text); background: #fff; }
+.ghf-form label small { font-weight: 400; }
+.ghf-ancho { grid-column: 1 / -1; }
+.ghf-info { margin: -4px 0 0; font-size: 12.5px; color: #52514e; min-height: 0; }
+.ghf-info:empty { display: none; }
+.ghf-orig { font-size: 12px; color: #8a8780; margin: 0; }
+@media (max-width: 720px) {
+  #ghi-modal { padding: 0; }
+  .ghi-card { height: 100vh; max-height: 100vh; border-radius: 0; }
+  .ghi-body { padding: 12px 12px 18px; }
+  .ghi-kpi-h { grid-column: 1 / -1; }
+  .ghi-inds { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  .ghi-ind { white-space: nowrap; flex: none; }
+  .ghi-kpis { grid-template-columns: 1fr 1fr; }
+  .ghi-kpi b { font-size: 19px; }
+  .ghi-kpi-h b { font-size: 24px; }
+  .ghi-dl { grid-template-columns: 1fr; }
+  .ghi-dl dd { margin-bottom: 6px; }
+  .ghi-meta-form { grid-template-columns: 1fr 1fr; }
+  .ghi-an-g { grid-template-columns: 1fr; }
+  .ghi-hb { grid-template-columns: minmax(0, 1fr) 70px; }
+  .ghi-hb-bar { grid-column: 1 / -1; grid-row: 2; }
+  .ghi-hb-m { display: none; }
+  .ghi-tabla th[scope="row"] { min-width: 140px; }
+  .ghf-form { grid-template-columns: 1fr; }
+  .ghi-buscar { min-width: 0; flex: 1; }
+}
