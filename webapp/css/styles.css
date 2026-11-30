@@ -4429,7 +4429,8 @@ tr.qrc-sel td { background: #fff1f1; }
 .ghi-ley i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
 .ghi-tip { position: absolute; z-index: 5; max-width: 230px; background: #1c1c1c; color: #fff; font-size: 12px; line-height: 1.35; padding: 6px 8px; border-radius: 7px; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
 .ghi-tabla-wrap { position: relative; overflow-x: auto; border: 1px solid #e7e5e4; border-radius: 12px; background: #fff; }
-.ghi-tabla { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+/* table-layout: auto — la regla general del celular (table-layout: fixed, ancho 100 %) montaba unas columnas sobre otras */
+.ghi-tabla { width: 100%; table-layout: auto; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .ghi-tabla th, .ghi-tabla td { padding: 5px 6px; border-bottom: 1px solid #efeeeb; text-align: right; vertical-align: top; white-space: nowrap; }
 .ghi-tabla th[scope="row"] { text-align: left; font-weight: 500; white-space: normal; min-width: 200px; position: sticky; left: 0; background: #fff; z-index: 1; }
 .ghi-tabla thead th { background: #fafaf9; font-size: 12px; color: #52514e; position: sticky; top: 0; }
@@ -4501,7 +4502,57 @@ span.ghi-rep { font-size: 11px; }
 .ghi-afi .ghi-afi-apl .ghi-hb-bar i { background: #257de0; }
 .ghi-afi .ghi-afi-afi .ghi-hb-bar i { background: #f47230; }
 .ghi-afi-mas > summary { cursor: pointer; font-size: 13px; color: var(--primary, #1f6fd1); padding: 6px 0; }
+/* 📅 cronograma (sql/221): 4 casillas por mes; verde hecha, ámbar a medias, rojo no, gris vacaciones / no aplica */
+.ghc-tabla th[scope="row"] { max-width: 420px; }
+.ghc-tabla thead th { text-align: center; }
+.ghc-tabla thead th:first-child, .ghc-tabla thead th:last-child { text-align: left; white-space: normal; }
+.ghc-tabla thead th small { display: block; font-weight: 400; font-size: 10.5px; color: #8a8780; }
+.ghc-act-h { display: block; min-width: 260px; }
+/* el ancho mínimo va en el contenido: en una tabla el min-width de la celda no se respeta */
+.ghc-act { display: flex; gap: 8px; align-items: flex-start; min-width: 260px; }
+.ghc-act > div { flex: 1; min-width: 0; }
+.ghc-act b { font-weight: 600; }
+.ghc-n { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 18px; }
+.ghc-sub { display: block; color: var(--muted); font-weight: 400; font-size: 12px; margin-top: 2px; line-height: 1.35; }
+.ghc-ed { opacity: .55; font-size: 13px; padding: 2px 4px; }
+.ghc-ed:hover, .ghc-ed:focus-visible { opacity: 1; }
+.ghi-tabla td.ghc-c { padding: 3px 4px; text-align: center; vertical-align: middle; }
+/* ancho fijo: un select con ancho en % dentro de una celda se encoge hasta montarse sobre la de al lado */
+.ghc-c select { width: 108px; font: inherit; font-size: 12.5px; padding: 5px 2px; border-radius: 7px; border: 1px solid #d6d3d1; background: #fff; color: var(--text); }
+.ghc-c.ok select { background: #e8f5ec; border-color: #9fd3b0; }
+.ghc-c.mid select { background: #fff6e0; border-color: #f0cf87; }
+.ghc-c.no select { background: #fdecec; border-color: #f2b3b3; }
+.ghc-c.est select { background: #f1f0ee; color: #57534e; }
+.ghc-c.ghi-fut select { visibility: hidden; }
+.ghc-nota { font-style: normal; font-size: 11px; color: var(--muted); margin-left: 2px; }
+.ghi-tabla td.ghc-pct { font-weight: 600; vertical-align: middle; }
+.ghi-tabla td.ghc-ev { text-align: left; white-space: normal; font-size: 12.5px; color: #44403c; vertical-align: middle; }
+.ghc-ev-t { display: block; min-width: 210px; }
+.ghi-tabla td.ghc-ev.al { color: #b45309; font-weight: 600; }
+.ghi-tabla td.ghc-ev.gris { color: #8a8780; }
+.ghc-tabla tr.ghc-off th, .ghc-tabla tr.ghc-off td { opacity: .55; }
+.ghc-kpi-sin b, .ghc-kpi-alerta b { color: #b45309; }
+.ghc-anio { margin: 12px 0; border: 1px solid #e7e5e4; border-radius: 12px; padding: 8px 12px; background: #fff; }
+.ghc-anio > summary { cursor: pointer; font-weight: 600; font-size: 14px; padding: 2px 0; }
+.ghc-anio > summary small { color: var(--muted); font-weight: 400; margin-left: 4px; }
+.ghc-anio .ghi-tabla-wrap { margin-top: 8px; }
+.ghc-anio-t th[scope="row"] { font-weight: 400; }
+.ghc-anio-t thead th:not(:first-child) { text-align: center; }
+.ghc-anio-l { display: block; min-width: 240px; }
+.ghi-tabla .ghc-anio-t td, .ghc-anio-t td { text-align: center; padding: 3px; }
+.ghc-chip { border: 0; border-radius: 6px; padding: 3px 6px; font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; min-width: 40px; }
+.ghc-chip.ok { background: #e8f5ec; color: #166534; }
+.ghc-chip.mid { background: #fff6e0; color: #92400e; }
+.ghc-chip.no { background: #fdecec; color: #991b1b; }
+.ghc-chip.na { background: #f1f0ee; color: #78716c; }
+.ghf-form label.ghc-chk { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
 @media (max-width: 720px) {
+  .ghi-tabla { width: max-content; min-width: 100%; }
+  .ghc-act, .ghc-act-h { min-width: 170px; }
+  .ghc-c select { width: 100px; }
+  .ghc-ev-t { min-width: 170px; }
+  .ghc-anio-l { min-width: 150px; }
+  .ghc-sub { font-size: 11.5px; }
   .ghi-afi .ghi-hb { grid-template-columns: minmax(0, 1fr) 80px; }
   #ghi-modal { padding: 0; }
   .ghi-card { height: 100vh; max-height: 100vh; border-radius: 0; }

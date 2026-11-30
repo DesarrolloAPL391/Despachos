@@ -15726,6 +15726,9 @@ function thMapa() {
       { k: 'indicadores', icon: '🎯', l: 'Indicadores de Gestión Humana', e: 'si',
         que: 'Los 5 indicadores del libro de GH (hojas de vida vinculadas y negadas, ingreso con afiliado o APL, tipo de desvinculación y motivo de retiro) más rotación y reintegros, mes a mes y sin digitar números: salen del personal. GH escribe el análisis y las acciones del mes; se baja en Excel con el formato del libro.',
         donde: '👥 Talento humano → 🎯 Indicadores de Gestión Humana', quien: 'Gestión Humana y Gerencia', ver: isTalentoHumano, abrir: () => openGhInd('ind') },
+      { k: 'cronograma', icon: '📅', l: 'Cronograma de Gestión Humana', e: 'si', id: 'nav-th-crono',
+        que: 'Las actividades del proceso de vinculación semana por semana (hecha, a medias, no, vacaciones…) con el % de cumplimiento de cada mes y, al lado, lo que el ERP registró de cada una (hojas de vida, antecedentes, ingresos, retiros, papelería).',
+        donde: '👥 Talento humano → 🎯 Indicadores de Gestión Humana → 📅 Cronograma', quien: 'Gestión Humana', ver: isTalentoHumano, abrir: () => openGhInd('cron') },
       { k: 'estadisticas', icon: '📊', l: 'Estadísticas del personal', e: 'si',
         que: 'Cumpleaños, rotación (ingresos y retiros), demografía, laboral y salarios, salud y seguridad social, familia, licencias y calidad de los datos.',
         donde: '👥 Talento humano → 📊 Estadísticas', quien: 'Gestión Humana', ver: isTalentoHumano, abrir: () => openPerfilStats('resumen') },
@@ -21051,13 +21054,16 @@ function ghiModal() {
   m.addEventListener('mouseover', ghiTip);
   m.addEventListener('mouseout', (e) => { if (e.target.closest('[data-tip]')) ghiTipOcultar(); });
   // la ficha queda abierta o cerrada aunque se cambie de mes (el toggle no burbujea: se escucha en captura)
-  m.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('.ghi-ficha')) _ghi.fichaAbierta = e.target.open; }, true);
+  m.addEventListener('toggle', (e) => {
+    if (e.target.matches && e.target.matches('.ghi-ficha')) _ghi.fichaAbierta = e.target.open;
+    if (e.target.matches && e.target.matches('.ghc-anio') && _ghi.cr) _ghi.cr.anioAbierto = e.target.open;
+  }, true);
   document.body.appendChild(m);
   return m;
 }
 function ghiPestanas() {
   const p = [['ind', '🎯 Indicadores'], ['pend', `🚪 Retiros sin motivo${GH_SIN_MOTIVO ? ` <span class="nav-badge">${GH_SIN_MOTIVO}</span>` : ''}`],
-    ['hv', '📄 Hojas de vida'], ['re', '🔁 Reintegros']];
+    ['hv', '📄 Hojas de vida'], ['re', '🔁 Reintegros'], ['cron', '📅 Cronograma']];
   ghiModal().querySelector('.ghi-pest').innerHTML = p.map(([k, t]) =>
     `<button type="button" role="tab" class="ghi-tab${_ghi.pest === k ? ' on' : ''}" aria-selected="${_ghi.pest === k}" data-ghi-pest="${k}">${t}</button>`).join('');
 }
@@ -21079,6 +21085,7 @@ async function ghiIr(pest) {
     if (pest === 'ind') await ghiPintarInd();
     else if (pest === 'pend') await ghiPintarPend();
     else if (pest === 'hv') await ghiPintarHv();
+    else if (pest === 'cron') await ghiPintarCron();
     else await ghiPintarRe();
   } catch (e) {
     body.innerHTML = `<div class="cump-empty">No se pudo cargar: ${esc(e.message || e)}</div>`;
@@ -21406,7 +21413,12 @@ async function ghiClick(e) {
   if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
   const b = (s) => e.target.closest(s);
   let x;
-  if (b('[data-ghi-recargar]')) { _ghi.cache = {}; await refrescarGhPend(false); ghiIr(_ghi.pest); return; }
+  if (b('[data-ghi-recargar]')) { _ghi.cache = {}; if (_ghi.cr) _ghi.cr.datos = {}; await refrescarGhPend(false); ghiIr(_ghi.pest); return; }
+  if ((x = b('[data-ghc-mes]'))) { _ghi.cr.mes = Number(x.dataset.ghcMes); ghcRefrescar(); return; }
+  if (b('[data-ghc-nueva]')) { ghcActForm(null); return; }
+  if ((x = b('[data-ghc-editar]'))) { ghcActForm(_ghi.cr.datos[_ghi.cr.anio].actividades.find((a) => String(a.id) === x.dataset.ghcEditar)); return; }
+  if (b('[data-ghc-xls]')) { ghcExcel(); return; }
+  if ((x = b('[data-ghc-copiar]'))) { ghcCopiar(Number(x.dataset.ghcCopiar)); return; }
   if ((x = b('[data-ghi-pest]'))) { ghiIr(x.dataset.ghiPest); return; }
   if ((x = b('[data-ghi-ind]'))) { _ghi.ind = x.dataset.ghiInd; ghiIr('ind'); return; }
   if ((x = b('[data-ghi-tipo]'))) { if (!x.disabled) { _ghi.tipo = x.dataset.ghiTipo; ghiIr('ind'); } return; }
@@ -21431,6 +21443,9 @@ function ghiCambio(e) {
   const t = e.target;
   if (t.matches('[data-ghi-anio]')) { _ghi.anio = Number(t.value); _ghi.mes = null; ghiIr('ind'); return; }
   if (t.matches('[data-ghi-pend-desde]')) { _ghi.pendDesde = t.value; ghiIr('pend'); return; }
+  if (t.matches('[data-ghc-anio]')) { _ghi.cr.anio = Number(t.value); _ghi.cr.mes = null; ghiIr('cron'); return; }
+  if (t.matches('[data-ghc-mes-sel]')) { _ghi.cr.mes = Number(t.value); ghcRefrescar(); return; }
+  if (t.matches('[data-ghc-cel]')) { ghcMarcar(t); return; }
   if (t.matches('[data-ghi-hvf]')) {
     const k = t.dataset.ghiHvf;
     if (k === 'q') return;
@@ -21941,6 +21956,275 @@ function ghiReForm(r) {
   };
   m.hidden = false;
   if (r?.cedula) ghiBuscarCedula(m, r.cedula);
+}
+
+// ---------------- 📅 Cronograma de Gestión Humana (sql/221) ----------------
+// Las actividades del proceso de vinculación con 4 casillas por mes (una por semana), como el Excel de GH:
+// hecha (1), a medias (0,5), no (0), o vacaciones / incapacidad / no aplica (no cuentan). % del mes = suma de las marcas /
+// casillas de las semanas que ya empezaron; una casilla sin marcar cuenta 0 y se muestra aparte. Desde 2026, al lado de
+// las actividades que el ERP puede comprobar sale lo que quedó registrado en el mes y un ⚠️ si la marcan hecha sin nada.
+const GHC_SEMANAS = [['S1', '1-7'], ['S2', '8-14'], ['S3', '15-21'], ['S4', '22-fin']];
+const GHC_OPC = [['', '—'], ['1', '✓ Hecha'], ['0.5', '½ A medias'], ['0', '✗ No'], ['E:VACACIONES', 'Vacaciones'], ['E:INCAPACIDAD', 'Incapacidad'],
+  ['E:NO_APLICA', 'No aplica']];
+const GHC_EVID = {
+  HOJAS_VIDA: { l: 'Hojas de vida registradas', t: (n, de, x) => `${n} ${n === 1 ? 'hoja de vida registrada' : 'hojas de vida registradas'}${x ? ` · ${x} por el portal` : ''}`, alerta: (n, de, x) => n + (x || 0) === 0 },
+  REQUISITOS: { l: 'Requisitos chequeados', sel: true, t: (n, de) => `${n} de ${de} ingresos con los requisitos chequeados`, alerta: (n, de) => de > 0 && n === 0 },
+  ANTECEDENTES: { l: 'Antecedentes verificados', sel: true, t: (n, de) => `${n} de ${de} ingresos con los antecedentes verificados`, alerta: (n, de) => de > 0 && n === 0 },
+  SIMIT: { l: 'SIMIT adjunto', sel: true, t: (n, de) => `${n} de ${de} conductores con el SIMIT adjunto`, alerta: (n, de) => de > 0 && n === 0 },
+  JUNTA: { l: 'Filtro de la junta', t: (n, de) => `${n} de ${de} hojas de vida con el filtro de la junta`, alerta: (n, de) => de > 0 && n === 0 },
+  EXAMENES: { l: 'Filtro de exámenes', t: (n, de) => `${n} de ${de} hojas de vida con el filtro de exámenes`, alerta: (n, de) => de > 0 && n === 0 },
+  VINCULACIONES: { l: 'Ingresos', t: (n) => `${n} ${n === 1 ? 'ingreso' : 'ingresos'} en el mes`, alerta: () => false },
+  RETIROS: { l: 'Retiros con tipo y causa', t: (n, de) => `${n} de ${de} retiros con tipo y causa`, alerta: (n, de) => de > 0 && n === 0 },
+  PAPELERIA: { l: 'Papelería del perfil', t: (n) => `${n} ${n === 1 ? 'documento subido' : 'documentos subidos'} a la papelería`, alerta: (n) => n === 0 },
+};
+async function ghcDatos(anio, fresco = false) {
+  _ghi.cr = _ghi.cr || { anio: null, mes: null, datos: {}, anioAbierto: false };
+  if (!fresco && _ghi.cr.datos[anio]) return _ghi.cr.datos[anio];
+  const { data, error } = await sb.rpc('gh_crono_datos', { p_anio: anio });
+  if (error) throw new Error(error.message);
+  ghcIndexar(data);
+  _ghi.cr.datos[anio] = data;
+  return data;
+}
+function ghcIndexar(d) {
+  d._k = new Map();
+  (d.marcas || []).forEach((k) => d._k.set(`${k.a}:${k.m}:${k.s}`, k));
+}
+const ghcMarca = (d, a, m, s) => d._k.get(`${a}:${m}:${s}`);
+// Semanas del mes que ya empezaron (0 = mes que no ha llegado)
+function ghcSemanas(d, mes) {
+  const h = d.hoy;
+  if (d.anio < h.anio || (d.anio === h.anio && mes < h.mes)) return 4;
+  if (d.anio === h.anio && mes === h.mes) return Number(h.semana) || 1;
+  return 0;
+}
+// Cuenta de un mes (de todas las actividades o de una): % = marcas / casillas que cuentan
+function ghcCuenta(d, mes, act = null) {
+  const sem = ghcSemanas(d, mes);
+  const acts = act ? [act] : d.actividades.filter((a) => a.activa || [1, 2, 3, 4].some((s) => ghcMarca(d, a.id, mes, s)));
+  let base = 0, logro = 0, sin = 0;
+  acts.forEach((a) => {
+    for (let s = 1; s <= sem; s++) {
+      const k = ghcMarca(d, a.id, mes, s);
+      if (k && k.e) continue;
+      base++;
+      if (k && k.v != null) logro += Number(k.v); else sin++;
+    }
+  });
+  return { sem, base, logro, sin, pct: base ? (logro * 100) / base : null };
+}
+// Lo que registró el ERP para una actividad en un mes: { txt, alerta } (null si no aplica)
+function ghcEvid(d, act, mes) {
+  const def = GHC_EVID[act.evidencia];
+  if (!def || d.anio < 2026) return null;
+  const e = (d.evidencia || {})[act.evidencia] || {};
+  const n = Number((e.n || [])[mes - 1] || 0), de = e.de ? Number(e.de[mes - 1] || 0) : null, x = e.extra ? Number(e.extra[mes - 1] || 0) : 0;
+  if (def.sel && d.desde_seleccion && `${d.anio}-${String(mes).padStart(2, '0')}-31` < String(d.desde_seleccion)) {
+    return { txt: `El ERP lo registra desde el ${fechaLegible(d.desde_seleccion)}`, alerta: false, gris: true };
+  }
+  if (ghcSemanas(d, mes) === 0) return null;
+  const c = ghcCuenta(d, mes, act);
+  const marcada = c.base > 0 && c.logro / c.base >= 0.5;
+  return { txt: def.t(n, de, x), alerta: marcada && def.alerta(n, de, x) };
+}
+async function ghiPintarCron() {
+  const h = ghiHoy();
+  _ghi.cr = _ghi.cr || { anio: null, mes: null, datos: {}, anioAbierto: false };
+  if (_ghi.cr.anio == null) _ghi.cr.anio = h.anio;
+  const d = await ghcDatos(_ghi.cr.anio);
+  const maxMes = d.anio < d.hoy.anio ? 12 : d.anio === d.hoy.anio ? d.hoy.mes : 0;
+  if (_ghi.cr.mes == null || _ghi.cr.mes > Math.max(1, maxMes)) _ghi.cr.mes = Math.max(1, maxMes);
+  ghcRefrescar();
+}
+function ghcRefrescar(foco) {
+  const body = ghiModal().querySelector('.ghi-body');
+  const d = _ghi.cr && _ghi.cr.datos[_ghi.cr.anio];
+  if (!d || _ghi.pest !== 'cron') return;
+  const top = body.scrollTop;
+  const wrap = body.querySelector('.ghc-wrap');
+  const izq = wrap ? wrap.scrollLeft : 0;
+  body.innerHTML = ghcHtml(d);
+  body.scrollTop = top;
+  const w2 = body.querySelector('.ghc-wrap');
+  if (w2) w2.scrollLeft = izq;
+  if (foco) { const s = body.querySelector(`[data-ghc-cel="${foco}"]`); if (s) s.focus(); }
+}
+function ghcHtml(d) {
+  const mes = _ghi.cr.mes, ML = GHI_MESES_L[mes - 1];
+  // en diciembre ya se puede preparar el año siguiente
+  const anios = [...new Set([...(d.anios || []), d.hoy.anio, d.anio, ...(d.hoy.mes === 12 ? [d.hoy.anio + 1] : [])])].sort((a, b) => b - a);
+  const maxMes = d.anio < d.hoy.anio ? 12 : d.anio === d.hoy.anio ? d.hoy.mes : 0;
+  const barra = `<div class="ghi-barra">
+      <label class="ghi-sel">Año <select data-ghc-anio aria-label="Año">${anios.map((y) => `<option${y === d.anio ? ' selected' : ''}>${y}</option>`).join('')}</select></label>
+      <label class="ghi-sel">Mes <select data-ghc-mes-sel aria-label="Mes">${GHI_MESES_L.map((x, i) => `<option value="${i + 1}"${i + 1 === mes ? ' selected' : ''}${i + 1 > Math.max(1, maxMes) ? ' disabled' : ''}>${x}</option>`).join('')}</select></label>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-sm" data-ghc-nueva>＋ Actividad</button>
+      <button type="button" class="btn btn-sm" data-ghc-xls${d.actividades.length ? '' : ' disabled'}>⬇️ Excel</button></div>
+    <p class="ghi-intro">Las actividades del proceso de vinculación, semana por semana, como el cronograma de Gestión Humana: ✓ hecha, ½ a medias o ✗ no;
+      vacaciones, incapacidad y «no aplica» no cuentan. Una semana sin marcar cuenta como no hecha.${d.anio >= 2026 ? ' A la derecha, lo que el ERP registró ese mes.' : ''}</p>`;
+  if (!d.actividades.length) {
+    const ant = (d.anios || []).filter((y) => y < d.anio).pop();
+    return barra + `<div class="rst-empty">${d.anio} todavía no tiene actividades.
+      ${ant ? `<p><button type="button" class="btn btn-primary btn-sm" data-ghc-copiar="${ant}">📋 Copiar las actividades de ${ant}</button></p>` : ''}</div>`;
+  }
+  const c = ghcCuenta(d, mes);
+  let lAnio = 0, bAnio = 0;
+  for (let i = 1; i <= 12; i++) { const x = ghcCuenta(d, i); lAnio += x.logro; bAnio += x.base; }
+  const acts = [...d.actividades].sort((a, b) => (b.activa - a.activa) || (a.orden - b.orden) || (a.id - b.id));
+  const evs = acts.map((a) => ghcEvid(d, a, mes));
+  const avisos = evs.filter((e) => e && e.alerta).length;
+  const pctTxt = (p) => (p == null ? '—' : `${ghiN(Math.round(p * 10) / 10)} %`);
+  const tiles = [`<div class="ghi-kpi ghi-kpi-h"><span>Cumplimiento · ${ML} ${d.anio}</span><b>${pctTxt(c.pct)}</b>
+      ${c.sem && c.sem < 4 ? `<em class="chip chip-gray">van ${c.sem} de 4 semanas</em>` : ''}</div>`,
+    `<div class="ghi-kpi"><span>En lo que va de ${d.anio}</span><b>${pctTxt(bAnio ? (lAnio * 100) / bAnio : null)}</b></div>`,
+    `<div class="ghi-kpi${c.sin ? ' ghc-kpi-sin' : ''}"><span>Casillas sin marcar en ${ML}</span><b>${ghiN(c.sin)}</b></div>`];
+  if (d.anio >= 2026) tiles.push(`<div class="ghi-kpi${avisos ? ' ghc-kpi-alerta' : ''}"><span>Marcadas sin registro en el ERP</span><b>${ghiN(avisos)}</b></div>`);
+  const filas = acts.map((a, i) => {
+    const cu = ghcCuenta(d, mes, a), ev = evs[i];
+    const celdas = [1, 2, 3, 4].map((s) => ghcCelda(d, a, mes, s, s > cu.sem)).join('');
+    return `<tr class="${a.activa ? '' : 'ghc-off'}${ev && ev.alerta ? ' ghc-alerta' : ''}">
+      <th scope="row"><div class="ghc-act"><span class="ghc-n">${esc(String(a.orden))}</span><div><b>${esc(a.actividad)}</b>${a.activa ? '' : ' <small>(desactivada)</small>'}
+        ${a.responsable || a.observaciones ? `<small class="ghc-sub">${esc([a.responsable, a.observaciones].filter(Boolean).join(' · '))}</small>` : ''}</div>
+        <button type="button" class="icon-btn ghc-ed" data-ghc-editar="${a.id}" title="Cambiar la actividad" aria-label="Cambiar la actividad">✏️</button></div></th>
+      ${celdas}<td class="ghc-pct">${cu.base ? pctTxt(cu.pct) : '—'}</td>
+      ${d.anio >= 2026 ? `<td class="ghc-ev${ev && ev.alerta ? ' al' : ''}${ev && ev.gris ? ' gris' : ''}">${ev ? `<span class="ghc-ev-t">${ev.alerta ? '⚠️ ' : ''}${esc(ev.txt)}</span>` : ''}</td>` : ''}</tr>`;
+  }).join('');
+  const tabla = `<div class="ghi-tabla-wrap ghc-wrap"><table class="ghi-tabla ghc-tabla"><thead><tr><th scope="col"><span class="ghc-act-h">Actividad<small>${ML} ${d.anio}</small></span></th>
+      ${GHC_SEMANAS.map(([s, r], i) => `<th scope="col" class="${i + 1 > c.sem ? 'ghi-fut' : ''}">${s}<small>${r}</small></th>`).join('')}
+      <th scope="col">% mes</th>${d.anio >= 2026 ? '<th scope="col">Lo que registró el ERP</th>' : ''}</tr></thead><tbody>${filas}</tbody></table></div>
+    ${avisos ? `<p class="ghi-pie">⚠️ ${avisos === 1 ? 'Una actividad marcada' : `${avisos} actividades marcadas`} como hecha sin nada registrado en el ERP ese mes.</p>` : ''}`;
+  return barra + `<div class="ghi-kpis">${tiles.join('')}</div>` + ghcGraficaHtml(d) + tabla + ghcAnioHtml(d, acts);
+}
+function ghcCelda(d, a, mes, s, futura) {
+  const k = ghcMarca(d, a.id, mes, s);
+  const val = k ? (k.e ? 'E:' + k.e : (k.v != null ? String(Number(k.v)) : '')) : '';
+  const opc = GHC_OPC.slice();
+  if (val && !opc.some(([v]) => v === val)) opc.splice(1, 0, [val, `${ghiN(Math.round(Number(val) * 1000) / 10)} %`]);
+  const cls = !k ? 'vacia' : k.e ? 'est' : k.v == null ? 'vacia' : Number(k.v) >= 1 ? 'ok' : Number(k.v) > 0 ? 'mid' : 'no';
+  const tit = [k && k.n ? `Nota: ${k.n}` : '', k && k.por ? `Marcó ${k.por}` : ''].filter(Boolean).join(' · ');
+  return `<td class="ghc-c ${futura ? 'ghi-fut' : cls}"><select data-ghc-cel="${a.id}:${mes}:${s}" aria-label="${esc(`${a.actividad} · semana ${s}`)}"
+    ${futura || !a.activa ? ' disabled' : ''}${tit ? ` title="${esc(tit)}"` : ''}>${futura ? '<option></option>' : opc.map(([v, t]) => `<option value="${v}"${v === val ? ' selected' : ''}>${t}</option>`).join('')}</select>${k && k.n ? '<i class="ghc-nota" aria-hidden="true">✎</i>' : ''}</td>`;
+}
+function ghcGraficaHtml(d) {
+  const W = Math.max(320, Math.min(1180, (($('ghi-modal') && $('ghi-modal').querySelector('.ghi-body').clientWidth) || 760) - 62));
+  const H = W < 560 ? 180 : 200, pl = 42, pr = 16, pt = 18, pb = 26;
+  const y = (v) => pt + (H - pt - pb) * (1 - v / 100);
+  const band = (W - pl - pr) / 12, bw = Math.min(28, band * 0.56);
+  let g = '', hits = '';
+  [0, 25, 50, 75, 100].forEach((t) => { g += `<line x1="${pl}" x2="${W - pr}" y1="${y(t)}" y2="${y(t)}" class="ghi-g-grid"/><text x="${pl - 6}" y="${y(t) + 4}" class="ghi-g-ax" text-anchor="end">${t} %</text>`; });
+  for (let i = 0; i < 12; i++) {
+    const cx = pl + band * i + band / 2, cu = ghcCuenta(d, i + 1);
+    g += `<text x="${cx}" y="${H - 8}" class="ghi-g-ax${i + 1 === _ghi.cr.mes ? ' sel' : ''}" text-anchor="middle">${band < 30 ? GHI_MESES[i][0] : GHI_MESES[i]}</text>`;
+    if (!cu.sem) continue;
+    if (cu.pct > 0) g += `<path d="${ghiBarra(cx - bw / 2, y(cu.pct), bw, y(0) - y(cu.pct))}" fill="${GHI_C1}"/>`;
+    if (i + 1 === _ghi.cr.mes && cu.pct != null) g += `<text x="${cx}" y="${y(cu.pct) - 5}" class="ghi-g-lab" text-anchor="middle">${ghiN(Math.round(cu.pct))} %</text>`;
+    const tip = `${GHI_MESES_L[i]}: ${cu.pct == null ? 'sin actividades' : `${ghiN(Math.round(cu.pct * 10) / 10)} % de cumplimiento`}${cu.sin ? ` · ${cu.sin} sin marcar` : ''}`;
+    hits += `<rect x="${pl + band * i}" y="${pt}" width="${band}" height="${H - pt - pb}" class="ghi-g-hit" data-tip="${esc(tip)}" data-ghc-mes="${i + 1}"/>`;
+  }
+  return `<figure class="ghi-graf"><figcaption class="ghi-g-t">Cumplimiento del cronograma por mes <small>toca un mes para verlo</small></figcaption>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(`Cumplimiento del cronograma por mes en ${d.anio}`)}">${g}${hits}</svg><div class="ghi-tip" hidden></div></figure>`;
+}
+// Todo el año: actividad × mes con su %, para ver de un vistazo dónde se cae
+function ghcAnioHtml(d, acts) {
+  const cls = (p) => (p == null ? 'na' : p >= 90 ? 'ok' : p >= 50 ? 'mid' : 'no');
+  const filas = acts.map((a) => `<tr class="${a.activa ? '' : 'ghc-off'}"><th scope="row"><span class="ghc-anio-l">${esc(a.actividad)}</span></th>${GHI_MESES.map((_, i) => {
+    const cu = ghcCuenta(d, i + 1, a);
+    if (!cu.sem) return '<td class="ghi-fut"></td>';
+    const ev = ghcEvid(d, a, i + 1);
+    // un mes sin ninguna marca sale «—» en gris: no se sabe si se hizo (en el % del mes cuenta como 0)
+    const nada = cu.base > 0 && cu.sin === cu.base;
+    const tit = `${GHI_MESES_L[i]}: ${cu.pct == null ? 'no cuenta' : nada ? 'sin marcar (cuenta como 0 %)' : ghiN(Math.round(cu.pct)) + ' %'}${cu.sin && !nada ? ` · ${cu.sin} sin marcar` : ''}${ev && ev.alerta ? ' · ⚠️ sin registro en el ERP' : ''}`;
+    return `<td><button type="button" class="ghc-chip ${nada ? 'na' : cls(cu.pct)}" data-ghc-mes="${i + 1}" title="${esc(tit)}">${cu.pct == null || nada ? '—' : ghiN(Math.round(cu.pct))}${ev && ev.alerta ? '⚠️' : ''}</button></td>`;
+  }).join('')}</tr>`).join('');
+  return `<details class="ghc-anio"${_ghi.cr.anioAbierto ? ' open' : ''}><summary>📆 Todo ${d.anio}, actividad por actividad <small>% de cada mes</small></summary>
+    <div class="ghi-tabla-wrap"><table class="ghi-tabla ghc-anio-t"><thead><tr><th scope="col">Actividad</th>${GHI_MESES.map((x, i) => `<th scope="col"${i + 1 === _ghi.cr.mes ? ' class="sel"' : ''}>${x}</th>`).join('')}</tr></thead>
+    <tbody>${filas}</tbody></table></div></details>`;
+}
+async function ghcMarcar(sel) {
+  const d = _ghi.cr.datos[_ghi.cr.anio];
+  const [a, m, s] = sel.dataset.ghcCel.split(':').map(Number);
+  const k = ghcMarca(d, a, m, s);
+  const antes = k ? (k.e ? 'E:' + k.e : (k.v != null ? String(Number(k.v)) : '')) : '';
+  const v = sel.value;
+  const args = { p_actividad: a, p_mes: m, p_semana: s, p_valor: v && !v.startsWith('E:') ? Number(v) : null,
+    p_estado: v.startsWith('E:') ? v.slice(2) : null, p_nota: (k && k.n) || null };
+  sel.disabled = true;
+  const { data, error } = await sb.rpc('gh_crono_marcar', args);
+  sel.disabled = false;
+  if (error) { toast('No se pudo marcar: ' + error.message, 'err'); sel.value = antes; return; }
+  d.marcas = (d.marcas || []).filter((x) => !(x.a === a && x.m === m && x.s === s));
+  if (!(data && data.borrada)) d.marcas.push({ a, m, s, v: args.p_valor, e: args.p_estado, n: args.p_nota, por: data && data.por, en: new Date().toISOString() });
+  ghcIndexar(d);
+  ghcRefrescar(sel.dataset.ghcCel);
+}
+async function ghcCopiar(desde) {
+  const hasta = _ghi.cr.anio;
+  if (!(await confirmAction({ title: `Empezar ${hasta}`, message: `Se copian las actividades activas de ${desde} (sin marcas) para el cronograma de ${hasta}.`, okLabel: 'Copiar' }))) return;
+  const { data, error } = await sb.rpc('gh_crono_copiar', { p_desde: desde, p_hasta: hasta });
+  if (error) { toast('No se pudo copiar: ' + error.message, 'err'); return; }
+  toast(`${data.copiadas} actividades copiadas.`, 'ok');
+  _ghi.cr.datos = {};
+  ghiIr('cron');
+}
+function ghcActForm(a) {
+  const m = ghiFModal();
+  const d = _ghi.cr.datos[_ghi.cr.anio];
+  m.querySelector('h3').textContent = a ? '📅 Actividad del cronograma' : `📅 Nueva actividad · ${_ghi.cr.anio}`;
+  m.querySelector('.ghf-form').innerHTML = `
+    <label class="ghf-ancho">Actividad <textarea name="actividad" rows="2" maxlength="400" required>${esc(a?.actividad || '')}</textarea></label>
+    <label>Responsable <input type="text" name="responsable" maxlength="200" value="${esc(a?.responsable || '')}" placeholder="Cargo de quien la hace"></label>
+    <label>Orden <input type="number" name="orden" min="1" step="1" value="${esc(String(a ? a.orden : (Math.max(0, ...d.actividades.map((x) => x.orden)) + 1)))}"></label>
+    <label class="ghf-ancho">Observaciones <textarea name="observaciones" rows="2" maxlength="1500" placeholder="Cuándo y cómo se hace">${esc(a?.observaciones || '')}</textarea></label>
+    <label class="ghf-ancho">¿Qué registro del ERP la comprueba? <select name="evidencia"><option value="">Ninguno (solo la marca de Gestión Humana)</option>
+      ${Object.entries(GHC_EVID).map(([k, x]) => `<option value="${k}"${a?.evidencia === k ? ' selected' : ''}>${esc(x.l)}</option>`).join('')}</select></label>
+    ${a ? `<label class="ghf-ancho ghc-chk"><input type="checkbox" name="activa"${a.activa ? ' checked' : ''}> Activa (las desactivadas no se marcan ni cuentan en los meses sin marcas)</label>` : ''}`;
+  m._cedula = null;
+  m.querySelector('[data-ghf-borrar]').hidden = !a;
+  m._borrar = async () => {
+    if (!(await confirmAction({ title: 'Borrar la actividad', message: 'Solo se puede borrar si no tiene marcas; si las tiene, desactívala.', okLabel: 'Borrar', danger: true }))) return;
+    const { error } = await sb.rpc('gh_crono_actividad_guardar', { p_id: a.id, p_anio: null, p_cambios: { borrar: true } });
+    if (error) { toast(error.message, 'err'); return; }
+    m.hidden = true; toast('Actividad borrada.', 'ok'); _ghi.cr.datos = {}; ghiIr('cron');
+  };
+  m._guardar = async (btn) => {
+    const f = m.querySelector('.ghf-form');
+    const v = (n) => (f.querySelector(`[name="${n}"]`).value || '').trim();
+    if (v('actividad').length < 3) { toast('Escribe la actividad.', 'err'); return; }
+    const p = { actividad: v('actividad'), responsable: v('responsable'), observaciones: v('observaciones'), evidencia: v('evidencia'),
+      orden: Math.max(1, Number(v('orden')) || 1) };
+    if (a) p.activa = f.querySelector('[name="activa"]').checked;
+    btn.disabled = true;
+    const { error } = await sb.rpc('gh_crono_actividad_guardar', { p_id: a ? a.id : null, p_anio: _ghi.cr.anio, p_cambios: p });
+    btn.disabled = false;
+    if (error) { toast('No se pudo guardar: ' + error.message, 'err'); return; }
+    m.hidden = true; toast('Actividad guardada.', 'ok'); _ghi.cr.datos = {}; ghiIr('cron');
+  };
+  m.hidden = false;
+}
+// Excel con el formato del cronograma de GH: una columna por semana, el % de cada mes abajo y, desde 2026, la evidencia
+function ghcExcel() {
+  const d = _ghi.cr.datos[_ghi.cr.anio];
+  if (!d) return;
+  const acts = [...d.actividades].sort((a, b) => (a.orden - b.orden) || (a.id - b.id));
+  const cab = ['ÁREA', 'OBJETIVO / ACTIVIDAD', 'RESPONSABLE', 'OBSERVACIONES'], sub = ['', '', '', ''];
+  GHI_MESES_L.forEach((x) => { cab.push(x.toUpperCase(), '', '', ''); sub.push(1, 2, 3, 4); });
+  const ESTX = { VACACIONES: 'VACACIONES', INCAPACIDAD: 'INCAPACIDAD', NO_APLICA: 'N/A' };
+  const aoa = [[`CRONOGRAMA GESTIÓN HUMANA · AÑO ${d.anio}`], [], cab, sub];
+  acts.forEach((a, i) => {
+    const r = [i === 0 ? 'GESTIÓN HUMANA' : '', a.actividad + (a.activa ? '' : ' (desactivada)'), a.responsable || '', a.observaciones || ''];
+    for (let m = 1; m <= 12; m++) for (let s = 1; s <= 4; s++) { const k = ghcMarca(d, a.id, m, s); r.push(!k ? '' : k.e ? ESTX[k.e] : (k.v != null ? Number(k.v) : '')); }
+    aoa.push(r);
+  });
+  const pct = ['', '% CUMPLIMIENTO', '', ''], sin = ['', 'SEMANAS SIN MARCAR', '', ''];
+  for (let m = 1; m <= 12; m++) { const c = ghcCuenta(d, m); pct.push(c.pct == null ? '' : Math.round(c.pct * 10) / 10, '', '', ''); sin.push(c.sem ? c.sin : '', '', '', ''); }
+  aoa.push([], pct, sin);
+  const hojas = [{ nombre: `Cronograma ${d.anio}`, aoa, cols: [{ wch: 16 }, { wch: 50 }, { wch: 26 }, { wch: 40 }, ...Array(48).fill({ wch: 5 })] }];
+  if (d.anio >= 2026) {
+    const ev = [['LO QUE REGISTRÓ EL ERP · ' + d.anio], [], ['ACTIVIDAD', ...GHI_MESES_L.map((x) => x.toUpperCase())]];
+    acts.filter((a) => a.evidencia).forEach((a) => ev.push([a.actividad, ...GHI_MESES.map((_, i) => { const e = ghcEvid(d, a, i + 1); return e ? `${e.alerta ? '⚠️ ' : ''}${e.txt}` : ''; })]));
+    hojas.push({ nombre: 'Evidencia del ERP', aoa: ev, cols: [{ wch: 50 }, ...Array(12).fill({ wch: 30 })] });
+  }
+  ghiXlsx(`Cronograma Gestión Humana ${d.anio}.xlsx`, hojas);
 }
 
 // ===================================================================================
