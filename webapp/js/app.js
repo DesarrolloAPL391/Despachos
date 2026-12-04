@@ -2,7 +2,7 @@
 // antes de este módulo). Antes venía de esm.sh sin versión fija: 13 archivos encadenados (28 s con la red lenta) y
 // cualquier versión nueva de la librería entraba sola a la app.
 const { createClient } = window.supabase;
-import { SUPABASE_URL, SUPABASE_ANON_KEY, TABLES, TABLE_ORDER, PAGE_SIZE, APP_VERSION, TOMTOM_KEY, configTablaPuesto, PERFIL_LISTAS, edadPerfil, antiguedadPerfil, ASPIRANTE_LISTAS, ASPIRANTE_ETAPAS, ASPIRANTE_CAMPOS, PERMISO_TIPOS, permisoReglas, permisoVence, montarReemplazo, reemplazoValor, HV_LISTAS, hvFilaTexto, hvListaTexto, hojaVidaFaltantes, PERFIL_SELECCION, ANTECEDENTES_DESDE, ANTECEDENTES_ENT, antecedentesObligatoria, antecedentesEsConductor, antecedentesFaltan, ingresoRequisitos, tiempoEntre } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, TABLES, TABLE_ORDER, PAGE_SIZE, APP_VERSION, TOMTOM_KEY, configTablaPuesto, PERFIL_LISTAS, edadPerfil, antiguedadPerfil, ASPIRANTE_LISTAS, ASPIRANTE_ETAPAS, ASPIRANTE_CAMPOS, ASPIRANTE_FILTROS, ASPIRANTE_ORIGENES, PERMISO_TIPOS, permisoReglas, permisoVence, montarReemplazo, reemplazoValor, HV_LISTAS, hvFilaTexto, hvListaTexto, hojaVidaFaltantes, PERFIL_SELECCION, ANTECEDENTES_DESDE, ANTECEDENTES_ENT, antecedentesObligatoria, antecedentesEsConductor, antecedentesFaltan, ingresoRequisitos, tiempoEntre } from './config.js';
 import { listaEditor, leerLista } from './hoja-vida.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -834,7 +834,7 @@ function buildSidebar() {
     if (isTalentoHumano()) addNavAction(gTh, '📢', 'Link general (para todos)', openPerfilLink, 'nav-perfil-link');
     if (isTalentoHumano()) addNavAction(gTh, '✍️', 'Firmas del certificado', openCertFirmas, 'nav-cert-firmas');
     if (isTalentoHumano()) addNavAction(gTh, '✨', `Novedades${NOV_PEND ? ` <span class="nav-badge">${NOV_PEND}</span>` : ''}`, () => openNovedades(), 'nav-novedades');
-    if (isTalentoHumano()) addNavAction(gTh, '🧑‍✈️', `Aspirantes a conductor${ASP_NUEVOS ? ` <span class="nav-badge">${ASP_NUEVOS}</span>` : ''}`, openAspirantes, 'nav-aspirantes');
+    if (isTalentoHumano()) addNavAction(gTh, '🧑‍✈️', `Aspirantes y vacantes${ASP_NUEVOS ? ` <span class="nav-badge">${ASP_NUEVOS}</span>` : ''}`, openAspirantes, 'nav-aspirantes');
     if (isTalentoHumano()) addNavAction(gTh, '🔎', `Verificación de antecedentes${ANT_PEND.length ? ` <span class="nav-badge">${ANT_PEND.length}</span>` : ''}`, openAntecedentes, 'nav-antecedentes');
     if (ING_OK) addNavAction(gTh, '✅', `Aprobación de ingresos${ING_MIOS ? ` <span class="nav-badge">${ING_MIOS}</span>` : ''}`, openIngresos, 'nav-ingresos');
     if (puedeVerActividades()) addNavAction(gTh, '🎁', 'Actividades y entregas', openActividades, 'nav-actividades');
@@ -15676,8 +15676,8 @@ function thMapa() {
   const enPerfil = (msg) => () => { selectTable('perfilsociodemografico'); toast(msg, 'ok'); };
   return [
     { k: 'seleccion', icon: '🧲', t: 'Selección e ingreso', items: [
-      { k: 'aspirantes', icon: '🧑‍✈️', l: 'Aspirantes a conductor', e: 'si', id: 'nav-aspirantes', badge: () => ASP_NUEVOS,
-        que: 'El aspirante se inscribe por el link y sube sus documentos; Gestión Humana lo lleva por etapas y al contratarlo queda en el perfil.',
+      { k: 'aspirantes', icon: '🧑‍✈️', l: 'Aspirantes y vacantes', e: 'si', id: 'nav-aspirantes', badge: () => ASP_NUEVOS,
+        que: 'Conductores siempre y cargos administrativos cuando Gestión Humana abre una vacante. El candidato se inscribe por el link (si no cumple lo mínimo queda negado solo, con el motivo); Gestión Humana lo lleva por los 3 filtros y su hoja de vida llena sola los indicadores. Al contratarlo queda en el perfil.',
         quien: 'Gestión Humana', ver: isTalentoHumano, abrir: openAspirantes, link: aspLinkUrl },
       { k: 'hv_recibidas', icon: '📄', l: 'Hojas de vida recibidas', e: 'si', id: 'nav-th-hvrec',
         que: 'Cada hoja de vida que llega con sus tres filtros (Gestión Humana, Junta / Gerencia, exámenes) y el resultado, como en el Excel de GH; de ahí salen los indicadores de vinculadas y negadas.',
@@ -21676,6 +21676,7 @@ async function ghiClick(e) {
   if ((x = b('[data-ghi-pend-guardar]'))) { ghiPendGuardar(x.closest('[data-ghi-pend-id]')); return; }
   if (b('[data-ghi-hv-nueva]')) { ghiHvForm(null); return; }
   if ((x = b('[data-ghi-hv-editar]'))) { ghiHvForm(_ghi.hv.find((r) => String(r.id) === x.dataset.ghiHvEditar)); return; }
+  if ((x = b('[data-ghi-hv-asp]'))) { const id = Number(x.dataset.ghiHvAsp); openAspirantes().then(() => openAspirante(id)); return; }
   if (b('[data-ghi-hv-xls]')) { ghiHvExcel(); return; }
   if (b('[data-ghi-re-nueva]')) { ghiReForm(null); return; }
   if ((x = b('[data-ghi-re-editar]'))) { ghiReForm(_ghi.re.find((r) => String(r.id) === x.dataset.ghiReEditar)); return; }
@@ -21997,10 +21998,13 @@ function ghiHvTabla() {
   lista.innerHTML = rows.length ? `<div class="pst-tabla-wrap"><table class="pst-tabla ghi-hv"><thead><tr><th>Fecha</th><th>Persona</th>
       <th>1er filtro · GH</th><th>2º filtro · Junta</th><th>3er filtro · exámenes</th><th>Resultado</th><th>Estado</th><th>¿Ingresó?</th><th></th></tr></thead><tbody>
     ${rows.slice(0, 600).map((r) => { const [t, c] = GHI_GRUPOS[r._grupo] || [r._estado, 'chip-gray']; return `<tr>
-      <td>${fch(r)}</td><td><b>${esc(r.nombre)}</b><small>${esc(r.cedula || 'sin cédula')}${r.tipo === 'ADMINISTRATIVO' ? ' · administrativo' : ''}</small></td>
+      <td>${fch(r)}</td><td><b>${esc(r.nombre)}</b><small>${esc(r.cedula || 'sin cédula')}${r.tipo === 'ADMINISTRATIVO' ? ' · administrativo' : ''}${r.aspirante_id ? ` · ${r.origen === 'LINK' ? 'llegó por el link' : 'en selección'}` : ''}</small></td>
       <td>${esc(r.filtro1 || '—')}</td><td>${esc(r.filtro2 || '—')}</td><td>${esc(r.filtro3 || '—')}</td><td>${esc(r.resultado || '—')}</td>
       <td><span class="chip ${c}">${esc(t)}</span></td><td>${r._ingreso ? `✅ ${esc(fechaLegible(r._ingreso))}` : ''}</td>
-      <td><button type="button" class="btn btn-sm" data-ghi-hv-editar="${r.id}" aria-label="Editar">✏️</button></td></tr>`; }).join('')}
+      <td>${r.aspirante_id
+        // la del proceso de selección se llena sola desde 🧑‍✈️ Aspirantes (sql/229): se abre allá, no se edita aquí
+        ? `<button type="button" class="btn btn-sm" data-ghi-hv-asp="${r.aspirante_id}" title="Viene del proceso de selección: se lleva en 🧑‍✈️ Aspirantes">🧑‍✈️</button>`
+        : `<button type="button" class="btn btn-sm" data-ghi-hv-editar="${r.id}" aria-label="Editar">✏️</button>`}</td></tr>`; }).join('')}
     </tbody></table></div>${rows.length > 600 ? '<p class="ghi-pie">Se muestran las 600 más recientes; usa los filtros o el Excel para ver todo.</p>' : ''}`
     : '<div class="rst-empty">No hay hojas de vida con estos filtros.</div>';
 }
@@ -22996,7 +23000,6 @@ async function openPerfilFicha(row) {
   }
 }
 
-
 // ---------- 📷 Foto y 📁 papelería del empleado en la ficha (sql/215) ----------
 // Pedido (26/11/2026): "un espacio para ingresar la foto que es el distintivo de los empleados y
 // espacios para la papelería que monten un documento y lo nombren para evitar problemas".
@@ -23019,6 +23022,8 @@ const PF_DOC_TIPOS = [
   ['Certificados de estudio', '🎓', 'Diploma de bachiller'],
   ['Certificados laborales y referencias', '🏢', 'Certificado laboral de la empresa anterior'],
   ['Antecedentes', '🔎', 'Antecedentes de la Procuraduría 2025'],
+  ['Pruebas de selección', '🧪', 'Prueba de conducción 2026'],
+  ['Visita domiciliaria', '🏠', 'Visita domiciliaria 2026'],
   ['Autorización de datos', '✍️', 'Autorización de datos personales firmada'],
   ['Certificación bancaria', '🏦', 'Certificación de la cuenta de nómina'],
   ['Capacitaciones y cursos', '📚', 'Curso de manejo defensivo 2026'],
@@ -23038,19 +23043,34 @@ let _pfDocs = [];           // documentos de la persona abierta (también los qu
 let _pfDocsErr = '';        // si la tabla aún no está en la base, la sección lo dice
 let _pfDocsQuitados = false;
 let _pfSin = [];            // siniestros de la ficha abierta (para volver a pintarla)
+let _pfCarpeta = null;      // 🗂️ carpeta completa (sql/228); null = sin sql/228 → la papelería de siempre
 
 async function pfDocsLeer(row) {
-  _pfDocs = []; _pfDocsErr = ''; _pfDocsQuitados = false;
+  _pfDocs = []; _pfDocsErr = ''; _pfDocsQuitados = false; _pfCarpeta = null;
   if (!pfDocsPuede()) return;
+  await Promise.all([(async () => {
+    try {
+      const { data, error } = await sb.from('perfil_documentos').select('*').eq('cedula', row.cedula)
+        .order('subido_en', { ascending: false });
+      if (error) throw error;
+      _pfDocs = data || [];
+    } catch (e) {
+      const t = String(e.message || e);
+      _pfDocsErr = /perfil_documentos|relation|schema cache/i.test(t)
+        ? 'La papelería todavía no está activa en la base (falta aplicar sql/215).' : 'No se pudo leer la papelería: ' + t;
+    }
+  })(), pfCarpetaLeer(row)]);
+}
+// La carpeta junta los documentos de las 17 fuentes de Gestión Humana (sql/228). Si la función no está
+// en la base (o falla), la ficha sigue con la papelería sola, como antes.
+async function pfCarpetaLeer(row) {
+  _pfCarpeta = null;
   try {
-    const { data, error } = await sb.from('perfil_documentos').select('*').eq('cedula', row.cedula)
-      .order('subido_en', { ascending: false });
+    const { data, error } = await sb.rpc('perfil_carpeta', { p_cedula: row.cedula });
     if (error) throw error;
-    _pfDocs = data || [];
+    _pfCarpeta = data && Array.isArray(data.items) ? data : null;
   } catch (e) {
-    const t = String(e.message || e);
-    _pfDocsErr = /perfil_documentos|relation|schema cache/i.test(t)
-      ? 'La papelería todavía no está activa en la base (falta aplicar sql/215).' : 'No se pudo leer la papelería: ' + t;
+    console.warn('carpeta:', e.message || e);
   }
 }
 
@@ -23091,6 +23111,7 @@ function pfDocClase(f) {
 
 function pfDocsHtml() {
   if (!pfDocsPuede()) return '';
+  if (_pfCarpeta && !_pfDocsErr) return pfCarpetaHtml();
   const vivos = _pfDocs.filter((d) => !d.quitado_en), quitados = _pfDocs.filter((d) => d.quitado_en);
   const orden = (d) => { const i = PF_DOC_TIPOS.findIndex((x) => x[0] === d.tipo); return i < 0 ? 99 : i; };
   const lista = (_pfDocsQuitados ? quitados : vivos).slice().sort((a, b) => orden(a) - orden(b)
@@ -23129,6 +23150,11 @@ function pfDocsPintar(row) {
   s.outerHTML = pfDocsHtml();
   pfDocsWire(row);
 }
+// Después de subir, cambiar o quitar: la carpeta se vuelve a pedir (la papelería ya quedó al día).
+async function pfDocsRefrescar(row) {
+  if (_pfCarpeta) await pfCarpetaLeer(row);
+  pfDocsPintar(row);
+}
 function pfDocsWire(row) {
   const s = document.querySelector('#pf-modal [data-pfdocs]');
   if (!s) return;
@@ -23136,7 +23162,14 @@ function pfDocsWire(row) {
     const b = e.target.closest('button');
     if (!b) return;
     const doc = (id) => _pfDocs.find((x) => String(x.id) === String(id));
+    const it = (k) => ((_pfCarpeta && _pfCarpeta.items) || []).find((x) => x.k === k);
     if (b.matches('[data-docnuevo]')) pfDocForm(row, null);
+    else if (b.dataset.cafalta) pfDocForm(row, null, b.dataset.cafalta);
+    else if (b.dataset.caver) pfCaAbrir(it(b.dataset.caver), false);
+    else if (b.dataset.cabajar) pfCaAbrir(it(b.dataset.cabajar), true);
+    else if (b.dataset.caformato) pfCaFormato(it(b.dataset.caformato));
+    else if (b.matches('[data-cazip]')) pfCaZip(row);
+    else if (b.matches('[data-careq]')) pfCaReqAbrir(row);
     else if (b.matches('[data-doctog]')) { _pfDocsQuitados = !_pfDocsQuitados; pfDocsPintar(row); }
     else if (b.dataset.docver) pfDocAbrir(doc(b.dataset.docver), false);
     else if (b.dataset.docbajar) pfDocAbrir(doc(b.dataset.docbajar), true);
@@ -23179,6 +23212,9 @@ function pfDocModal() {
         <small class="muted">Que diga qué es, para encontrarlo sin abrirlo. Con este nombre se descarga.</small></label>
       <label class="pf-doc-campo"><span>Fecha del documento <small class="muted">(si la tiene)</small></span>
         <input type="date" data-dfecha></label>
+      <label class="pf-doc-campo" data-dingc hidden><span>¿De qué ingreso es?</span>
+        <select data-dingreso></select>
+        <small class="muted">Con «Automático» queda en el ingreso que corresponde a la fecha en que se sube.</small></label>
       <div class="pf-doc-campo" data-darchc><span>Archivo <i class="req">*</i></span>
         <div class="pf-doc-arch"><label class="btn btn-sm">📁 Elegir archivo<input type="file" hidden data-darch
           accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.docx,.xlsx"></label>
@@ -23194,12 +23230,20 @@ function pfDocModal() {
   return m;
 }
 // Subir uno nuevo (doc = null) o cambiarle el nombre, el tipo o la fecha a uno que ya está.
-function pfDocForm(row, doc) {
+// tipoInicial: el que falta en la lista de chequeo de la carpeta (llega ya escogido).
+function pfDocForm(row, doc, tipoInicial) {
   const m = pfDocModal();
   document.body.appendChild(m);                // encima de la ficha
   const q = (s) => m.querySelector(s);
   const err = q('.pf-doc-err'), tipo = q('[data-dtipo]'), nom = q('[data-dnombre]'), fec = q('[data-dfecha]');
   const arch = q('[data-darch]'), archTxt = q('[data-darchtxt]'), btn = q('[data-dguardar]');
+  // ¿De qué ingreso? Solo con la carpeta (sql/228) y si la persona tiene ingresos.
+  const ingC = q('[data-dingc]'), ingSel = q('[data-dingreso]');
+  const ings = (_pfCarpeta && _pfCarpeta.ingresos) || [];
+  ingC.hidden = !ings.length;
+  ingSel.innerHTML = '<option value="">Automático (por la fecha)</option>' + ings.map((g) =>
+    `<option value="${esc(g.id)}">${esc(pfCaIngresoTxt(g))}</option>`).join('');
+  ingSel.value = doc && doc.vinculacion_id != null ? String(doc.vinculacion_id) : '';
   const ARCH_AYUDA = 'PDF, foto, Word o Excel · hasta 15 MB';
   let archivo = null;
   const fallo = (t) => { err.textContent = t; err.hidden = !t; };
@@ -23208,7 +23252,10 @@ function pfDocForm(row, doc) {
   if (doc && !pfDocTipo(doc.tipo) && ![...tipo.options].some((o) => o.value === doc.tipo)) {
     tipo.insertAdjacentHTML('beforeend', `<option value="${esc(doc.tipo)}">📄 ${esc(doc.tipo)}</option>`);
   }
-  tipo.value = doc ? doc.tipo : '';
+  if (!doc && tipoInicial && ![...tipo.options].some((o) => o.value === tipoInicial)) {
+    tipo.insertAdjacentHTML('beforeend', `<option value="${esc(tipoInicial)}">📄 ${esc(tipoInicial)}</option>`);
+  }
+  tipo.value = doc ? doc.tipo : (tipoInicial || '');
   nom.value = doc ? doc.nombre : '';
   fec.value = doc && doc.fecha_doc ? String(doc.fecha_doc).slice(0, 10) : '';
   fec.min = '1950-01-01';
@@ -23240,6 +23287,7 @@ function pfDocForm(row, doc) {
     btn.disabled = true;
     showBusy(doc ? 'Guardando…' : 'Subiendo el documento…');
     try {
+      let guardado = doc;
       if (doc) {
         const { data, error } = await sb.rpc('perfil_doc_editar', { p_id: doc.id, p_tipo: tipo.value, p_nombre: nombre, p_fecha: fec.value || null });
         if (error) throw error;
@@ -23257,10 +23305,18 @@ function pfDocForm(row, doc) {
           p_path: path, p_archivo: archivo.name || null, p_mime: mime, p_tamano: blob.size });
         if (error) throw error;
         _pfDocs.unshift(data.doc);
+        guardado = data.doc;
+      }
+      // El ingreso, si se cambió (el documento ya quedó guardado aunque esto falle)
+      const ingNuevo = ingC.hidden || !ingSel.value ? null : Number(ingSel.value);
+      if (!ingC.hidden && guardado && ingNuevo !== (guardado.vinculacion_id == null ? null : Number(guardado.vinculacion_id))) {
+        const { data, error } = await sb.rpc('perfil_doc_ingreso', { p_id: guardado.id, p_vinculacion: ingNuevo });
+        if (error) toast('El documento quedó guardado, pero no se pudo poner en ese ingreso: ' + error.message, 'err');
+        else Object.assign(guardado, data.doc);
       }
       m.hidden = true;
       _pfDocsQuitados = false;
-      pfDocsPintar(row);
+      await pfDocsRefrescar(row);
       toast(doc ? 'Documento actualizado' : 'Documento guardado', 'ok');
     } catch (e) {
       fallo('No se pudo guardar: ' + (e.message || e));
@@ -23279,12 +23335,343 @@ async function pfDocQuitar(row, d) {
     const { data, error } = await sb.rpc('perfil_doc_quitar', { p_id: d.id, p_motivo: motivo });
     if (error) throw error;
     Object.assign(d, data.doc);
-    pfDocsPintar(row);
+    await pfDocsRefrescar(row);
     toast('Documento quitado (queda el rastro en «Ver quitados»)', 'ok');
   } catch (e) {
     toast('No se pudo quitar: ' + (e.message || e), 'err');
   } finally { hideBusy(); }
 }
+
+// ---------- 🗂️ Carpeta de documentos por persona (sql/228) ----------
+// Pedido (03/12/2026): "en los documentos que se suben a gestión humana deben de quedar por cada uno,
+// esto es super importante". La carpeta reúne lo de las 17 fuentes (papelería, antecedentes, soportes,
+// licencias, certificados, documentos del aspirante, foto, firma, cédula…) SIN mover los archivos,
+// agrupado por ingreso y con la lista de chequeo de lo que falta. Los formatos del ERP (FO-GH-03,
+// FO-GH-82, F-GH-07, acuerdos) salen aparte: se imprimen, no son archivos.
+const PF_CA_FUENTE = {
+  PAPELERIA: 'Papelería', SELECCION: 'Selección del ingreso', VAC_SOPORTE: 'Vacaciones',
+  ACUERDO_SOPORTE: 'Acuerdo de vacaciones', PERMISO_SOPORTE: 'Permisos', FOTO: 'Ficha', FIRMA: 'Hoja de vida',
+  CEDULA: 'Hoja de vida', ASPIRANTE: 'Inscripción del aspirante', LICENCIA: 'Licencias (operaciones)',
+  CERTIFICADO: 'Certificado laboral', ENTREGA: 'Entregas', FORMATO: 'Formato del ERP',
+};
+const PF_CA_ICONO = {
+  Foto: '📷', Firma: '✍️', 'Aprobación de ingreso': '✅', Vacaciones: '🏖️', 'Permisos y licencias': '🗓️',
+  'Certificado laboral': '📜', 'Entregas y dotación': '🎁', 'Formato del ERP': '🖨️',
+};
+const PF_CA_EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx' };
+function pfCaIngresoTxt(g) {
+  const tramo = g.fecha_retiro ? `del ${fechaLegible(g.fecha_ingreso)} al ${fechaLegible(g.fecha_retiro)}`
+    : g.fecha_ingreso ? `desde el ${fechaLegible(g.fecha_ingreso)}` : 'sin fecha de ingreso';
+  return `Ingreso ${tramo}${g.cargo ? ' · ' + g.cargo : g.tipo ? ' · ' + g.tipo.toLowerCase() : ''}`;
+}
+// Los grupos en el orden en que se muestran (y en que salen las carpetas del .zip)
+function pfCaGrupos(ca) {
+  const out = [{ id: 'PERSONA', tit: '🪪 De la persona', sub: 'foto, cédula y firma: valen para todos sus ingresos', zip: 'De la persona' }];
+  (ca.ingresos || []).forEach((g) => {
+    const tit = g.actual ? (g.fecha_retiro ? '📂 Último ingreso' : '📂 Ingreso actual') : '📂 Ingreso anterior';
+    out.push({ id: 'V' + g.id, ing: g, tit, sub: pfCaIngresoTxt(g).replace(/^Ingreso /, ''),
+      zip: `Ingreso ${g.fecha_ingreso || 'sin fecha'}${g.fecha_retiro ? ' a ' + g.fecha_retiro : ''}${g.actual && !g.fecha_retiro ? ' (actual)' : ''}` });
+  });
+  out.push({ id: 'SIN', tit: '📭 Sin ingreso', sub: 'llegó antes de cualquier ingreso, o la persona aún no ha ingresado', zip: 'Sin ingreso' });
+  return out;
+}
+const pfCaChk = (ca, grupo) => (ca.checklist || []).filter((c) => c.grupo === grupo);
+const pfCaExt = (it) => ((/\.(\w{2,5})$/.exec(it.path || '') || [])[1] || PF_CA_EXT[it.mime] || '').toLowerCase();
+const pfCaLimpio = (t) => String(t || '').replace(/\s*:\s*/g, ' - ').replace(/[\\/*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
+const pfCaArchivo = (it) => (pfCaLimpio(it.nombre) || 'documento').slice(0, 120) + (pfCaExt(it) ? '.' + pfCaExt(it) : '');
+
+function pfCaChkHtml(ca, grupo, conBotones) {
+  const chk = pfCaChk(ca, grupo);
+  if (!chk.length) return '';
+  return `<div class="pf-ca-chips">${chk.map((c) => (Number(c.n) > 0
+    ? `<span class="pf-ca-ok" title="${esc(c.alcance === 'PERSONA' ? 'Vale una sola vez' : 'Se pide en cada ingreso')}">✔ ${esc(c.doc_tipo)}</span>`
+    : conBotones ? `<button type="button" class="pf-ca-falta" data-cafalta="${esc(c.doc_tipo)}" title="Subirlo">✘ ${esc(c.doc_tipo)} <b>· subir</b></button>`
+      : `<span class="pf-ca-falta">✘ ${esc(c.doc_tipo)}</span>`)).join('')}</div>`;
+}
+
+function pfCarpetaHtml() {
+  const ca = _pfCarpeta;
+  const todos = ca.items || [];
+  const vivos = todos.filter((x) => !x.quitado_en);
+  const archivos = vivos.filter((x) => !x.formato);
+  const quitados = todos.filter((x) => x.quitado_en);
+  const grupos = pfCaGrupos(ca);
+  const actual = grupos.find((g) => g.ing && g.ing.actual);
+  const fila = (it) => {
+    const t = pfDocTipo(it.doc_tipo);
+    const ic = (t && t[1]) || PF_CA_ICONO[it.doc_tipo] || '📄';
+    const cuando = it.llego ? fmtFechaHora(it.llego) : '';
+    const quien = it.por || cuando ? `${it.formato ? 'hecho' : 'subió'}${it.por ? ' ' + esc(it.por) : ''}${cuando ? ' el ' + esc(cuando) : ''}` : '';
+    // tipo · de dónde viene (si no dice lo mismo; los formatos ya tienen su subtítulo)
+    const fuente = PF_CA_FUENTE[it.fuente] || it.fuente;
+    const det = [it.formato ? '' : esc(it.doc_tipo), it.formato || fuente === it.doc_tipo ? '' : esc(fuente),
+      it.fecha_doc ? 'del ' + esc(fechaLegible(it.fecha_doc)) : '',
+      it.detalle ? esc(it.detalle) : '', quien].filter(Boolean).join(' · ');
+    const papel = it.fuente === 'PAPELERIA' && !it.quitado_en;
+    const acc = it.formato
+      ? (it.formato === 'disc' ? '' : `<button type="button" class="btn btn-sm" data-caformato="${esc(it.k)}">🖨️ Abrir</button>`)
+      : `<button type="button" class="btn btn-sm" data-caver="${esc(it.k)}">👁️ Ver</button>
+         <button type="button" class="btn btn-sm" data-cabajar="${esc(it.k)}" title="Descargar con su nombre">⬇️</button>
+         ${papel ? `<button type="button" class="btn btn-sm" data-doceditar="${esc(it.ref)}" title="Cambiar el nombre, el tipo, la fecha o el ingreso">✏️</button>
+         <button type="button" class="btn btn-sm" data-docquitar="${esc(it.ref)}" title="Quitar (no se borra: queda el rastro)">🗑️</button>` : ''}`;
+    const marcas = [it.fijo && it.fuente === 'PAPELERIA' ? '<span class="pf-ca-marca" title="Puesto a mano en este ingreso">📌</span>' : '',
+      !it.cuenta && !it.formato && !it.quitado_en ? '<span class="pf-ca-marca gris" title="No cuenta para la lista de chequeo">no cuenta</span>' : ''].join('');
+    return `<li class="${it.quitado_en ? 'quitado' : ''}${it.formato ? ' formato' : ''}">
+      <span class="pf-doc-ic" aria-hidden="true">${ic}</span>
+      <div class="pf-doc-txt"><b>${esc(it.nombre)}</b>${marcas}<div class="muted">${det}</div>
+        ${it.quitado_en ? `<div class="pf-doc-quit">🗑️ Quitado el ${esc(fmtFechaHora(it.quitado_en))}${it.quitado_motivo ? ': ' + esc(it.quitado_motivo) : ''}</div>` : ''}</div>
+      <div class="pf-doc-acc">${acc}</div></li>`;
+  };
+  const grupoHtml = (g) => {
+    const its = vivos.filter((x) => x.grupo === g.id);
+    const chk = pfCaChk(ca, g.id), faltan = chk.filter((c) => !(Number(c.n) > 0)).length;
+    if (!its.length && !g.ing) return '';
+    const arch = its.filter((x) => !x.formato), fmts = its.filter((x) => x.formato);
+    const abierto = g.id === 'PERSONA' || (g.ing && g.ing.actual);
+    return `<details class="pf-ca-grupo"${abierto ? ' open' : ''} data-cagrupo="${esc(g.id)}">
+      <summary><span class="pf-ca-gtit">${g.tit}</span> <span class="muted">${esc(g.sub)}</span>
+        <span class="spacer"></span>
+        ${chk.length ? `<span class="pf-ca-falt ${faltan ? 'mal' : 'bien'}">${faltan ? `faltan ${faltan} de ${chk.length}` : '✔ completo'}</span>` : ''}
+        <span class="pf-docs-n">${arch.length}</span></summary>
+      ${g.ing && !g.ing.actual && chk.length ? pfCaChkHtml(ca, g.id, false) : ''}
+      ${arch.length ? `<ul class="pf-docs-lista">${arch.map(fila).join('')}</ul>` : '<div class="muted pf-docs-vacio">No hay archivos en este grupo.</div>'}
+      ${fmts.length ? `<div class="pf-ca-fmt-tit">🖨️ Formatos del ERP <small class="muted">(se imprimen con los datos guardados)</small></div>
+        <ul class="pf-docs-lista">${fmts.map(fila).join('')}</ul>` : ''}
+    </details>`;
+  };
+  let chkTop = '';
+  if (actual) {
+    const chk = pfCaChk(ca, actual.id), faltan = chk.filter((c) => !(Number(c.n) > 0)).length;
+    chkTop = chk.length ? `<div class="pf-ca-chk ${faltan ? 'mal' : 'bien'}">
+      <div class="pf-ca-chk-tit">✅ Lista de chequeo · ${esc(pfCaIngresoTxt(actual.ing))}
+        <b>${faltan ? `faltan ${faltan} de ${chk.length}` : 'completa'}</b></div>
+      ${pfCaChkHtml(ca, actual.id, true)}</div>`
+      : `<div class="pf-aviso gris">No hay lista de chequeo para «${esc(actual.ing.tipo || 'sin tipo')}»: ármala con ⚙️.</div>`;
+  } else {
+    chkTop = '<div class="pf-aviso gris">La persona no tiene ingresos registrados: la lista de chequeo sale cuando tenga uno.</div>';
+  }
+  return `<section class="pf-sec pf-docs pf-carpeta" data-pfdocs>
+    <h4>🗂️ Carpeta de documentos <span class="pf-docs-n">${archivos.length}</span><span class="spacer"></span>
+      <button type="button" class="btn btn-sm btn-primary" data-docnuevo>📎 Subir documento</button>
+      <button type="button" class="btn btn-sm" data-cazip title="Todos los archivos en un .zip, por ingreso y con su nombre"${archivos.length ? '' : ' disabled'}>⬇️ Bajar todo (.zip)</button>
+      <button type="button" class="btn btn-sm" data-careq title="Qué documentos debe tener cada persona">⚙️ Lista</button></h4>
+    ${_pfDocsQuitados
+      ? `<ul class="pf-docs-lista">${quitados.map(fila).join('')}</ul>`
+      : `${chkTop}${grupos.map(grupoHtml).join('')}`}
+    ${quitados.length ? `<button type="button" class="pf-link pf-docs-tog" data-doctog>${_pfDocsQuitados ? '← Volver a la carpeta'
+      : `Ver ${quitados.length} quitado${quitados.length === 1 ? '' : 's'}`}</button>` : ''}
+  </section>`;
+}
+
+// Lo que vive dentro de la base (foto, firma, cédula, soportes de permisos) se pide uno por uno.
+function pfDataUriBlob(uri, mime) {
+  const m = /^data:([^;,]*)(;base64)?,([\s\S]*)$/.exec(String(uri || ''));
+  if (!m) throw new Error('el archivo guardado está dañado');
+  const bin = m[2] ? atob(m[3]) : decodeURIComponent(m[3]);
+  const u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return new Blob([u8], { type: mime || m[1] || 'application/octet-stream' });
+}
+async function pfCaInlineBlob(it) {
+  const { data, error } = await sb.rpc('perfil_carpeta_archivo', { p_cedula: _pfCarpeta.cedula, p_ref: it.inline });
+  if (error) throw error;
+  return pfDataUriBlob(data.data, data.mime);
+}
+async function pfCaAbrir(it, bajar) {
+  if (!it) return;
+  const nombre = pfCaArchivo(it);
+  const w = bajar ? null : window.open('', '_blank');
+  const bajarUrl = (url) => {
+    const a = document.createElement('a');
+    a.href = url; a.rel = 'noopener'; a.download = nombre;
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+  try {
+    if (it.inline) {
+      const url = URL.createObjectURL(await pfCaInlineBlob(it));
+      if (bajar) bajarUrl(url); else if (w) w.location = url; else window.open(url, '_blank');
+      setTimeout(() => URL.revokeObjectURL(url), 120000);
+      return;
+    }
+    const { data, error } = await sb.storage.from(it.bucket)
+      .createSignedUrl(it.path, 300, bajar ? { download: nombre } : undefined);
+    if (error || !data) throw error || new Error('sin enlace');
+    if (bajar) bajarUrl(data.signedUrl); else if (w) w.location = data.signedUrl; else window.open(data.signedUrl, '_blank');
+  } catch (e) {
+    if (w) w.close();
+    toast('No se pudo abrir el documento' + (e && e.message ? ': ' + e.message : '.'), 'err');
+  }
+}
+
+// Los formatos del ERP se imprimen con las mismas funciones de su módulo.
+async function pfCaFormato(it) {
+  if (!it) return;
+  const id = Number(String(it.ref).split(':')[1]);
+  if (it.formato === 'hv') { if (_pfRow) openHojaVidaDoc(_pfRow, _pfHist); return; }
+  // el ✍️ acuerdo de vacaciones (sql/225) se imprime con su módulo; si esta versión no lo trae, se avisa
+  if (it.formato === 'acu') { if (typeof vaaImprimir === 'function') vaaImprimir(id); else toast('El acuerdo de vacaciones todavía no se puede abrir desde aquí.', 'info'); return; }
+  const tabla = it.formato === 'vac' ? 'vacaciones' : it.formato === 'perm' ? 'permisos' : null;
+  if (!tabla) return;
+  showBusy('Abriendo el formato…');
+  try {
+    const { data, error } = await sb.from(tabla).select('*').eq('id', id).single();
+    if (error) throw error;
+    hideBusy();
+    if (tabla === 'vacaciones') vacImprimir(data); else permImprimir(data);
+  } catch (e) {
+    hideBusy();
+    toast('No se pudo abrir el formato: ' + (e.message || e), 'err');
+  }
+}
+
+// ⬇️ Toda la carpeta en un .zip: una carpeta por ingreso, cada archivo con su tipo y su nombre,
+// y un Índice.txt con quién subió cada cosa, la lista de chequeo y los formatos que no van en el .zip.
+async function pfCaZip(row) {
+  const ca = _pfCarpeta;
+  if (!ca) return;
+  const vivos = (ca.items || []).filter((x) => !x.quitado_en);
+  const items = vivos.filter((x) => !x.formato);
+  if (!items.length) { toast('No hay archivos para bajar.', 'err'); return; }
+  const grupos = pfCaGrupos(ca);
+  const dir = {};
+  grupos.forEach((g, i) => { dir[g.id] = `${String(i + 1).padStart(2, '0')} ${pfCaLimpio(g.zip)}`; });
+  const L = ['CARPETA DE DOCUMENTOS', `${row.nombre || ''} · C.C. ${row.cedula || ''}`,
+    `Bajada el ${fmtFechaHora(new Date().toISOString())}`, ''];
+  const actual = grupos.find((g) => g.ing && g.ing.actual);
+  if (actual && pfCaChk(ca, actual.id).length) {
+    L.push(`LISTA DE CHEQUEO · ${pfCaIngresoTxt(actual.ing)}`);
+    pfCaChk(ca, actual.id).forEach((c) => L.push(`  ${Number(c.n) > 0 ? '[✔]' : '[ ] FALTA:'} ${c.doc_tipo}`));
+    L.push('');
+  }
+  L.push('ARCHIVOS');
+  showBusy('Armando la carpeta…');
+  let ok = 0, mal = 0;
+  try {
+    const JSZip = (await import('https://esm.sh/jszip@3.10.1')).default;
+    const zip = new JSZip();
+    const usados = new Set();
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      showBusy(`Armando la carpeta… ${i + 1} de ${items.length}`);
+      const d = dir[it.grupo] || dir.SIN;
+      // «Tipo - nombre», salvo que el nombre ya empiece por el tipo («Cédula: frente» → «Cédula - frente»)
+      const yaDice = String(it.nombre || '').toLowerCase().startsWith(String(it.doc_tipo || '').toLowerCase());
+      const base = pfCaLimpio(yaDice ? it.nombre : `${it.doc_tipo} - ${it.nombre}`).slice(0, 120);
+      const ext = pfCaExt(it) ? '.' + pfCaExt(it) : '';
+      let nom = `${d}/${base}${ext}`;
+      for (let k = 2; usados.has(nom.toLowerCase()); k++) nom = `${d}/${base} (${k})${ext}`;
+      usados.add(nom.toLowerCase());
+      const linea = `${nom} · ${PF_CA_FUENTE[it.fuente] || it.fuente}${it.por ? ' · subió ' + it.por : ''}${it.llego ? ' el ' + fmtFechaHora(it.llego) : ''}${it.detalle ? ' · ' + it.detalle : ''}`;
+      try {
+        let blob;
+        if (it.inline) blob = await pfCaInlineBlob(it);
+        else {
+          const { data, error } = await sb.storage.from(it.bucket).download(it.path);
+          if (error || !data) throw error || new Error('no llegó');
+          blob = data;
+        }
+        zip.file(nom, blob);
+        ok++;
+        L.push('  ' + linea);
+      } catch (e) {
+        mal++;
+        L.push(`  NO SE PUDO BAJAR: ${linea} (${(e && e.message) || e})`);
+      }
+    }
+    const fmts = vivos.filter((x) => x.formato);
+    if (fmts.length) {
+      L.push('', 'FORMATOS DEL ERP (se imprimen desde la ficha; no van en el .zip)');
+      fmts.forEach((x) => L.push(`  ${x.nombre}${x.detalle ? ' · ' + x.detalle : ''}`));
+    }
+    zip.file('Índice.txt', '﻿' + L.join('\r\n') + '\r\n');
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `Carpeta - ${pfCaLimpio(row.nombre || row.cedula)} - ${new Date().toISOString().slice(0, 10)}.zip`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+    toast(mal ? `Carpeta bajada con ${ok} archivos; ${mal} no se pudieron bajar (están en el Índice).` : `Carpeta bajada: ${ok} archivos.`, mal ? 'err' : 'ok');
+  } catch (e) {
+    toast('No se pudo armar la carpeta: ' + (e.message || e), 'err');
+  } finally { hideBusy(); }
+}
+
+// ⚙️ La lista de chequeo: qué documento pide cada tipo de persona y si vale una vez o en cada ingreso.
+async function pfCaReqAbrir(row) {
+  showBusy('Cargando la lista…');
+  let req = [];
+  try {
+    const { data, error } = await sb.from('perfil_doc_requisitos').select('*').order('orden');
+    if (error) throw error;
+    req = data || [];
+  } catch (e) {
+    toast('No se pudo leer la lista: ' + (e.message || e), 'err');
+    return;
+  } finally { hideBusy(); }
+  const tipos = [...new Set([...req.slice().sort((a, b) => a.orden - b.orden).map((r) => r.doc_tipo),
+    ...PF_DOC_TIPOS.map((t) => t[0]).filter((t) => t !== 'Otro')])];
+  const de = (tp, t) => req.find((r) => r.tipo_persona === tp && r.doc_tipo === t);
+  const ult = req.filter((r) => r.actualizado_en).sort((a, b) => String(b.actualizado_en).localeCompare(String(a.actualizado_en)))[0];
+  let m = $('pf-careq-modal');
+  if (!m) {
+    m = document.createElement('div');
+    m.id = 'pf-careq-modal'; m.className = 'modal'; m.hidden = true;
+    m.addEventListener('click', (e) => { if (e.target.closest('[data-x]')) m.hidden = true; });
+  }
+  document.body.appendChild(m);                // encima de la ficha
+  m.innerHTML = `<div class="modal-card pf-careq-card">
+    <div class="modal-head"><h3>⚙️ Lista de chequeo de documentos</h3><span class="spacer"></span>
+      <button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
+    <div class="pf-careq-body">
+      <p class="muted">Marca qué documento debe tener cada persona. <b>Una vez</b>: vale para todos sus ingresos (cédula, licencia).
+        <b>Cada ingreso</b>: se pide de nuevo si vuelve a entrar (contrato, exámenes).</p>
+      <table class="pf-careq-tab"><thead><tr><th>Documento</th><th>Conductor</th><th>Administrativo</th><th>Vale</th></tr></thead>
+      <tbody>${tipos.map((t, i) => {
+        const c = de('CONDUCTOR', t), a = de('ADMINISTRATIVO', t);
+        const alc = (c || a || {}).alcance || 'INGRESO';
+        const ic = (pfDocTipo(t) || [])[1] || '📄';
+        return `<tr data-t="${i}"><td>${ic} ${esc(t)}</td>
+          <td><input type="checkbox" data-c aria-label="${esc(t)}: conductor"${c && c.activo ? ' checked' : ''}></td>
+          <td><input type="checkbox" data-a aria-label="${esc(t)}: administrativo"${a && a.activo ? ' checked' : ''}></td>
+          <td><select data-alc aria-label="${esc(t)}: vale"><option value="INGRESO"${alc === 'INGRESO' ? ' selected' : ''}>Cada ingreso</option>
+            <option value="PERSONA"${alc === 'PERSONA' ? ' selected' : ''}>Una vez</option></select></td></tr>`;
+      }).join('')}</tbody></table>
+      ${ult ? `<p class="muted pf-careq-ult">Último cambio: ${esc(_carpetaQuienTxt(ult.actualizado_por))} el ${esc(fmtFechaHora(ult.actualizado_en))}.</p>` : ''}
+      <div class="pf-doc-err error" hidden></div>
+    </div>
+    <div class="modal-foot"><span class="spacer"></span>
+      <button type="button" class="btn" data-x>Cancelar</button>
+      <button type="button" class="btn btn-primary" data-reqok>Guardar la lista</button></div>
+  </div>`;
+  const err = m.querySelector('.pf-doc-err');
+  m.querySelector('[data-reqok]').onclick = async (ev) => {
+    const items = [];
+    m.querySelectorAll('tbody tr').forEach((tr) => {
+      const t = tipos[Number(tr.dataset.t)], alc = tr.querySelector('[data-alc]').value;
+      [['CONDUCTOR', '[data-c]'], ['ADMINISTRATIVO', '[data-a]']].forEach(([tp, sel]) => {
+        const activo = tr.querySelector(sel).checked;
+        if (activo || de(tp, t)) items.push({ tipo_persona: tp, doc_tipo: t, alcance: alc, activo, orden: Number(tr.dataset.t) + 1 });
+      });
+    });
+    if (!items.length) { err.textContent = 'Marca al menos un documento.'; err.hidden = false; return; }
+    ev.target.disabled = true;
+    showBusy('Guardando la lista…');
+    try {
+      const { error } = await sb.rpc('perfil_doc_requisitos_guardar', { p_items: items });
+      if (error) throw error;
+      m.hidden = true;
+      await pfDocsRefrescar(row);
+      toast('Lista de chequeo guardada', 'ok');
+    } catch (e) {
+      err.textContent = 'No se pudo guardar: ' + (e.message || e); err.hidden = false;
+    } finally { ev.target.disabled = false; hideBusy(); }
+  };
+  m.hidden = false;
+}
+// actualizado_por guarda el correo: en pantalla, solo lo de antes de la @ (como la papelería).
+const _carpetaQuienTxt = (p) => (/^sql\//.test(String(p || '')) ? 'valores iniciales' : String(p || '—').split('@')[0]);
 
 // ---- 📷 Foto de carnet ----
 // Recorta al centro a 3×4 (un poco más arriba en fotos altas, para no cortar la cabeza) y sale en JPEG
@@ -23401,6 +23788,7 @@ function pfFotoAbrir(row) {
   pintar();
   m.hidden = false;
 }
+
 
 // ===================================================================================
 // 📄 CERTIFICADO LABORAL (sql/93) — se genera desde la ficha del perfil.
@@ -26124,10 +26512,14 @@ async function exportarIngresos(btn) {
 }
 
 // ===================================================================================
-// 🧑‍✈️ ASPIRANTES A CONDUCTOR (sql/77) — proceso de selección. SOLO ADMIN.
-// El aspirante se inscribe en trabaja-con-nosotros.html (sin login). Etapas: 📄 Documentos →
-// 🗣️ Entrevista → 🚌 Manejo → 🩺 Médicos → ✍️ Por contratar → ✅ Contratado (RPC aspirante_contratar
-// lo crea o lo reactiva en el Perfil sociodemográfico). Se puede descartar con motivo y reabrir.
+// 🧑‍✈️ ASPIRANTES Y VACANTES (sql/77, 150, 229) — proceso de selección. Talento humano.
+// El candidato se inscribe en trabaja-con-nosotros.html (sin login) a una VACANTE: conductores siempre
+// (convocatoria permanente); administrativos solo cuando GH abre una. Quien no cumple los mínimos de la
+// vacante queda inscrito y NEGADO solo, con el motivo. GH registra también las que llegan en papel,
+// WhatsApp, correo o referidas. Los 3 filtros del libro de GH: 1º 📄 Documentos + 🗣️ Entrevista (GH),
+// 2º 🏛️ Aprobación (Gerencia y Junta), 3º 🚌 Manejo (solo conductores) + 🩺 Médicos → ✍️ Por contratar →
+// ✅ Contratado (aspirante_contratar lo crea o reactiva en el Perfil). Cada aspirante llena SOLO su fila
+// en gh_hojas_vida (🎯 Indicadores), con los filtros y el resultado.
 // ===================================================================================
 let PQR_OK = false;     // esta cuenta puede VER las PQRSF (rol o lista de servicio al cliente)
 let PQR_EDITA = false;  // ademas puede traer la hoja
@@ -26147,15 +26539,62 @@ async function refrescarPqrsfAcceso(rebuild = true) {
   if (rebuild) buildSidebar();
 }
 let ASP_NUEVOS = 0; // inscripciones que el admin aún no abre (badge del menú)
-const _asp = { rows: [], perfiles: {}, vista: 'proceso', q: '', abierto: null };
+const _asp = { rows: [], perfiles: {}, vacantes: [], motivos: [], sinVacantes: false, pest: 'proceso', q: '', vac: '', abierto: null };
 const ASP_FIN = ['CONTRATADO', 'DESCARTADO'];
-const ASP_COLUMNAS = [...ASPIRANTE_ETAPAS.map((e) => ({ key: e.key, icon: e.icon, label: e.corto })), { key: 'POR_CONTRATAR', icon: '✍️', label: 'Por contratar' }];
-const ASP_ETAPA_LBL = Object.fromEntries([...ASP_COLUMNAS.map((c) => [c.key, `${c.icon} ${c.label}`]), ['CONTRATADO', '✅ Contratado'], ['DESCARTADO', '✖️ Descartado']]);
+const ASP_POR_CONTRATAR = { key: 'POR_CONTRATAR', icon: '✍️', label: 'Por contratar', corto: 'Por contratar' };
+const ASP_ETAPA_LBL = Object.fromEntries([...ASPIRANTE_ETAPAS.map((e) => [e.key, `${e.icon} ${e.corto}`]),
+  ['POR_CONTRATAR', '✍️ Por contratar'], ['CONTRATADO', '✅ Contratado'], ['DESCARTADO', '✖️ Descartado']]);
 const ASP_DOC_LBL = Object.fromEntries([...ASPIRANTE_LISTAS.documentos_admin, ...ASPIRANTE_LISTAS.documentos].map((d) => [d.key, d.label]));
 const ASP_ACCION = { INSCRIPCION: '📝 Se inscribió', APROBO: '✅ Aprobó', DESCARTO: '✖️ Descartado', REABRIO: '↩️ Reabierto', CONTRATO: '✍️ Contratado' };
-const ASP_COLS_LISTA = 'id,cedula,nombre,fecha_nacimiento,celular,ciudad,categoria_licencia,licencia_vencimiento,experiencia_anios,etapa,etapa_desde,visto,creado_en,motivo_descarte,etapa_descarte,contratado_en,perfil_id,adjuntos';
+const ASP_ORIGEN_LBL = Object.fromEntries([['LINK', '🔗 Link'], ...ASPIRANTE_ORIGENES]);
+const ASP_ORIGEN_FRASE = { PAPEL: 'llegó en papel', WHATSAPP: 'llegó por WhatsApp', CORREO: 'llegó por correo', REFERIDO: 'llegó referida',
+  PORTAL: 'llegó por un portal de empleo', OTRO: 'llegó por otro medio' };
+const ASP_COLS_VIEJAS = 'id,cedula,nombre,fecha_nacimiento,celular,ciudad,categoria_licencia,licencia_vencimiento,experiencia_anios,etapa,etapa_desde,visto,creado_en,motivo_descarte,etapa_descarte,contratado_en,perfil_id,adjuntos';
+const ASP_COLS_LISTA = ASP_COLS_VIEJAS + ',vacante_id,tipo,cargo,area,motivo_estado,auto_negado,origen,recibida';
+// Motivos de descarte = las palabras del libro de GH (gh_listas HV_ESTADO), agrupadas por quién dice que no
+const ASP_MOTIVO_GRUPO = {
+  NEGADA_GH: 'Gestión Humana · 1er filtro', NEGADA_GERENCIA: 'Gerencia, Junta o afiliado · 2º filtro',
+  NEGADA_JUNTA: 'Gerencia, Junta o afiliado · 2º filtro', NEGADA_AFILIADO: 'Gerencia, Junta o afiliado · 2º filtro',
+  NEGADA_SST: 'Exámenes, SST y conducción · 3er filtro', NEGADA_CONDUCCION: 'Exámenes, SST y conducción · 3er filtro',
+  APLAZADA: 'Exámenes, SST y conducción · 3er filtro', RENUNCIO: 'La persona no siguió', NEGADA: 'Otro',
+};
+const ASP_MOTIVO_ORDEN = ['Gestión Humana · 1er filtro', 'Gerencia, Junta o afiliado · 2º filtro', 'Exámenes, SST y conducción · 3er filtro', 'La persona no siguió', 'Otro'];
+// Ítems de la lista de chequeo que solo aplican a conductores
+const ASP_CHECKS_COND = ['licencia', 'simit', 'afiliado'];
 
-function aspLinkUrl() { return new URL('trabaja-con-nosotros.html', location.href).href; }
+// Etapas según el tipo de cargo — ESPEJO de _asp_orden (sql/229): los administrativos no hacen prueba de manejo
+function aspEtapas(tipo) { return ASPIRANTE_ETAPAS.filter((e) => !e.solo || e.solo === (tipo || 'CONDUCTOR')); }
+function aspChecks(et, tipo) { return (tipo || 'CONDUCTOR') === 'CONDUCTOR' ? et.checks : et.checks.filter(([k]) => !ASP_CHECKS_COND.includes(k)); }
+function aspVacDe(r) { return _asp.vacantes.find((v) => String(v.id) === String(r.vacante_id)) || null; }
+function aspVacNombre(v) { return !v ? '' : v.permanente ? '🚌 Conductores (convocatoria permanente)' : `${v.tipo === 'CONDUCTOR' ? '🚌' : '💼'} ${v.cargo}`; }
+function aspVacContratados(v) { return _asp.rows.filter((r) => String(r.vacante_id) === String(v.id) && r.etapa === 'CONTRATADO').length; }
+function aspVacEstado(v) {
+  if (v.estado === 'CERRADA') return ['🔒 Cerrada', 'chip-gray'];
+  if (v.cierra_en && v.cierra_en < hoyServidor()) return [`⏰ Cerró el ${fechaLegible(v.cierra_en)}`, 'chip-amber'];
+  if (v.cupos && aspVacContratados(v) >= v.cupos) return ['Cupos llenos', 'chip-gray'];
+  return ['🟢 Abierta', 'chip-green'];
+}
+const aspVacAbierta = (v) => aspVacEstado(v)[1] === 'chip-green';
+// Requisitos que se revisan solos, en palabras — ESPEJO de _vac_cumple (sql/229)
+function aspVacReq(v) {
+  const q = (v && v.requisitos) || {};
+  const out = [];
+  const lista = (a) => (a.length <= 1 ? a.join('') : `${a.slice(0, -1).join(', ')} o ${a[a.length - 1]}`);
+  if (Array.isArray(q.licencias) && q.licencias.length) out.push(`🪪 Licencia ${lista(q.licencias)}${q.licencia_vigente ? ' vigente' : ''}`);
+  else if (q.licencia_vigente) out.push('🪪 Licencia vigente');
+  if (q.experiencia_min) out.push(`💼 ${q.experiencia_min} año${Number(q.experiencia_min) === 1 ? '' : 's'} de experiencia o más`);
+  if (q.edad_min && q.edad_max) out.push(`🎂 De ${q.edad_min} a ${q.edad_max} años`);
+  else if (q.edad_min) out.push(`🎂 ${q.edad_min} años o más`);
+  else if (q.edad_max) out.push(`🎂 Hasta ${q.edad_max} años`);
+  if (q.escolaridad_min) out.push(`🎓 ${q.escolaridad_min} o más`);
+  return out;
+}
+
+function aspLinkUrl(vid) {
+  const u = new URL('trabaja-con-nosotros.html', location.href);
+  if (typeof vid === 'number' || (typeof vid === 'string' && /^\d+$/.test(vid))) u.searchParams.set('v', String(vid));
+  return u.href;
+}
 async function refrescarAspNuevos(rebuild = true) {
   try {
     const { count, error } = await sb.from('aspirantes').select('id', { count: 'exact', head: true })
@@ -26174,58 +26613,74 @@ function aspEdad(fn) {
 }
 const aspNombreArchivo = (n) => String(n || 'archivo').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80);
 
-// ---- Tablero ----
-function aspModal() {
-  let m = $('asp-modal');
+// ---- La página (antes era una ventana: los tableros grandes van como página de la app) ----
+function aspVista() {
+  let m = $('asp-view');
   if (m) return m;
   m = document.createElement('div');
-  m.id = 'asp-modal'; m.className = 'modal'; m.hidden = true;
-  m.innerHTML = `<div class="modal-card asp-card">
-    <div class="modal-head"><h3>🧑‍✈️ Aspirantes a conductor</h3><span class="spacer"></span><button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
-    <div class="asp-toolbar">
-      <div class="asp-vistas">
-        <button type="button" class="btn btn-sm" data-vista="proceso">En proceso <b data-n="proceso"></b></button>
-        <button type="button" class="btn btn-sm" data-vista="CONTRATADO">✅ Contratados <b data-n="CONTRATADO"></b></button>
-        <button type="button" class="btn btn-sm" data-vista="DESCARTADO">✖️ Descartados <b data-n="DESCARTADO"></b></button>
-      </div>
-      <input type="search" class="asp-q" placeholder="🔎 Nombre, cédula o celular" aria-label="Buscar aspirante">
+  m.id = 'asp-view'; m.className = 'malla-view ghi-vista asp-vista'; m.hidden = true;
+  m.innerHTML = `<div class="toolbar cump-toolbar ghi-top">
+      <h2>🧑‍✈️ Aspirantes y vacantes</h2>
+      <span class="ghi-top-sub">Cada candidato pasa solo a 🎯 Indicadores (hojas de vida) con sus 3 filtros</span>
       <span class="spacer"></span>
-      <button type="button" class="btn btn-sm" data-link>🔗 Link de inscripción</button>
-      <button type="button" class="btn btn-sm" data-excel>⬇️ Excel</button>
-      <button type="button" class="btn btn-sm" data-recargar title="Recargar" aria-label="Recargar">🔄</button>
+      <button type="button" class="btn btn-primary" data-asp-registrar title="Las que llegan en papel, por WhatsApp, por correo o referidas">➕ Registrar hoja de vida</button>
+      <button type="button" class="btn" data-asp-link>🔗 Link</button>
+      <button type="button" class="btn" data-asp-excel>⬇️ Excel</button>
+      <button type="button" class="btn" data-asp-recargar title="Volver a traer los datos">🔄</button>
+      <button type="button" class="btn" data-asp-volver>← Volver</button></div>
+    <nav class="ghi-pest" role="tablist" aria-label="Vistas"></nav>
+    <div class="asp-barra">
+      <label class="asp-vac-sel">Vacante <select data-asp-vac></select></label>
+      <input type="search" class="asp-q" data-asp-q placeholder="🔎 Nombre, cédula o celular" aria-label="Buscar aspirante">
     </div>
-    <div class="asp-body"><div class="loading">Cargando…</div></div>
-  </div>`;
-  m.addEventListener('click', (e) => {
-    if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
-    const v = e.target.closest('[data-vista]'); if (v) { _asp.vista = v.dataset.vista; renderAspirantes(); return; }
-    if (e.target.closest('[data-link]')) { openAspLink(); return; }
-    const x = e.target.closest('[data-excel]'); if (x) { exportarAspirantes(x); return; }
-    if (e.target.closest('[data-recargar]')) { cargarAspirantes(); return; }
-    const t = e.target.closest('[data-asp]'); if (t) openAspirante(Number(t.dataset.asp));
-  });
-  m.querySelector('.asp-q').addEventListener('input', (e) => { _asp.q = e.target.value; renderAspirantes(); });
-  document.body.appendChild(m);
+    <div class="ghi-body asp-body"><div class="loading">Cargando…</div></div>`;
+  m.addEventListener('click', aspClick);
+  m.addEventListener('change', (e) => { if (e.target.matches('[data-asp-vac]')) { _asp.vac = e.target.value; aspPintar(); } });
+  m.addEventListener('input', (e) => { if (e.target.matches('[data-asp-q]')) { _asp.q = e.target.value; aspPintar(); } });
+  const ancla = $('perfilstats-view');
+  (ancla && ancla.parentElement ? ancla.parentElement : document.body).appendChild(m);
   return m;
 }
-async function openAspirantes() {
+async function openAspirantes(pest) {
   if (!isTalentoHumano()) return;
-  const m = aspModal();
-  m.hidden = false;
   closeMenu();
+  if (typeof pest === 'string') _asp.pest = pest;
+  if (mapaFlotante) cerrarMapaFlotante();
+  cerrarRecorridoBus();
+  cerrarPanelesFlotantes();
+  if (mapTimer) { clearInterval(mapTimer); mapTimer = null; }
+  if (_rutasTimer) { clearInterval(_rutasTimer); _rutasTimer = null; }
+  $('app').classList.remove('view-map');
+  currentView = 'aspirantes';
+  ocultarVistas('asp-view');
+  aspVista().hidden = false;
+  document.querySelectorAll('#sidebar button').forEach((b) => b.classList.remove('active'));
+  const nb = $('nav-aspirantes'); if (nb) nb.classList.add('active');
   await cargarAspirantes();
 }
 async function cargarAspirantes() {
-  const body = aspModal().querySelector('.asp-body');
+  const body = aspVista().querySelector('.asp-body');
   if (!_asp.rows.length) body.innerHTML = '<div class="loading">Cargando…</div>';
   try {
-    const rows = [];
-    for (let desde = 0; ; desde += 1000) {
-      const { data, error } = await sb.from('aspirantes').select(ASP_COLS_LISTA).order('creado_en', { ascending: false }).range(desde, desde + 999);
-      if (error) throw error;
-      rows.push(...data);
-      if (data.length < 1000) break;
-    }
+    const traer = async (cols) => {
+      const rows = [];
+      for (let desde = 0; ; desde += 1000) {
+        const { data, error } = await sb.from('aspirantes').select(cols).order('creado_en', { ascending: false }).range(desde, desde + 999);
+        if (error) throw error;
+        rows.push(...data);
+        if (data.length < 1000) break;
+      }
+      return rows;
+    };
+    // Sin sql/229 en la base: el tablero sigue funcionando (sin vacantes)
+    let rows;
+    try { rows = await traer(ASP_COLS_LISTA); } catch { rows = await traer(ASP_COLS_VIEJAS); }
+    const [vac, lis] = await Promise.all([
+      sb.from('gh_vacantes').select('*').order('permanente', { ascending: false }).order('creado_en', { ascending: false }),
+      _asp.motivos.length ? Promise.resolve({ data: null }) : sb.from('gh_listas').select('valor,grupo,orden').eq('lista', 'HV_ESTADO').eq('activo', true).order('orden')]);
+    _asp.sinVacantes = !!vac.error;
+    _asp.vacantes = vac.error ? [] : (vac.data || []);
+    if (lis && lis.data) _asp.motivos = lis.data.filter((x) => !['APROBADO', 'PENDIENTE'].includes(x.grupo));
     // ¿Ya estuvo en APL? Cruce por cédula con el Perfil sociodemográfico
     const perfiles = {};
     const ceds = [...new Set(rows.map((r) => r.cedula))];
@@ -26234,74 +26689,322 @@ async function cargarAspirantes() {
       (data || []).forEach((p) => { perfiles[p.cedula] = p; });
     }
     _asp.rows = rows; _asp.perfiles = perfiles;
-    renderAspirantes();
+    if (_asp.vac && !_asp.vacantes.some((v) => String(v.id) === String(_asp.vac))) _asp.vac = '';
+    aspPintar();
   } catch (e) {
     body.innerHTML = `<div class="rst-empty">Error: ${esc(e.message || e)}</div>`;
   }
 }
-function renderAspirantes() {
-  const m = aspModal(); const body = m.querySelector('.asp-body');
+function aspClick(e) {
+  const t = e.target;
+  const p = t.closest('[data-asp-pest]'); if (p) { _asp.pest = p.dataset.aspPest; aspPintar(); return; }
+  if (t.closest('[data-asp-volver]')) { aspVista().hidden = true; selectTable(current); return; }
+  if (t.closest('[data-asp-recargar]')) { cargarAspirantes(); return; }
+  if (t.closest('[data-asp-link]')) { openAspLink(); return; }
+  const x = t.closest('[data-asp-excel]'); if (x) { exportarAspirantes(x); return; }
+  if (t.closest('[data-asp-registrar]')) { aspRegistrarForm(); return; }
+  if (t.closest('[data-asp-vnueva]')) { aspVacForm(null); return; }
+  const vacDe = (b, k) => _asp.vacantes.find((v) => String(v.id) === b.dataset[k]);
+  const ve = t.closest('[data-asp-veditar]'); if (ve) { aspVacForm(vacDe(ve, 'aspVeditar')); return; }
+  const vl = t.closest('[data-asp-vlink]'); if (vl) { openAspLink(vacDe(vl, 'aspVlink')); return; }
+  const vv = t.closest('[data-asp-vver]'); if (vv) { _asp.vac = vv.dataset.aspVver; _asp.pest = 'proceso'; aspPintar(); return; }
+  const vc = t.closest('[data-asp-vcerrar]'); if (vc) { aspVacAbrirCerrar(vacDe(vc, 'aspVcerrar'), false); return; }
+  const va = t.closest('[data-asp-vabrir]'); if (va) { aspVacAbrirCerrar(vacDe(va, 'aspVabrir'), true); return; }
+  const c = t.closest('[data-asp]'); if (c) openAspirante(Number(c.dataset.asp));
+}
+function aspPestanas(cuenta) {
+  const p = [['proceso', '👷 En proceso'], ['CONTRATADO', '✅ Contratados'], ['DESCARTADO', '✖️ Negados y retirados'], ['vacantes', '📢 Vacantes']];
+  aspVista().querySelector('.ghi-pest').innerHTML = p.map(([k, t]) => `<button type="button" role="tab" class="ghi-tab${_asp.pest === k ? ' on' : ''}" aria-selected="${_asp.pest === k}" data-asp-pest="${k}">${t}${cuenta[k] ? ` <b class="asp-n">${cuenta[k]}</b>` : ''}</button>`).join('');
+}
+// Columnas del tablero: si se mira una vacante administrativa, sin prueba de manejo
+function aspColumnas() {
+  const v = _asp.vac ? _asp.vacantes.find((x) => String(x.id) === String(_asp.vac)) : null;
+  return [...aspEtapas(v ? v.tipo : 'CONDUCTOR'), ASP_POR_CONTRATAR];
+}
+function aspPintar() {
+  const m = aspVista(); const body = m.querySelector('.asp-body');
+  const sel = m.querySelector('[data-asp-vac]');
+  sel.innerHTML = '<option value="">Todas</option>' + _asp.vacantes.map((v) => `<option value="${v.id}"${String(v.id) === String(_asp.vac) ? ' selected' : ''}>${esc(aspVacNombre(v))}${aspVacAbierta(v) ? '' : ' (cerrada)'}</option>`).join('');
+  sel.closest('label').hidden = !_asp.vacantes.length || _asp.pest === 'vacantes';
+  m.querySelector('[data-asp-q]').hidden = _asp.pest === 'vacantes';
   const q = _asp.q.trim().toUpperCase(); const qd = q.replace(/\D/g, '');
-  const rows = _asp.rows.filter((r) => !q || String(r.nombre).includes(q)
+  const base = _asp.rows.filter((r) => !_asp.vac || String(r.vacante_id) === String(_asp.vac));
+  const rows = base.filter((r) => !q || String(r.nombre).includes(q)
     || (qd.length >= 3 && (String(r.cedula).includes(qd) || String(r.celular || '').includes(qd))));
   const porCedula = {}; _asp.rows.forEach((r) => { porCedula[r.cedula] = (porCedula[r.cedula] || 0) + 1; });
   const enProceso = rows.filter((r) => !ASP_FIN.includes(r.etapa));
-  const cuenta = { proceso: enProceso.length, CONTRATADO: rows.filter((r) => r.etapa === 'CONTRATADO').length, DESCARTADO: rows.filter((r) => r.etapa === 'DESCARTADO').length };
-  m.querySelectorAll('[data-vista]').forEach((b) => b.classList.toggle('btn-primary', b.dataset.vista === _asp.vista));
-  m.querySelectorAll('[data-n]').forEach((s) => { s.textContent = cuenta[s.dataset.n] ? `(${cuenta[s.dataset.n]})` : ''; });
+  aspPestanas({ proceso: enProceso.length, CONTRATADO: rows.filter((r) => r.etapa === 'CONTRATADO').length,
+    DESCARTADO: rows.filter((r) => r.etapa === 'DESCARTADO').length, vacantes: _asp.vacantes.filter(aspVacAbierta).length });
+  if (_asp.pest === 'vacantes') { aspPintarVacantes(body); return; }
   if (!_asp.rows.length) {
-    body.innerHTML = '<div class="asp-vacio">Aún no hay inscripciones. Comparte el <b>🔗 Link de inscripción</b> con los interesados (WhatsApp, redes, carteleras).</div>';
+    body.innerHTML = `<div class="asp-vacio">Aún no hay inscripciones. Comparte el <b>🔗 Link</b> (WhatsApp, redes, carteleras) y registra con
+      <b>➕ Registrar hoja de vida</b> las que llegan en papel, por WhatsApp o por correo.</div>`;
     return;
   }
   const tarjeta = (r) => aspTarjeta(r, porCedula[r.cedula] > 1);
-  if (_asp.vista === 'proceso') {
-    body.innerHTML = `<div class="asp-tablero">${ASP_COLUMNAS.map((c) => {
-      // primero quien lleva más tiempo esperando en la etapa
-      const lista = enProceso.filter((r) => r.etapa === c.key).sort((a, b) => String(a.etapa_desde).localeCompare(String(b.etapa_desde)));
-      return `<section class="asp-col"><header class="asp-col-h"><span>${c.icon} ${esc(c.label)}</span><b>${lista.length}</b></header>
-        <div class="asp-col-b">${lista.map(tarjeta).join('') || '<div class="asp-col-vacia">Nadie en esta etapa</div>'}</div></section>`;
-    }).join('')}</div>`;
-  } else {
-    const lista = rows.filter((r) => r.etapa === _asp.vista);
-    body.innerHTML = lista.length ? `<div class="asp-lista">${lista.map(tarjeta).join('')}</div>` : '<div class="asp-vacio">No hay aspirantes aquí.</div>';
+  if (_asp.pest === 'proceso') {
+    const cols = aspColumnas();
+    const bandas = [...ASPIRANTE_FILTROS.map((f) => ({ t: f.label, n: cols.filter((c) => c.filtro === f.n).length, c: 'f' + f.n })), { t: 'Resultado', n: 1, c: 'fr' }];
+    body.innerHTML = `<div class="asp-tablero" style="--asp-cols:${cols.length}">
+      ${bandas.filter((b) => b.n).map((b) => `<div class="asp-filtro-h ${b.c}" style="grid-column: span ${b.n}">${esc(b.t)}</div>`).join('')}
+      ${cols.map((c) => {
+        // primero quien lleva más tiempo esperando en la etapa
+        const lista = enProceso.filter((r) => r.etapa === c.key).sort((a, b) => String(a.etapa_desde).localeCompare(String(b.etapa_desde)));
+        return `<section class="asp-col"><header class="asp-col-h"><span>${c.icon} ${esc(c.corto)}</span><b>${lista.length}</b></header>
+          <div class="asp-col-b">${lista.map(tarjeta).join('') || '<div class="asp-col-vacia">Nadie en esta etapa</div>'}</div></section>`;
+      }).join('')}</div>`;
+    return;
   }
+  const lista = rows.filter((r) => r.etapa === _asp.pest);
+  let resumen = '';
+  if (_asp.pest === 'DESCARTADO' && lista.length) {
+    const cnt = {}; lista.forEach((r) => { const k = r.motivo_estado || 'Sin palabra de GH'; cnt[k] = (cnt[k] || 0) + 1; });
+    const solos = lista.filter((r) => r.auto_negado).length;
+    resumen = `<div class="asp-resumen">${Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<span class="chip chip-gray">${esc(k)}: <b>${n}</b></span>`).join(' ')}
+      ${solos ? `<span class="chip chip-violet">🤖 Negados solos por el link: <b>${solos}</b></span>` : ''}</div>`;
+  }
+  body.innerHTML = lista.length ? `${resumen}<div class="asp-lista">${lista.map(tarjeta).join('')}</div>` : '<div class="asp-vacio">No hay aspirantes aquí.</div>';
 }
 function aspTarjeta(r, variasVeces) {
   const per = _asp.perfiles[r.cedula];
+  const cond = (r.tipo || 'CONDUCTOR') === 'CONDUCTOR';
   const venc = r.licencia_vencimiento && r.licencia_vencimiento < hoyServidor();
   const nDocs = Object.values(r.adjuntos || {}).reduce((s, l) => s + (Array.isArray(l) ? l.length : 0), 0);
   const chips = [
     !r.visto && !ASP_FIN.includes(r.etapa) ? '<span class="chip chip-red">NUEVO</span>' : '',
+    !_asp.vac && r.cargo && !cond ? `<span class="chip chip-blue">💼 ${esc(r.cargo)}</span>` : '',
+    r.origen && r.origen !== 'LINK' ? `<span class="chip chip-gray">${esc(ASP_ORIGEN_LBL[r.origen] || r.origen)}</span>` : '',
     per && r.etapa !== 'CONTRATADO' ? (per.estado === 'ACTIVO'
       ? `<span class="chip chip-amber">Ya es ${esc(per.tipo)} ACTIVO</span>`
-      : `<span class="chip chip-violet">Ya trabajó en APL</span>`) : '',
+      : '<span class="chip chip-violet">Ya trabajó en APL</span>') : '',
     variasVeces ? '<span class="chip chip-gray">Se inscribió varias veces</span>' : '',
   ].filter(Boolean).join(' ');
   let pie;
-  if (r.etapa === 'DESCARTADO') pie = `✖️ ${esc(r.motivo_descarte || '')}`;
+  if (r.etapa === 'DESCARTADO') pie = `${r.auto_negado ? '🤖' : '✖️'} ${esc(r.motivo_estado || r.motivo_descarte || '')}`;
   else if (r.etapa === 'CONTRATADO') pie = `✅ Contratado el ${esc(fmtFechaHora(r.contratado_en).split(',')[0])}`;
   else { const d = aspDias(r.etapa_desde); pie = `<span class="${d > 7 ? 'asp-lento' : ''}" title="Tiempo en esta etapa">⏱️ ${d === 0 ? 'Llegó hoy' : `${aspDiasTxt(d)} en la etapa`}</span>`; }
-  return `<button type="button" class="asp-tarjeta${!r.visto && !ASP_FIN.includes(r.etapa) ? ' nuevo' : ''}" data-asp="${r.id}">
+  const lic = cond || r.categoria_licencia
+    ? `🪪 ${esc(r.categoria_licencia || '—')} · <span class="${venc ? 'asp-venc' : ''}">${venc ? 'vencida' : 'vence'} ${esc(fechaLegible(r.licencia_vencimiento || ''))}</span>${r.experiencia_anios != null ? ` · ${r.experiencia_anios} años de exp.` : ''}`
+    : `💼 ${r.experiencia_anios != null ? `${r.experiencia_anios} años de experiencia` : 'Experiencia sin dato'}`;
+  return `<button type="button" class="asp-tarjeta${!r.visto && !ASP_FIN.includes(r.etapa) ? ' nuevo' : ''}${r.auto_negado ? ' auto' : ''}" data-asp="${r.id}">
     <span class="asp-t-nom">${esc(r.nombre)}</span>
     <span class="asp-t-l">CC ${esc(r.cedula)}${r.fecha_nacimiento ? ` · ${aspEdad(r.fecha_nacimiento)} años` : ''}${r.ciudad ? ` · ${esc(r.ciudad)}` : ''}</span>
-    <span class="asp-t-l">🪪 ${esc(r.categoria_licencia || '—')} · <span class="${venc ? 'asp-venc' : ''}">${venc ? 'vencida' : 'vence'} ${esc(fechaLegible(r.licencia_vencimiento || ''))}</span>${r.experiencia_anios != null ? ` · ${r.experiencia_anios} años de exp.` : ''}</span>
+    <span class="asp-t-l">${lic}</span>
     <span class="asp-t-l">📎 ${nDocs} doc. · ${pie}</span>
     ${chips ? `<span class="asp-t-chips">${chips}</span>` : ''}
   </button>`;
 }
-function openAspLink() {
-  const m = perfilModal('asp-link-modal', '🔗 Link de inscripción de aspirantes', 'pact-link-card');
-  const url = aspLinkUrl();
-  const msg = '🚌 Autobuses El Poblado busca CONDUCTORES con licencia C2 o C3. Inscríbete aquí (toma unos 10 minutos; '
-    + `ten a mano foto de tu cédula y de tu licencia): ${url}`;
+
+// ---- 📢 Vacantes ----
+function aspPintarVacantes(body) {
+  if (_asp.sinVacantes) {
+    body.innerHTML = '<div class="asp-vacio">Las vacantes llegan con sql/229: todavía no está aplicado en la base.</div>';
+    return;
+  }
+  const de = (v) => _asp.rows.filter((r) => String(r.vacante_id) === String(v.id));
+  body.innerHTML = `<div class="asp-vac-top"><p>Los <b>conductores</b> tienen la convocatoria siempre abierta. Para un cargo <b>administrativo</b>, abre una vacante con
+      sus requisitos y comparte su link: quien no cumpla lo mínimo queda inscrito y <b>negado solo</b>, con el motivo (cuenta como hoja de vida recibida).</p>
+      <button type="button" class="btn btn-primary btn-sm" data-asp-vnueva>➕ Nueva vacante</button></div>
+    <div class="asp-vacs">${_asp.vacantes.map((v) => {
+      const l = de(v);
+      const [et, ec] = aspVacEstado(v);
+      const neg = l.filter((r) => r.etapa === 'DESCARTADO');
+      const solos = neg.filter((r) => r.auto_negado).length;
+      const req = aspVacReq(v);
+      const abierta = v.estado === 'ABIERTA';
+      return `<article class="asp-vac${aspVacAbierta(v) ? '' : ' cerrada'}">
+        <header><b>${esc(aspVacNombre(v))}</b> <span class="chip ${ec}">${esc(et)}</span></header>
+        <div class="asp-vac-l">${v.tipo === 'CONDUCTOR' ? 'Conductor' : 'Administrativo'}${v.area ? ` · ${esc(v.area)}` : ''}${v.cupos ? ` · ${v.cupos} cupo${v.cupos === 1 ? '' : 's'}` : ''}${v.cierra_en ? ` · se inscriben hasta el ${esc(fechaLegible(v.cierra_en))}` : ''}</div>
+        ${v.motivo_cierre && !abierta ? `<div class="asp-vac-l">🔒 ${esc(v.motivo_cierre)}</div>` : ''}
+        <div class="asp-vac-req">${req.length ? req.map((x) => `<span class="chip chip-blue">${esc(x)}</span>`).join('') : '<span class="muted">Sin requisitos que se revisen solos</span>'}</div>
+        <div class="asp-vac-n"><span>📝 <b>${l.length}</b> ${l.length === 1 ? 'hoja' : 'hojas'} de vida</span><span>👷 <b>${l.filter((r) => !ASP_FIN.includes(r.etapa)).length}</b> en proceso</span>
+          <span>✖️ <b>${neg.length}</b> negados${solos ? ` (🤖 ${solos} solos)` : ''}</span><span>✅ <b>${l.filter((r) => r.etapa === 'CONTRATADO').length}</b>${v.cupos ? ` de ${v.cupos}` : ''} contratados</span></div>
+        <div class="asp-vac-acc">
+          <button type="button" class="btn btn-sm" data-asp-vver="${v.id}">👷 Ver aspirantes</button>
+          ${aspVacAbierta(v) ? `<button type="button" class="btn btn-sm" data-asp-vlink="${v.id}">🔗 Link</button>` : ''}
+          <button type="button" class="btn btn-sm" data-asp-veditar="${v.id}">✏️ Editar</button>
+          ${v.permanente ? '' : abierta ? `<button type="button" class="btn btn-sm asp-btn-peligro" data-asp-vcerrar="${v.id}">🔒 Cerrar</button>`
+            : `<button type="button" class="btn btn-sm" data-asp-vabrir="${v.id}">🔓 Abrir</button>`}
+        </div></article>`;
+    }).join('')}</div>`;
+}
+async function aspVacAbrirCerrar(v, abrir) {
+  if (!v) return;
+  const ok = await confirmAction(abrir
+    ? { title: '¿Abrir la vacante?', lead: `${v.cargo}: el link vuelve a recibir inscripciones.`, okLabel: 'Abrir' }
+    : { title: '¿Cerrar la vacante?', lead: `${v.cargo}: el link deja de recibir inscripciones.`, message: 'Quienes ya están en proceso siguen igual.', okLabel: 'Cerrar', danger: true });
+  if (!ok) return;
+  const { error } = await sb.rpc('gh_vacante_estado', { p_id: v.id, p_abrir: abrir, p_motivo: abrir ? null : 'Cerrada por Gestión Humana' });
+  if (error) { toast(error.message, 'err'); return; }
+  toast(abrir ? 'Vacante abierta.' : 'Vacante cerrada.', 'ok');
+  await cargarAspirantes();
+}
+// Ventana de formulario (vacante y registro a mano)
+function aspFModal() {
+  let m = $('aspf-modal');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'aspf-modal'; m.className = 'modal'; m.hidden = true;
+  m.innerHTML = `<div class="modal-card ghf-card aspf-card"><div class="modal-head"><h3></h3><span class="spacer"></span>
+      <button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
+    <form class="ghf-form aspf-form" novalidate></form>
+    <div class="modal-foot"><span class="spacer"></span><button type="button" class="btn" data-x>Cancelar</button>
+      <button type="button" class="btn btn-primary" data-aspf-guardar>Guardar</button></div></div>`;
+  m.addEventListener('click', (e) => {
+    if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
+    const g = e.target.closest('[data-aspf-guardar]'); if (g && m._guardar) m._guardar(g);
+  });
+  m.addEventListener('change', (e) => { if (m._cambio) m._cambio(e); });
+  document.body.appendChild(m);
+  return m;
+}
+function aspVacForm(v) {
+  const m = aspFModal();
+  const q = (v && v.requisitos) || {};
+  const perm = !!(v && v.permanente);
+  const tipo = v ? v.tipo : 'ADMINISTRATIVO';
+  const opts = (lista, sel) => lista.map((o) => `<option${o === sel ? ' selected' : ''}>${esc(o)}</option>`).join('');
+  const areas = [...PERFIL_LISTAS.area]; if (v && v.area && !areas.includes(v.area)) areas.push(v.area);
+  m.querySelector('h3').textContent = v ? `✏️ ${aspVacNombre(v)}` : '📢 Nueva vacante';
+  m.querySelector('[data-aspf-guardar]').textContent = v ? 'Guardar' : 'Crear vacante';
+  m.querySelector('form').innerHTML = `
+    <label>Tipo de cargo <select name="tipo"${perm ? ' disabled' : ''}><option value="ADMINISTRATIVO"${tipo === 'ADMINISTRATIVO' ? ' selected' : ''}>Administrativo</option>
+      <option value="CONDUCTOR"${tipo === 'CONDUCTOR' ? ' selected' : ''}>Conductor</option></select></label>
+    <label>Cargo * <input name="cargo" maxlength="80" value="${esc(v ? v.cargo : '')}" placeholder="Ej: AUXILIAR CONTABLE"></label>
+    <label>Área <select name="area"><option value=""></option>${opts(areas, v ? v.area : '')}</select></label>
+    <label>Cupos <input name="cupos" type="number" min="1" max="500" value="${esc(v && v.cupos ? v.cupos : '')}" placeholder="Sin límite"${perm ? ' disabled' : ''}>
+      <small>Al contratar ese número se cierra sola.</small></label>
+    <label class="ghf-ancho">Se inscriben hasta <input name="cierra_en" type="date" min="${hoyServidor()}" value="${esc(v && v.cierra_en ? v.cierra_en : '')}"${perm ? ' disabled' : ''}>
+      <small>Vacío = hasta que la cierren.</small></label>
+    <label class="ghf-ancho">Qué hará (lo lee el candidato) <textarea name="descripcion" rows="2" maxlength="2000">${esc(v?.descripcion || '')}</textarea></label>
+    <label class="ghf-ancho">Requisitos (lo lee el candidato) <textarea name="requisitos_texto" rows="2" maxlength="2000">${esc(v?.requisitos_texto || '')}</textarea></label>
+    <fieldset class="ghf-ancho aspf-req"><legend>Mínimos que se revisan solos <small>quien no cumpla queda inscrito y negado solo, con el motivo</small></legend>
+      <div class="aspf-lic"><span>Licencias que sirven:</span>${PERFIL_LISTAS.categoria_licencia.map((c) => `<label class="ghc-chk"><input type="checkbox" name="lic" value="${c}"${(q.licencias || []).includes(c) ? ' checked' : ''}> ${c}</label>`).join('')}</div>
+      <label class="ghc-chk"><input type="checkbox" name="licencia_vigente"${q.licencia_vigente ? ' checked' : ''}> La licencia debe estar vigente</label>
+      <div class="aspf-nums">
+        <label>Experiencia mínima (años) <input name="experiencia_min" type="number" min="0" max="40" value="${esc(q.experiencia_min ?? '')}"></label>
+        <label>Edad mínima <input name="edad_min" type="number" min="18" max="80" value="${esc(q.edad_min ?? '')}"></label>
+        <label>Edad máxima <input name="edad_max" type="number" min="18" max="80" value="${esc(q.edad_max ?? '')}"></label>
+        <label>Estudios mínimos <select name="escolaridad_min"><option value="">Cualquiera</option>${opts(PERFIL_LISTAS.escolaridad, q.escolaridad_min)}</select></label>
+      </div></fieldset>
+    ${perm ? '<p class="ghf-ancho ghf-orig">Es la convocatoria permanente de conductores: siempre está abierta y no lleva cupos ni fecha de cierre.</p>' : ''}`;
+  m._cambio = null;
+  m._guardar = async (btn) => {
+    const f = m.querySelector('form');
+    const val = (n) => (f.querySelector(`[name="${n}"]`)?.value || '').trim();
+    if (val('cargo').length < 3) { toast('Escribe el cargo.', 'err'); f.querySelector('[name="cargo"]').focus(); return; }
+    const datos = {
+      tipo: perm ? 'CONDUCTOR' : val('tipo'), cargo: val('cargo'), area: val('area'), descripcion: val('descripcion'),
+      requisitos_texto: val('requisitos_texto'), cupos: perm ? '' : val('cupos'), cierra_en: perm ? '' : val('cierra_en'),
+      requisitos: {
+        licencias: [...f.querySelectorAll('[name="lic"]:checked')].map((c) => c.value),
+        licencia_vigente: f.querySelector('[name="licencia_vigente"]').checked,
+        experiencia_min: val('experiencia_min'), edad_min: val('edad_min'), edad_max: val('edad_max'), escolaridad_min: val('escolaridad_min'),
+      },
+    };
+    btn.disabled = true;
+    const { data, error } = await sb.rpc('gh_vacante_guardar', { p_id: v ? v.id : null, p_datos: datos });
+    btn.disabled = false;
+    if (error) { toast('No se pudo guardar: ' + error.message, 'err'); return; }
+    m.hidden = true;
+    toast(v ? 'Vacante guardada.' : '📢 Vacante creada: comparte su link.', 'ok');
+    await cargarAspirantes();
+    if (!v && data && data.id) openAspLink(_asp.vacantes.find((x) => String(x.id) === String(data.id)));
+  };
+  m.hidden = false;
+}
+// ➕ Hoja de vida que llegó en papel, por WhatsApp, por correo o referida (sql/229 aspirante_registrar)
+function aspRegistrarForm() {
+  if (!_asp.vacantes.length) { toast('Para registrar hojas de vida falta aplicar sql/229 en la base.', 'err'); return; }
+  const m = aspFModal();
+  const hoy = hoyServidor();
+  const vSel = _asp.vac || String((_asp.vacantes.find((v) => v.permanente) || _asp.vacantes[0]).id);
+  const opts = (lista) => lista.map((o) => `<option>${esc(o)}</option>`).join('');
+  m.querySelector('h3').textContent = '➕ Registrar una hoja de vida';
+  m.querySelector('[data-aspf-guardar]').textContent = 'Registrar';
+  m.querySelector('form').innerHTML = `
+    <p class="ghf-ancho ghf-orig">Para las que llegan en papel, por WhatsApp, por correo o referidas. Entra al tablero y a los indicadores de hojas de vida igual que las del link.</p>
+    <label class="ghf-ancho">Vacante * <select name="vacante_id">${_asp.vacantes.map((v) => `<option value="${v.id}"${String(v.id) === vSel ? ' selected' : ''}>${esc(aspVacNombre(v))}${aspVacAbierta(v) ? '' : ' (cerrada)'}</option>`).join('')}</select></label>
+    <label>Llegó por * <select name="origen"><option value="">Selecciona…</option>${ASPIRANTE_ORIGENES.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></label>
+    <label>Fecha en que llegó * <input type="date" name="recibida" max="${hoy}" value="${hoy}"></label>
+    <label>Cédula * <input name="cedula" inputmode="numeric" maxlength="12" autocomplete="off"></label>
+    <label>Apellidos y nombres * <input name="nombre" maxlength="150" autocomplete="off"></label>
+    <p class="ghf-info ghf-ancho" data-ghf-info></p>
+    <label>Celular <input name="celular" inputmode="tel" maxlength="13" placeholder="10 dígitos"></label>
+    <label>Correo <input name="correo" type="email" maxlength="120"></label>
+    <label>Fecha de nacimiento <input name="fecha_nacimiento" type="date" max="${hoy}"></label>
+    <label>Estudios (el más alto) <select name="escolaridad"><option value=""></option>${opts(PERFIL_LISTAS.escolaridad)}</select></label>
+    <label data-aspf-lic>Categoría de licencia <select name="categoria_licencia"><option value=""></option>${opts(PERFIL_LISTAS.categoria_licencia)}</select></label>
+    <label data-aspf-lic>Vence la licencia <input name="licencia_vencimiento" type="date"></label>
+    <label>Años de experiencia <input name="experiencia_anios" type="number" min="0" max="60"></label>
+    <label class="ghf-ancho">Observación <textarea name="observacion" rows="2" maxlength="500" placeholder="Opcional: quién la trajo, a quién se la entregaron…"></textarea></label>
+    <p class="ghf-ancho ghf-orig">Los requisitos de la vacante se revisan solo con lo que escribas aquí: lo que dejes vacío no la niega.</p>`;
+  const f = m.querySelector('form');
+  const licVisible = () => {
+    const v = _asp.vacantes.find((x) => String(x.id) === f.querySelector('[name="vacante_id"]').value);
+    const ver = !v || v.tipo === 'CONDUCTOR' || (v.requisitos && Array.isArray(v.requisitos.licencias) && v.requisitos.licencias.length);
+    f.querySelectorAll('[data-aspf-lic]').forEach((l) => { l.hidden = !ver; });
+  };
+  licVisible();
+  m._cambio = async (e) => {
+    if (e.target.matches('[name="vacante_id"]')) licVisible();
+    if (e.target.matches('[name="cedula"]')) {
+      await ghiBuscarCedula(m, e.target.value);
+      const c = String(e.target.value || '').replace(/\D/g, '');
+      const ya = _asp.rows.find((r) => r.cedula === c && !ASP_FIN.includes(r.etapa));
+      const info = m.querySelector('[data-ghf-info]');
+      if (ya && info) info.insertAdjacentHTML('beforeend', ` ${info.textContent ? '<br>' : ''}⚠️ Ya está en proceso: <b>${esc(ASP_ETAPA_LBL[ya.etapa] || ya.etapa)}</b>${ya.cargo ? ` (${esc(ya.cargo)})` : ''}.`);
+    }
+  };
+  m._guardar = async (btn) => {
+    const val = (n) => (f.querySelector(`[name="${n}"]`)?.value || '').trim();
+    if (!val('origen')) { toast('Elige por dónde llegó la hoja de vida.', 'err'); return; }
+    if (!val('recibida')) { toast('Pon la fecha en que llegó.', 'err'); return; }
+    if (val('cedula').replace(/\D/g, '').length < 5) { toast('Escribe la cédula.', 'err'); return; }
+    if (val('nombre').length < 5) { toast('Escribe los apellidos y nombres completos.', 'err'); return; }
+    const datos = {};
+    for (const k of ['vacante_id', 'origen', 'recibida', 'cedula', 'nombre', 'celular', 'correo', 'fecha_nacimiento', 'escolaridad',
+      'categoria_licencia', 'licencia_vencimiento', 'experiencia_anios', 'observacion']) {
+      const el = f.querySelector(`[name="${k}"]`);
+      if (el && el.closest('[hidden]')) continue;
+      const x = val(k); if (x) datos[k] = x;
+    }
+    btn.disabled = true;
+    const { data, error } = await sb.rpc('aspirante_registrar', { p_datos: datos });
+    btn.disabled = false;
+    if (error) { toast('No se pudo registrar: ' + error.message, 'err'); return; }
+    m.hidden = true;
+    await Promise.all([cargarAspirantes(), refrescarAspNuevos()]);
+    if (data && data.cumple === false) {
+      await confirmAction({ title: 'Quedó registrada y negada sola', lead: data.motivo || '',
+        message: 'No cumple los mínimos de la vacante. Cuenta como hoja de vida recibida (negada por Gestión Humana). Si fue un error, ábrela y toca ↩️ Reabrir.',
+        okLabel: 'Entendido', noCancel: true });
+    } else toast('Hoja de vida registrada: quedó en 📄 Documentos.', 'ok');
+    if (data && data.id) openAspirante(Number(data.id));
+  };
+  m.hidden = false;
+}
+// 🔗 Link: el general (todas las vacantes abiertas) o el de una vacante
+function openAspLink(v) {
+  const m = perfilModal('asp-link-modal', v ? `🔗 Link · ${aspVacNombre(v)}` : '🔗 Link de inscripción', 'pact-link-card');
+  const url = aspLinkUrl(v && !v.permanente ? v.id : null);
+  const abiertas = _asp.vacantes.filter(aspVacAbierta);
+  const req = v ? aspVacReq(v) : [];
+  const msg = !v
+    ? `🚌 Autobuses El Poblado tiene vacantes abiertas${abiertas.some((x) => x.tipo === 'CONDUCTOR') ? ' para conductores' : ''}. Inscríbete aquí (toma unos 10 minutos; ten a mano foto de tu cédula): ${url}`
+    : v.tipo === 'CONDUCTOR'
+      ? `🚌 Autobuses El Poblado busca CONDUCTORES${req.length ? ` (${req.join(', ').replace(/[🪪💼🎂🎓] /gu, '').toLowerCase()})` : ''}. Inscríbete aquí (toma unos 10 minutos; ten a mano foto de tu cédula y de tu licencia): ${url}`
+      : `💼 Autobuses El Poblado busca ${v.cargo}${v.cierra_en ? ` (inscripciones hasta el ${fechaLegible(v.cierra_en)})` : ''}. Inscríbete aquí (toma unos 10 minutos; ten a mano foto de tu cédula): ${url}`;
   m.querySelector('.pact-body').innerHTML = `
-    <p>Comparte este enlace con las personas interesadas en ser conductores. Llenan sus datos, suben sus documentos y aparecen en la etapa <b>📄 Documentos</b> del tablero.</p>
+    <p>${v ? (v.permanente ? 'El link de siempre: entra directo a la convocatoria de conductores.' : 'Este link entra directo a esta vacante.')
+      : `Muestra las vacantes abiertas (${abiertas.length}) para que la persona elija. Para una sola vacante, usa su 🔗 en <b>📢 Vacantes</b>.`}
+      Quien no cumpla los mínimos queda inscrito y negado solo, con el motivo.</p>
     <div class="pact-url"><input type="text" readonly value="${esc(url)}"><button type="button" class="btn btn-primary btn-sm" data-copy>📋 Copiar</button></div>
     <div class="pact-share">
       <a class="btn btn-sm" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">💬 Enviar por WhatsApp</a>
       <a class="btn btn-sm" target="_blank" rel="noopener" href="${esc(url)}">👁️ Abrir el formulario</a>
     </div>
-    <p class="muted">El formulario no muestra nada de la base de datos. Los documentos quedan en un almacenamiento privado que solo ve el administrador.</p>`;
+    <p class="muted">El formulario solo muestra las vacantes abiertas, nada de personas. Los documentos quedan en un almacenamiento privado que solo ve Talento humano.</p>`;
   m.querySelector('[data-copy]').onclick = async () => {
     try { await navigator.clipboard.writeText(url); }
     catch { const i = m.querySelector('.pact-url input'); i.select(); document.execCommand('copy'); }
@@ -26345,7 +27048,7 @@ async function openAspirante(id) {
       await sb.from('aspirantes').update({ visto: true }).eq('id', id);
       a.visto = true;
       const r = _asp.rows.find((x) => x.id === id); if (r) r.visto = true;
-      renderAspirantes();
+      aspPintar();
       refrescarAspNuevos();
     }
     renderAspirante(a, hist || []);
@@ -26354,14 +27057,17 @@ async function openAspirante(id) {
   }
 }
 function aspEvalHtml(a) {
-  const n = ASPIRANTE_ETAPAS.findIndex((e) => e.key === a.etapa);
-  const et = ASPIRANTE_ETAPAS[n];
+  const ets = aspEtapas(a.tipo);
+  const n = ets.findIndex((e) => e.key === a.etapa);
+  const et = ets[n];
   const ev = (a.evaluaciones || {})[et.key] || {};
   const checks = ev.checks || {}; const campos = ev.campos || {};
-  const sig = n < ASPIRANTE_ETAPAS.length - 1 ? `${ASPIRANTE_ETAPAS[n + 1].icon} ${ASPIRANTE_ETAPAS[n + 1].corto}` : '✍️ Por contratar';
+  const sig = n < ets.length - 1 ? `${ets[n + 1].icon} ${ets[n + 1].corto}` : '✍️ Por contratar';
+  const fil = ASPIRANTE_FILTROS.find((x) => x.n === et.filtro);
   const OPC = [['OK', '✅ Cumple'], ['NO', '❌ No'], ['NA', 'N/A']];
-  return `<h4>${et.icon} Etapa ${n + 1} de ${ASPIRANTE_ETAPAS.length} · ${esc(et.label)}</h4>
-    <div class="aspd-checks">${et.checks.map(([k, lbl]) => `<div class="aspd-check"><span>${esc(lbl)}</span>
+  return `<h4>${et.icon} ${esc(et.label)} ${fil ? `<span class="aspd-fil f${fil.n}">${esc(fil.label)}</span>` : ''}</h4>
+    <div class="muted aspd-etn">Etapa ${n + 1} de ${ets.length}</div>
+    <div class="aspd-checks">${aspChecks(et, a.tipo).map(([k, lbl]) => `<div class="aspd-check"><span>${esc(lbl)}</span>
       <span class="aspd-seg" data-ck="${k}" role="group" aria-label="${esc(lbl)}">${OPC.map(([v, t]) =>
         `<button type="button" data-v="${v}" class="${checks[k] === v ? `on ${v.toLowerCase()}` : ''}" aria-pressed="${checks[k] === v}">${t}</button>`).join('')}</span></div>`).join('')}</div>
     ${(et.campos || []).length ? `<div class="aspd-campos">${et.campos.map((c) => `<label class="aspd-f"><span>${esc(c.label)}</span>${c.type === 'enum'
@@ -26377,25 +27083,36 @@ function aspEvalHtml(a) {
       <button type="button" class="btn btn-sm btn-primary" data-aprobar data-sig="${esc(sig)}">✅ Aprobar → ${esc(sig)}</button>
     </div>`;
 }
+// Motivo del descarte: las palabras de GH agrupadas (si la lista no llegó, la lista vieja como texto)
 function aspDescarteHtml() {
+  let opts;
+  if (_asp.motivos.length) {
+    const g = {};
+    _asp.motivos.forEach((x) => { const k = ASP_MOTIVO_GRUPO[x.grupo] || 'Otro'; (g[k] = g[k] || []).push(x.valor); });
+    opts = ASP_MOTIVO_ORDEN.filter((k) => g[k]).map((k) => `<optgroup label="${esc(k)}">${g[k].map((o) => `<option>${esc(o)}</option>`).join('')}</optgroup>`).join('');
+  } else opts = ASPIRANTE_LISTAS.motivos_descarte.map((o) => `<option>${esc(o)}</option>`).join('');
   return `<div class="aspd-descarte" hidden>
-      <label class="aspd-f"><span>Motivo del descarte *</span><select data-motivo><option value="">Selecciona…</option>${ASPIRANTE_LISTAS.motivos_descarte.map((o) => `<option>${esc(o)}</option>`).join('')}</select></label>
+      <label class="aspd-f"><span>Motivo *</span><select data-motivo><option value="">Selecciona…</option>${opts}</select></label>
       <label class="aspd-f"><span>Detalle</span><input type="text" data-motivo-det maxlength="200" placeholder="Opcional"></label>
+      <p class="muted aspd-ancho">El motivo pasa solo a los indicadores de hojas de vida (negadas por GH, Gerencia, Junta, SST, conducción o afiliado, o que no siguieron).</p>
     </div>`;
 }
 function aspContratarHtml(a) {
   const per = _asp.perfiles[a.cedula];
+  const cond = (a.tipo || 'CONDUCTOR') === 'CONDUCTOR';
   const opts = (lista, sel) => lista.map((o) => `<option${o === sel ? ' selected' : ''}>${esc(o)}</option>`).join('');
+  const area = a.area || (cond ? 'OPERATIVA' : '');
+  const areas = [...PERFIL_LISTAS.area]; if (area && !areas.includes(area)) areas.push(area);
   return `<h4>✍️ Contratar</h4>
-    <p class="muted">Aprobó las ${ASPIRANTE_ETAPAS.length} etapas. Al contratar ${per
+    <p class="muted">Pasó los 3 filtros. Al contratar ${per
       ? 'se <b>reactiva</b> en el Perfil sociodemográfico como <b>REINGRESO</b> (ya trabajó en APL)'
-      : 'se <b>crea</b> en el Perfil sociodemográfico'} como <b>CONDUCTOR ACTIVO</b>, con los datos y documentos de la inscripción.</p>
+      : 'se <b>crea</b> en el Perfil sociodemográfico'} como <b>${cond ? 'CONDUCTOR' : 'ADMINISTRATIVO'} ACTIVO</b>, con los datos y documentos de la inscripción.</p>
     <div class="aspd-campos">
       <label class="aspd-f"><span>Fecha de ingreso *</span><input type="date" data-c="fecha" value="${hoyServidor()}"></label>
-      <label class="aspd-f"><span>Cargo</span><input type="text" data-c="cargo" value="CONDUCTOR" maxlength="80"></label>
+      <label class="aspd-f"><span>Cargo</span><input type="text" data-c="cargo" value="${esc(a.cargo || 'CONDUCTOR')}" maxlength="80"></label>
       <label class="aspd-f"><span>Tipo de contrato</span><select data-c="contrato"><option value=""></option>${opts(PERFIL_LISTAS.tipo_contrato)}</select></label>
       <label class="aspd-f"><span>Salario</span><input type="number" data-c="salario" min="0" step="1000" value="${PST_SMMLV}"></label>
-      <label class="aspd-f"><span>Área</span><select data-c="area">${opts(PERFIL_LISTAS.area, 'OPERATIVA')}</select></label>
+      <label class="aspd-f"><span>Área</span><select data-c="area"><option value=""></option>${opts(areas, area)}</select></label>
       <label class="aspd-f"><span>Código</span><input type="text" data-c="codigo" maxlength="20" placeholder="Opcional"></label>
     </div>
     ${aspDescarteHtml()}
@@ -26406,17 +27123,21 @@ function aspContratarHtml(a) {
 }
 function aspDocsHtml(a) {
   const adj = a.adjuntos || {};
-  const tipos = [...new Set([...ASPIRANTE_LISTAS.documentos.map((d) => d.key), ...Object.keys(adj)])];
+  const cond = (a.tipo || 'CONDUCTOR') === 'CONDUCTOR';
+  const tipos = [...new Set([...ASPIRANTE_LISTAS.documentos.map((d) => d.key).filter((k) => cond || k !== 'licencia' || adj[k]), ...Object.keys(adj)])];
   const filas = tipos.map((t) => {
     const lista = Array.isArray(adj[t]) ? adj[t] : [];
-    const req = ASPIRANTE_LISTAS.documentos.find((d) => d.key === t)?.req;
+    // "No lo subió" solo para las del link: las registradas a mano llegan sin documentos y GH los sube
+    const req = ASPIRANTE_LISTAS.documentos.find((d) => d.key === t)?.req && (a.origen || 'LINK') === 'LINK';
     return `<div class="aspd-doc"><span class="aspd-doc-l">${esc(ASP_DOC_LBL[t] || t)}</span><span class="aspd-doc-f">${lista.length
       ? lista.map((f, i) => `<button type="button" class="btn btn-sm" data-ver="${esc(f.path)}" title="${esc(f.nombre || '')}">📄 ${lista.length > 1 ? `Ver ${i + 1}` : 'Ver'}</button>`).join('')
       : `<span class="${req ? 'asp-venc' : 'muted'}">${req ? 'No lo subió' : '—'}</span>`}</span></div>`;
   }).join('');
   return `<h4>📎 Documentos</h4><div class="aspd-docs-l">${filas}</div>
     <div class="aspd-subir">
-      <select data-doc-tipo aria-label="Tipo de documento">${ASPIRANTE_LISTAS.documentos_admin.map((d) => `<option value="${d.key}">${esc(d.label)}</option>`).join('')}</select>
+      <select data-doc-tipo aria-label="Tipo de documento">${[...ASPIRANTE_LISTAS.documentos_admin, ...(a.origen && a.origen !== 'LINK'
+        ? ASPIRANTE_LISTAS.documentos.filter((d) => !ASPIRANTE_LISTAS.documentos_admin.some((x) => x.key === d.key)) : [])]
+        .map((d) => `<option value="${d.key}">${esc(d.label)}</option>`).join('')}</select>
       <label class="btn btn-sm aspd-file">📎 Subir archivo<input type="file" data-doc-file accept="image/*,application/pdf"></label>
     </div>`;
 }
@@ -26433,7 +27154,7 @@ function aspEvalsPreviasHtml(a) {
   const evs = a.evaluaciones || {};
   return ASPIRANTE_ETAPAS.filter((e) => evs[e.key]?.resultado).map((e) => {
     const ev = evs[e.key];
-    const checks = e.checks.map(([k, l]) => {
+    const checks = aspChecks(e, a.tipo).map(([k, l]) => {
       const v = (ev.checks || {})[k];
       return `<li>${v === 'OK' ? '✅' : v === 'NO' ? '❌' : v === 'NA' ? '➖' : '⬜'} ${esc(l)}</li>`;
     }).join('');
@@ -26449,31 +27170,43 @@ function renderAspirante(a, hist) {
   m.querySelector('[data-borrar]').hidden = a.etapa === 'CONTRATADO';
   const d = a.datos || {};
   const per = _asp.perfiles[a.cedula];
+  const cond = (a.tipo || 'CONDUCTOR') === 'CONDUCTOR';
   const venc = a.licencia_vencimiento && a.licencia_vencimiento < hoyServidor();
-  const orden = ['DOCUMENTOS', 'ENTREVISTA', 'MANEJO', 'MEDICOS', 'POR_CONTRATAR', 'CONTRATADO'];
+  const ets = aspEtapas(a.tipo);
+  const orden = [...ets.map((e) => e.key), 'POR_CONTRATAR', 'CONTRATADO'];
   const idx = orden.indexOf(a.etapa === 'DESCARTADO' ? (a.etapa_descarte || 'DOCUMENTOS') : a.etapa);
-  const pasos = [...ASPIRANTE_ETAPAS.map((e) => `${e.icon} ${e.corto}`), '✍️ Contratar'];
-  const wa = a.celular ? `https://wa.me/57${a.celular}?text=${encodeURIComponent('Hola, te escribimos de Autobuses El Poblado por tu inscripción como conductor.')}` : '';
+  const pasos = [...ets.map((e) => `${e.icon} ${e.corto}`), '✍️ Contratar'];
+  const bandas = [...ASPIRANTE_FILTROS.map((f) => ({ t: f.corto, n: ets.filter((e) => e.filtro === f.n).length, c: 'f' + f.n })), { t: 'Resultado', n: 1, c: 'fr' }];
+  const vac = aspVacDe(a);
+  const cargoTxt = a.cargo ? a.cargo.toLowerCase() : 'conductor';
+  const wa = a.celular ? `https://wa.me/57${a.celular}?text=${encodeURIComponent(`Hola, te escribimos de Autobuses El Poblado por tu hoja de vida para el cargo de ${cargoTxt}.`)}` : '';
   const chips = [
-    `<span class="chip ${venc ? 'chip-red' : 'chip-blue'}">🪪 ${esc(a.categoria_licencia || '—')} · ${venc ? 'VENCIDA' : 'vence'} ${esc(fechaLegible(a.licencia_vencimiento || ''))}</span>`,
+    a.cargo ? `<span class="chip chip-blue">${cond ? '🚌' : '💼'} ${esc(vac ? aspVacNombre(vac).replace(/^[🚌💼] /u, '') : a.cargo)}</span>` : '',
+    cond || a.categoria_licencia ? `<span class="chip ${venc ? 'chip-red' : 'chip-blue'}">🪪 ${esc(a.categoria_licencia || '—')} · ${venc ? 'VENCIDA' : 'vence'} ${esc(fechaLegible(a.licencia_vencimiento || ''))}</span>` : '',
     a.experiencia_anios != null ? `<span class="chip chip-gray">${a.experiencia_anios} años de experiencia</span>` : '',
+    d.escolaridad ? `<span class="chip chip-gray">🎓 ${esc(d.escolaridad)}</span>` : '',
     d.comparendos_pendientes === 'SI' ? '<span class="chip chip-red">Dice tener comparendos pendientes</span>' : '',
     per ? (per.estado === 'ACTIVO'
       ? `<span class="chip chip-amber">Ya es ${esc(per.tipo)} ACTIVO en APL</span>`
       : `<span class="chip chip-violet">Ya trabajó en APL${per.fecha_retiro ? ` · retiro ${esc(fechaLegible(per.fecha_retiro))}` : ''}${per.novedad_retiro ? ` · ${esc(per.novedad_retiro)}` : ''}</span>`)
       : (d.trabajo_antes_apl === 'SI' ? '<span class="chip chip-amber">Dice que trabajó en APL (no está en el Perfil)</span>' : ''),
   ].filter(Boolean).join(' ');
+  const llego = a.origen && a.origen !== 'LINK'
+    ? `Registrada por Gestión Humana · ${esc(ASP_ORIGEN_FRASE[a.origen] || `llegó por ${a.origen}`)}${a.recibida ? ` el ${esc(fechaLegible(a.recibida))}` : ''}`
+    : `Inscrito por el link ${esc(fmtFechaHora(a.creado_en))}`;
 
   let accion;
-  if (ASPIRANTE_ETAPAS.some((e) => e.key === a.etapa)) accion = aspEvalHtml(a);
+  if (ets.some((e) => e.key === a.etapa)) accion = aspEvalHtml(a);
   else if (a.etapa === 'POR_CONTRATAR') accion = aspContratarHtml(a);
   else if (a.etapa === 'DESCARTADO') {
-    accion = `<h4>✖️ Descartado</h4>
-      <p>Motivo: <b>${esc(a.motivo_descarte || '—')}</b><br><span class="muted">En la etapa ${esc(ASP_ETAPA_LBL[a.etapa_descarte] || '—')}</span></p>
+    accion = `<h4>✖️ ${a.auto_negado ? 'Negado solo al inscribirse' : 'Descartado'}</h4>
+      <p>${a.motivo_estado ? `<span class="chip chip-red">${esc(a.motivo_estado)}</span><br>` : ''}Motivo: <b>${esc(a.motivo_descarte || '—')}</b><br>
+        <span class="muted">En la etapa ${esc(ASP_ETAPA_LBL[a.etapa_descarte] || '—')} · cuenta como hoja de vida recibida en los indicadores</span></p>
+      ${a.auto_negado ? '<p class="muted">🤖 El link revisó los mínimos de la vacante y no los cumplía. Si fue un error (por ejemplo, escribió mal la licencia), reábralo.</p>' : ''}
       <div class="aspd-acc"><span class="spacer"></span><button type="button" class="btn btn-sm" data-reabrir>↩️ Reabrir en ${esc(ASP_ETAPA_LBL[a.etapa_descarte] || '📄 Documentos')}</button></div>`;
   } else {
     accion = `<h4>✅ Contratado</h4>
-      <p>El ${esc(fmtFechaHora(a.contratado_en).split(',')[0])} quedó en <b>👥 Perfil sociodemográfico</b> como <b>CONDUCTOR ACTIVO</b>, con sus datos y documentos.</p>
+      <p>El ${esc(fmtFechaHora(a.contratado_en).split(',')[0])} quedó en <b>👥 Perfil sociodemográfico</b> como <b>${cond ? 'CONDUCTOR' : 'ADMINISTRATIVO'} ACTIVO</b>, con sus datos y documentos.</p>
       <div class="aspd-acc"><span class="spacer"></span><button type="button" class="btn btn-sm btn-primary" data-ir-perfil>Ver en el Perfil</button></div>`;
   }
   const previas = aspEvalsPreviasHtml(a);
@@ -26484,13 +27217,16 @@ function renderAspirante(a, hist) {
         ${wa ? `<a class="btn btn-sm" target="_blank" rel="noopener" href="${esc(wa)}">💬 WhatsApp</a>` : ''}
         ${a.celular ? `<a class="btn btn-sm" href="tel:${esc(a.celular)}">📞 Llamar</a>` : ''}
         ${a.correo ? `<span class="muted">✉️ ${esc(a.correo)}</span>` : ''}</div>
-      <div class="muted">Inscrito ${esc(fmtFechaHora(a.creado_en))} · ${esc(ASP_ETAPA_LBL[a.etapa] || a.etapa)} (${esc(aspDiasTxt(aspDias(a.etapa_desde)))})</div>
+      <div class="muted">${llego} · ${esc(ASP_ETAPA_LBL[a.etapa] || a.etapa)} (${esc(aspDiasTxt(aspDias(a.etapa_desde)))})</div>
       <div class="aspd-chips">${chips}</div>
     </div>
-    <ol class="aspd-pasos">${pasos.map((p, i) => {
-      const cls = i < idx ? 'hecho' : i === idx ? (a.etapa === 'DESCARTADO' ? 'descartado' : 'actual') : '';
-      return `<li class="${cls}"><span class="n">${i < idx ? '✓' : i === idx && a.etapa === 'DESCARTADO' ? '✕' : i + 1}</span><span class="t">${esc(p)}</span></li>`;
-    }).join('')}</ol>
+    <div class="aspd-camino" style="--n:${pasos.length}">
+      <div class="aspd-bandas">${bandas.filter((b) => b.n).map((b) => `<span class="aspd-fil ${b.c}" style="grid-column: span ${b.n}">${esc(b.t)}</span>`).join('')}</div>
+      <ol class="aspd-pasos">${pasos.map((p, i) => {
+        const cls = i < idx ? 'hecho' : i === idx ? (a.etapa === 'DESCARTADO' ? 'descartado' : 'actual') : '';
+        return `<li class="${cls}"><span class="n">${i < idx ? '✓' : i === idx && a.etapa === 'DESCARTADO' ? '✕' : i + 1}</span><span class="t">${esc(p)}</span></li>`;
+      }).join('')}</ol>
+    </div>
     <div class="aspd-grid">
       <section class="aspd-sec aspd-accion">${accion}</section>
       <section class="aspd-sec">${aspDocsHtml(a)}</section>
@@ -26530,11 +27266,12 @@ function renderAspirante(a, hist) {
   body.querySelector('[data-guardar]')?.addEventListener('click', () =>
     ejecutar('aspirante_guardar_evaluacion', { p_id: a.id, p_evaluacion: leerEval() }, 'Avance guardado'));
   body.querySelector('[data-aprobar]')?.addEventListener('click', async (e) => {
-    const et = ASPIRANTE_ETAPAS.find((x) => x.key === a.etapa);
+    const et = ets.find((x) => x.key === a.etapa);
+    const lst = aspChecks(et, a.tipo);
     const sig = e.currentTarget.dataset.sig;
     const ev = leerEval();
-    const no = et.checks.filter(([k]) => ev.checks[k] === 'NO').map(([, l]) => l);
-    const sin = et.checks.filter(([k]) => !ev.checks[k]).map(([, l]) => l);
+    const no = lst.filter(([k]) => ev.checks[k] === 'NO').map(([, l]) => l);
+    const sin = lst.filter(([k]) => !ev.checks[k]).map(([, l]) => l);
     const avisos = [no.length ? `❌ Marcado "No": ${no.join(', ')}.` : '', sin.length ? `⬜ Sin revisar: ${sin.join(', ')}.` : ''].filter(Boolean).join(' ');
     const ok = await confirmAction({ title: '¿Aprobar la etapa?', lead: `${a.nombre} pasa a ${sig}.`, message: avisos, okLabel: 'Aprobar', danger: no.length > 0 });
     if (ok) ejecutar('aspirante_decidir', { p_id: a.id, p_aprobar: true, p_evaluacion: ev, p_motivo: null }, `Etapa aprobada: pasa a ${sig}`);
@@ -26558,17 +27295,17 @@ function renderAspirante(a, hist) {
     if (!v('fecha')) { toast('Indica la fecha de ingreso.', 'err'); return; }
     const ok = await confirmAction({
       title: '¿Contratar?',
-      lead: `${a.nombre} quedará como CONDUCTOR ACTIVO en el Perfil sociodemográfico${per ? ' (REINGRESO)' : ''}, con ingreso el ${fechaLegible(v('fecha'))}.`,
+      lead: `${a.nombre} quedará como ${cond ? 'CONDUCTOR' : 'ADMINISTRATIVO'} ACTIVO (${v('cargo') || a.cargo || 'CONDUCTOR'}) en el Perfil sociodemográfico${per ? ' (REINGRESO)' : ''}, con ingreso el ${fechaLegible(v('fecha'))}.`,
       okLabel: 'Contratar',
     });
     if (!ok) return;
     ejecutar('aspirante_contratar', {
       p_id: a.id, p_fecha_ingreso: v('fecha'), p_cargo: v('cargo'), p_tipo_contrato: v('contrato') || null,
-      p_salario: v('salario') ? Number(v('salario')) : null, p_area: v('area'), p_codigo: v('codigo') || null,
+      p_salario: v('salario') ? Number(v('salario')) : null, p_area: v('area') || null, p_codigo: v('codigo') || null,
     }, '✅ Contratado: ya está en el Perfil sociodemográfico');
   });
   body.querySelector('[data-ir-perfil]')?.addEventListener('click', () => {
-    $('aspdet-modal').hidden = true; aspModal().hidden = true;
+    $('aspdet-modal').hidden = true; aspVista().hidden = true;
     selectTable('perfilsociodemografico');
     $('search').value = a.cedula;
     $('search').dispatchEvent(new Event('input'));
@@ -26607,7 +27344,8 @@ async function borrarAspirante() {
   const a = _asp.abierto; if (!a || a.etapa === 'CONTRATADO') return;
   const ok = await confirmAction({
     title: '¿Eliminar aspirante?', lead: `Se borran la inscripción de ${a.nombre}, sus documentos y su historial.`,
-    message: 'No se puede deshacer.', okLabel: 'Eliminar', danger: true,
+    message: 'Su hoja de vida también sale de los indicadores de Gestión Humana. Úselo solo para inscripciones repetidas o de prueba. No se puede deshacer.',
+    okLabel: 'Eliminar', danger: true,
   });
   if (!ok) return;
   showBusy('Eliminando…');
@@ -26631,7 +27369,7 @@ async function borrarAspirante() {
     toast('No se pudo eliminar: ' + (e.message || e), 'err');
   } finally { hideBusy(); }
 }
-// Excel con TODO: datos de la inscripción, documentos, calificación de cada etapa y resultado
+// Excel con TODO: vacante, datos de la inscripción, documentos, calificación de cada etapa y resultado
 async function exportarAspirantes(btn) {
   const prev = btn.textContent; btn.disabled = true; btn.textContent = '⏳ Generando…';
   try {
@@ -26642,19 +27380,23 @@ async function exportarAspirantes(btn) {
       rows.push(...data);
       if (data.length < 1000) break;
     }
-    if (!rows.length) { toast('No hay aspirantes para exportar.', 'err'); return; }
+    const lista = rows.filter((r) => !_asp.vac || String(r.vacante_id) === String(_asp.vac));
+    if (!lista.length) { toast('No hay aspirantes para exportar.', 'err'); return; }
     const XLSX = await import('https://esm.sh/xlsx@0.18.5');
     const campos = ASPIRANTE_CAMPOS.flatMap((g) => g.campos);
-    const cab = ['Inscrito', 'Etapa', 'En la etapa desde', 'Cédula', 'Nombre', 'Fecha de nacimiento', 'Edad',
+    const cab = ['Inscrito', 'Vacante', 'Tipo', 'Cargo', 'Llegó por', 'Fecha en que llegó', 'Etapa', 'En la etapa desde', 'Cédula', 'Nombre', 'Fecha de nacimiento', 'Edad',
       ...campos.map(([, l]) => l), 'Ya estuvo en APL (Perfil)', 'Documentos'];
     ASPIRANTE_ETAPAS.forEach((e) => cab.push(`${e.corto}: resultado`, `${e.corto}: lista de chequeo`, `${e.corto}: datos`, `${e.corto}: observaciones`, `${e.corto}: calificó`, `${e.corto}: fecha`));
-    cab.push('Motivo de descarte', 'Etapa del descarte', 'Contratado en');
+    cab.push('Motivo (palabra de GH)', 'Motivo de descarte', 'Etapa del descarte', 'Negado solo por el link', 'Contratado en');
     const MARCA = { OK: 'Cumple', NO: 'No cumple', NA: 'N/A' };
-    const aoa = [cab, ...rows.map((r) => {
+    const aoa = [cab, ...lista.map((r) => {
       const d = r.datos || {};
       const per = _asp.perfiles[r.cedula];
+      const vac = aspVacDe(r);
       const docs = Object.entries(r.adjuntos || {}).filter(([, l]) => Array.isArray(l) && l.length).map(([t, l]) => `${ASP_DOC_LBL[t] || t}: ${l.length}`).join(' · ');
-      const fila = [r.creado_en, ASP_ETAPA_LBL[r.etapa] || r.etapa, r.etapa_desde, r.cedula, r.nombre, r.fecha_nacimiento || '', aspEdad(r.fecha_nacimiento),
+      const fila = [r.creado_en, vac ? aspVacNombre(vac).replace(/^[🚌💼] /u, '') : '', r.tipo || '', r.cargo || '',
+        (ASP_ORIGEN_LBL[r.origen] || r.origen || '').replace(/^\S+ /u, ''), r.recibida || '',
+        ASP_ETAPA_LBL[r.etapa] || r.etapa, r.etapa_desde, r.cedula, r.nombre, r.fecha_nacimiento || '', aspEdad(r.fecha_nacimiento),
         ...campos.map(([k]) => (HV_LISTAS[k] ? hvListaTexto(k, d[k]) : k === 'declaracion_firma' ? (d[k] ? 'SÍ' : '') : d[k] ?? '')),
         per ? `${per.tipo} ${per.estado}` : '', docs];
       ASPIRANTE_ETAPAS.forEach((e) => {
@@ -26664,7 +27406,8 @@ async function exportarAspirantes(btn) {
           (e.campos || []).filter((c) => (ev.campos || {})[c.key]).map((c) => `${c.label}: ${ev.campos[c.key]}`).join(' · '),
           ev.observacion || '', ev.por || '', ev.en || '');
       });
-      fila.push(r.motivo_descarte || '', r.etapa_descarte ? (ASP_ETAPA_LBL[r.etapa_descarte] || r.etapa_descarte) : '', r.contratado_en || '');
+      fila.push(r.motivo_estado || '', r.motivo_descarte || '', r.etapa_descarte ? (ASP_ETAPA_LBL[r.etapa_descarte] || r.etapa_descarte) : '',
+        r.auto_negado ? 'SÍ' : '', r.contratado_en || '');
       return fila;
     })];
     const ws = XLSX.utils.aoa_to_sheet(aoa);
@@ -26679,7 +27422,7 @@ async function exportarAspirantes(btn) {
     XLSX.utils.book_append_sheet(wb, ws, 'Aspirantes');
     const blob = new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob); link.download = `Aspirantes_conductor_${hoyServidor()}.xlsx`; link.click();
+    link.href = URL.createObjectURL(blob); link.download = `Aspirantes_${hoyServidor()}.xlsx`; link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 4000);
     toast('Excel generado', 'ok');
   } catch (e) {

@@ -5,13 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="robots" content="noindex, nofollow" />
   <meta name="theme-color" content="#ED1C24" />
-  <title>Trabaja con nosotros · Conductor · Autobuses El Poblado</title>
+  <title>Trabaja con nosotros · Autobuses El Poblado</title>
   <link rel="icon" href="icons/icon-192.png" />
   <!--
-    LINK PÚBLICO de inscripción de ASPIRANTES A CONDUCTOR (sql/77).
-    No lee NADA de la base: aspirante_inscribir guarda la inscripción y devuelve un token temporal
-    con el que se suben los documentos (bucket privado `aspirantes`) y se registran con aspirante_adjuntar.
-    El admin lleva el proceso en la app (👥 Talento humano → 🧑‍✈️ Aspirantes a conductor).
+    LINK PÚBLICO de inscripción de CANDIDATOS (sql/77, 150, 229).
+    De la base solo lee las VACANTES ABIERTAS (gh_vacantes_publicas: cargo y requisitos, nada de personas).
+    Conductores: convocatoria permanente. Administrativos: solo si Gestión Humana abrió una vacante; ?v=<id> entra directo.
+    aspirante_inscribir guarda la inscripción (quien no cumple los mínimos de la vacante queda inscrito y negado solo,
+    con el motivo) y devuelve un token temporal con el que se suben los documentos (bucket privado `aspirantes`)
+    y se registran con aspirante_adjuntar. Gestión Humana lleva el proceso en la app (👥 Talento humano → 🧑‍✈️ Aspirantes y vacantes).
+    Sin sql/229 en la base funciona como antes: solo conductores.
   -->
   <style>
     :root { --rojo: #ED1C24; --rojo2: #B70E14; --txt: #1c1c1c; --muted: #6b6b6b; --borde: #e6dada; --fondo: #f6f5f5; --ok: #16a34a; }
@@ -72,6 +75,17 @@
     .linea input { width: 20px; height: 20px; flex: none; margin-top: 1px; }
     .no-firma { border: 0; background: none; color: var(--muted); text-decoration: underline; font-size: 13px; cursor: pointer; padding: 6px 0; }
     .habeas ul { margin: 6px 0; padding-left: 20px; }
+    /* Vacantes (sql/229) */
+    .vacs { display: grid; gap: 10px; }
+    .vac { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--borde); border-radius: 12px; padding: 12px; cursor: pointer; font-weight: 400; }
+    .vac:has(input:checked) { border-color: var(--rojo); background: #fff7f7; box-shadow: 0 0 0 1px var(--rojo) inset; }
+    .vac input { display: inline-block; width: 20px; height: 20px; flex: none; margin: 2px 0 0; padding: 0; }
+    .vac-t { display: grid; gap: 4px; font-size: 14px; min-width: 0; }
+    .vac-t b { font-size: 15px; }
+    .vac-d { color: #444; font-size: 13.5px; white-space: pre-line; }
+    .vac-r { color: #444; font-size: 13px; background: #fbf8f8; border-radius: 8px; padding: 8px 10px; white-space: pre-line; }
+    .aviso { background: #fef3c7; color: #92400e; border-radius: 10px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
+    .neg { background: #fbf8f8; border-radius: 12px; padding: 12px; font-size: 14.5px; line-height: 1.5; text-align: left; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -79,7 +93,7 @@
   <header>
     <img src="icons/logo.png" alt="" onerror="this.style.display='none'" />
     <h1>Trabaja con nosotros</h1>
-    <p>Inscripción de conductores · Autobuses El Poblado</p>
+    <p id="hdr-sub">Inscripción de conductores · Autobuses El Poblado</p>
   </header>
 
   <main>
@@ -88,13 +102,20 @@
       <div class="card">
         <div class="pasos"><span class="on"></span><span></span><span></span></div>
         <div class="paso-n">Paso 1 de 3</div>
-        <p class="intro">¡Gracias por tu interés en ser conductor de <b>Autobuses El Poblado</b>! Llena tus datos (toma unos 10 minutos). Ten a mano:</p>
-        <ul class="intro hint" style="font-size:13px">
-          <li>Foto de tu <b>cédula</b> y de tu <b>licencia de conducción</b> (ambas caras).</li>
-          <li>Si los tienes: hoja de vida, certificados laborales y antecedentes.</li>
-        </ul>
+        <div id="vac-box" hidden>
+          <h2 id="vac-h">📢 ¿A qué cargo te inscribes?</h2>
+          <div id="vac-aviso" class="aviso" hidden></div>
+          <div id="vac-lista" class="vacs"></div>
+        </div>
+        <div data-cuerpo>
+          <p class="intro" id="intro" style="margin-top:12px">¡Gracias por tu interés en ser conductor de <b>Autobuses El Poblado</b>! Llena tus datos (toma unos 10 minutos). Ten a mano:</p>
+          <ul class="intro hint" style="font-size:13px">
+            <li id="tener-docs">Foto de tu <b>cédula</b> y de tu <b>licencia de conducción</b> (ambas caras).</li>
+            <li>Si los tienes: hoja de vida, certificados laborales y antecedentes.</li>
+          </ul>
+        </div>
       </div>
-      <div class="card">
+      <div class="card" data-cuerpo>
         <h2>🪪 Tus datos</h2>
         <div id="err1" class="error" hidden></div>
         <div class="ced-caja">
@@ -119,18 +140,18 @@
           <label>Departamento <span class="req">*</span><select data-k="departamento" data-lista="departamento" required></select></label>
         </div>
       </div>
-      <div class="card">
-        <h2>🚌 Licencia y experiencia</h2>
+      <div class="card" data-cuerpo>
+        <h2 id="h-lic">🚌 Licencia y experiencia</h2>
         <div class="grid">
-          <label>Categoría de licencia <span class="req">*</span><select data-k="categoria_licencia" data-lista="categoria_licencia" required></select>
-            <span class="hint">Para bus se requiere C2 o C3.</span></label>
-          <label>Número de licencia<input data-k="numero_licencia" inputmode="numeric" maxlength="15" /></label>
-          <label>Fecha de expedición<input data-k="licencia_expedicion" type="date" /></label>
-          <label>Fecha de vencimiento <span class="req">*</span><input data-k="licencia_vencimiento" type="date" required /></label>
-          <label class="full">Restricciones de la licencia<input data-k="restricciones_licencia" maxlength="120" placeholder="Ej: CONDUCIR CON LENTES (si no tiene, déjalo vacío)" /></label>
-          <label>Años de experiencia en servicio público <span class="req">*</span><input data-k="experiencia_anios" type="number" inputmode="numeric" min="0" max="60" required /></label>
-          <label>¿Tienes comparendos o multas pendientes? <span class="req">*</span><select data-k="comparendos_pendientes" data-lista="si_no" required></select></label>
-          <div class="full">
+          <label data-lic>Categoría de licencia <span class="req">*</span><select data-k="categoria_licencia" data-lista="categoria_licencia" required></select>
+            <span class="hint" id="hint-lic">Para bus y buseta se requiere C2 o C3 (C1 solo microbús).</span></label>
+          <label data-lic>Número de licencia<input data-k="numero_licencia" inputmode="numeric" maxlength="15" /></label>
+          <label data-lic>Fecha de expedición<input data-k="licencia_expedicion" type="date" /></label>
+          <label data-lic>Fecha de vencimiento <span class="req">*</span><input data-k="licencia_vencimiento" type="date" required /></label>
+          <label class="full" data-lic>Restricciones de la licencia<input data-k="restricciones_licencia" maxlength="120" placeholder="Ej: CONDUCIR CON LENTES (si no tiene, déjalo vacío)" /></label>
+          <label><span id="lbl-exp">Años de experiencia en servicio público</span> <span class="req">*</span><input data-k="experiencia_anios" type="number" inputmode="numeric" min="0" max="60" required /></label>
+          <label data-lic>¿Tienes comparendos o multas pendientes? <span class="req">*</span><select data-k="comparendos_pendientes" data-lista="si_no" required></select></label>
+          <div class="full" data-solo-cond>
             <label>Vehículos que has conducido</label>
             <div class="chips" id="vehiculos" style="margin-top:6px"></div>
           </div>
@@ -141,7 +162,7 @@
           <label data-si="como_se_entero" data-si-valor="REFERIDO POR UN CONDUCTOR O EMPLEADO">¿Quién te refirió?<input data-k="referido_por" maxlength="120" placeholder="Nombre del conductor o empleado" /></label>
         </div>
       </div>
-      <button class="btn" type="submit">Continuar</button>
+      <button class="btn" type="submit" data-cuerpo>Continuar</button>
     </form>
 
     <!-- ===== Paso 2: información personal, familia, emergencia y referencias ===== -->
@@ -246,7 +267,7 @@
           previa, expresa e informada a la empresa <b>AUTOBUSES EL POBLADO LAURELES S.A. (APL)</b> para la verificación y consulta de mis
           antecedentes ante las siguientes entidades:
           <ul><li>Procuraduría General de la Nación</li><li>Contraloría General de la República</li><li>Policía Nacional</li>
-            <li>Organismos de tránsito (aplica para cargos de conducción)</li></ul>
+            <li data-solo-cond>Organismos de tránsito (aplica para cargos de conducción)</li></ul>
           La presente autorización se otorga en el marco del proceso de vinculación laboral y/o durante la relación laboral, con fines de
           verificación de información, cumplimiento de requisitos legales y gestión del talento humano. La información recolectada será
           tratada de manera confidencial y utilizada exclusivamente para los fines aquí establecidos, conforme a la Política de
@@ -270,8 +291,8 @@
           En cumplimiento de la Ley 1581 de 2012 y el Decreto 1377 de 2013, autorizo de manera previa, expresa e informada a
           <b>Autobuses El Poblado</b> para recolectar, almacenar, usar, verificar y actualizar los datos personales y los documentos que
           suministro en este formulario, incluidos datos sensibles (salud, tipo de sangre y núcleo familiar), con la finalidad de adelantar
-          el <b>proceso de selección de conductores</b>: verificar mi identidad, licencia de conducción, antecedentes (Policía, Procuraduría,
-          Contraloría, SIMIT y RUNT), experiencia y referencias; realizar entrevista, pruebas psicotécnicas, prueba de manejo, exámenes médicos
+          el <b id="hab-proceso">proceso de selección de conductores</b>: verificar mi identidad, <span data-lic>licencia de conducción, </span>antecedentes (Policía, Procuraduría,
+          Contraloría<span data-lic>, SIMIT y RUNT</span>), experiencia y referencias; realizar entrevista, pruebas psicotécnicas, <span data-solo-cond>prueba de manejo, </span>exámenes médicos
           y visita domiciliaria; y, si soy contratado, gestionar la relación laboral. Si no soy seleccionado, mis datos podrán conservarse hasta
           por un (1) año para tenerme en cuenta en futuras vacantes. Declaro que la información es verdadera y que tengo autorización de las
           personas cuyos datos registro (contacto de emergencia, familiares y referencias). Sé que puedo conocer, actualizar, rectificar y
@@ -289,7 +310,8 @@
     <div id="gracias" class="card gracias" hidden>
       <div class="ic">✅</div>
       <h2 style="justify-content:center">¡Recibimos tu inscripción!</h2>
-      <p>Gestión Humana revisará tus datos y documentos y te contactará al celular que registraste. Ya puedes cerrar esta página.</p>
+      <p id="gracias-txt">Gestión Humana revisará tus datos y documentos y te contactará al celular que registraste. Ya puedes cerrar esta página.</p>
+      <div id="gracias-neg" class="neg" hidden></div>
     </div>
     <datalist id="l-ciudad"></datalist>
   </main>
@@ -390,6 +412,7 @@
       e.preventDefault();
       const err = $('err1');
       for (const k of Object.keys(datos)) delete datos[k];
+      if (VACS && !vac) { $('vac-box').scrollIntoView({ behavior: 'smooth', block: 'center' }); return mostrarError(err, 'Elige arriba el cargo al que te inscribes.'); }
       const falta = leerPaso($('paso1'), datos);
       if (falta) { falta.focus(); return mostrarError(err, `Falta: ${nombreDe(falta)}.`); }
       datos.cedula = soloDigitos(datos.cedula);
@@ -444,10 +467,88 @@
       irA(2);
     });
 
+    // ---- Vacantes (sql/229): conductores siempre; administrativos cuando Gestión Humana abre una ----
+    const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const listaO = (a) => (a.length <= 1 ? a.join('') : `${a.slice(0, -1).join(', ')} o ${a[a.length - 1]}`);
+    const fechaCo = (f) => (/^\d{4}-\d{2}-\d{2}/.test(String(f || '')) ? String(f).slice(0, 10).split('-').reverse().join('/') : '');
+    let VACS = null;  // null = la base aún no tiene vacantes (sin sql/229): solo conductores, como antes
+    let vac = null;   // la vacante elegida
+    let respuesta = null;
+    const esConductor = () => !vac || vac.tipo === 'CONDUCTOR';
+    const pideLicencia = () => esConductor() || !!(vac.requisitos && Array.isArray(vac.requisitos.licencias) && vac.requisitos.licencias.length);
+    function docsActivos() {
+      const cond = esConductor();
+      return ASPIRANTE_LISTAS.documentos.filter((d) => d.key !== 'licencia' || pideLicencia()).map((d) => {
+        if (cond) return d;
+        if (d.key === 'certificados') return { ...d, label: 'Certificados laborales y de estudio' };
+        if (d.key === 'antecedentes') return { ...d, label: 'Antecedentes (Policía, Procuraduría, Contraloría)' };
+        return d;
+      });
+    }
+    async function cargarVacantes() {
+      // mientras llegan las vacantes no se muestra el formulario (no vaya a esconderse con la persona escribiendo)
+      document.querySelectorAll('[data-cuerpo]').forEach((el) => { el.hidden = true; });
+      try {
+        const { data, error } = await sb.rpc('gh_vacantes_publicas');
+        if (error) throw error;
+        VACS = Array.isArray(data) ? data : [];
+      } catch { VACS = null; }
+      const pedida = new URLSearchParams(location.search).get('v');
+      if (VACS) {
+        vac = pedida ? VACS.find((v) => String(v.id) === pedida) || null : null;
+        if (!vac && !pedida && VACS.length === 1) vac = VACS[0];
+        const aviso = $('vac-aviso');
+        if (!VACS.length) aviso.textContent = 'En este momento no hay convocatorias abiertas. Vuelve a revisar más adelante.';
+        else if (pedida && !vac) aviso.textContent = 'Esa convocatoria ya cerró. Estas son las vacantes abiertas:';
+        aviso.hidden = !aviso.textContent;
+        pintarVacantes();
+      }
+      aplicarVacante();
+    }
+    function pintarVacantes() {
+      $('vac-box').hidden = false;
+      $('vac-h').textContent = VACS.length > 1 ? '📢 ¿A qué cargo te inscribes?' : '📢 Vacante';
+      $('vac-lista').innerHTML = VACS.map((v) => {
+        const cond = v.tipo === 'CONDUCTOR';
+        return `<label class="vac"><input type="radio" name="vacante" value="${esc(v.id)}"${vac && String(vac.id) === String(v.id) ? ' checked' : ''} />
+          <span class="vac-t"><b>${cond ? '🚌 Conductor' : `💼 ${esc(v.cargo)}`}</b>
+            ${[v.area && !cond ? esc(v.area) : '', v.cierra_en ? `Inscripciones hasta el ${fechaCo(v.cierra_en)}` : ''].filter(Boolean).length
+              ? `<span class="hint">${[v.area && !cond ? esc(v.area) : '', v.cierra_en ? `Inscripciones hasta el ${fechaCo(v.cierra_en)}` : ''].filter(Boolean).join(' · ')}</span>` : ''}
+            ${v.descripcion ? `<span class="vac-d">${esc(v.descripcion)}</span>` : ''}
+            ${v.requisitos_texto ? `<span class="vac-r"><b>Requisitos:</b> ${esc(v.requisitos_texto)}</span>` : ''}</span></label>`;
+      }).join('');
+    }
+    $('vac-lista').addEventListener('change', (e) => {
+      const r = e.target.closest('input[name="vacante"]'); if (!r) return;
+      vac = VACS.find((v) => String(v.id) === r.value) || null;
+      mostrarError($('err1'), '');
+      aplicarVacante();
+    });
+    // Muestra u oculta lo de la licencia y ajusta los textos al cargo elegido
+    function aplicarVacante() {
+      const cond = esConductor(), lic = pideLicencia();
+      const req = (vac && vac.requisitos) || {};
+      document.querySelectorAll('[data-cuerpo]').forEach((el) => { el.hidden = !!VACS && !vac; });
+      document.querySelectorAll('[data-lic]').forEach((el) => { el.hidden = !lic; });
+      document.querySelectorAll('[data-solo-cond]').forEach((el) => { el.hidden = !cond; });
+      $('h-lic').textContent = cond ? '🚌 Licencia y experiencia' : lic ? '🪪 Licencia y experiencia' : '💼 Experiencia';
+      $('lbl-exp').textContent = cond ? 'Años de experiencia en servicio público' : 'Años de experiencia en este cargo o en uno parecido';
+      $('hint-lic').textContent = cond ? 'Para bus y buseta se requiere C2 o C3 (C1 solo microbús).'
+        : Array.isArray(req.licencias) && req.licencias.length ? `Para este cargo: ${listaO(req.licencias)}.` : '';
+      $('hdr-sub').textContent = !vac && VACS && VACS.length ? 'Inscripción · Autobuses El Poblado'
+        : cond ? 'Inscripción de conductores · Autobuses El Poblado' : `Inscripción · ${vac.cargo} · Autobuses El Poblado`;
+      $('intro').innerHTML = cond
+        ? '¡Gracias por tu interés en ser conductor de <b>Autobuses El Poblado</b>! Llena tus datos (toma unos 10 minutos). Ten a mano:'
+        : `¡Gracias por tu interés en el cargo de <b>${esc(vac.cargo)}</b> en <b>Autobuses El Poblado</b>! Llena tus datos (toma unos 10 minutos). Ten a mano:`;
+      $('tener-docs').innerHTML = lic ? 'Foto de tu <b>cédula</b> y de tu <b>licencia de conducción</b> (ambas caras).' : 'Foto de tu <b>cédula</b> (ambas caras).';
+      $('hab-proceso').textContent = cond ? 'proceso de selección de conductores' : `proceso de selección para el cargo de ${vac.cargo}`;
+      pintarDocs();
+    }
+
     // ---- Documentos: archivos elegidos por tipo ----
     const archivos = {}; // tipo -> [{file, subido: path|null}]
     function pintarDocs() {
-      $('docs').innerHTML = ASPIRANTE_LISTAS.documentos.map((d) => {
+      $('docs').innerHTML = docsActivos().map((d) => {
         const lista = archivos[d.key] || [];
         return `<div class="doc">
           <div class="doc-h"><span>${d.label} ${d.req ? '<span class="req">*</span>' : '<span class="hint">(opcional)</span>'}</span><span class="hint">${lista.length}/${d.max}</span></div>
@@ -458,7 +559,8 @@
     }
     $('docs').addEventListener('change', (e) => {
       const inp = e.target.closest('input[type="file"][data-tipo]'); if (!inp) return;
-      const d = ASPIRANTE_LISTAS.documentos.find((x) => x.key === inp.dataset.tipo);
+      const d = docsActivos().find((x) => x.key === inp.dataset.tipo);
+      if (!d) return;
       const lista = archivos[d.key] = archivos[d.key] || [];
       for (const f of inp.files) {
         if (lista.length >= d.max) break;
@@ -500,7 +602,7 @@
     $('paso3').addEventListener('submit', async (e) => {
       e.preventDefault();
       const err = $('err3');
-      for (const d of ASPIRANTE_LISTAS.documentos) {
+      for (const d of docsActivos()) {
         if (d.req && !(archivos[d.key] || []).length) return mostrarError(err, `Falta adjuntar: ${d.label}.`);
       }
       if (!$('acepto-decl').checked) return mostrarError(err, 'Debes certificar tus datos y autorizar la consulta de antecedentes para enviar.');
@@ -520,13 +622,16 @@
       try {
         if (!token) {
           prog.textContent = 'Guardando tu inscripción…';
+          if (VACS && vac) datos.vacante_id = String(vac.id);
           const { data, error } = await sb.rpc('aspirante_inscribir', { p_datos: datos, p_acepta: true });
           if (error) throw error;
           token = data.token;
+          respuesta = data || {};
         }
         // Cada archivo se sube y se registra de inmediato: si la conexión se cae, lo ya subido no se pierde
+        const activos = new Set(docsActivos().map((d) => d.key));
         const pendientes = [];
-        for (const [tipo, lista] of Object.entries(archivos)) lista.forEach((a) => { if (!a.registrado) pendientes.push({ tipo, a }); });
+        for (const [tipo, lista] of Object.entries(archivos)) if (activos.has(tipo)) lista.forEach((a) => { if (!a.registrado) pendientes.push({ tipo, a }); });
         let n = 0;
         for (const { tipo, a } of pendientes) {
           n++;
@@ -544,6 +649,15 @@
           a.registrado = true;
         }
         pasos.forEach((p) => { p.hidden = true; });
+        if (respuesta && respuesta.cumple === false) {
+          // No cumple los mínimos de la vacante: queda inscrito (y en la base para otras vacantes), sin promesas
+          $('gracias-txt').hidden = true;
+          const neg = $('gracias-neg');
+          neg.innerHTML = `<p style="margin:0 0 8px">Revisamos los requisitos ${respuesta.cargo ? `del cargo de <b>${esc(respuesta.cargo)}</b>` : 'de la vacante'}
+            y por ahora no los cumples:</p><p style="margin:0 0 8px"><b>${esc(respuesta.motivo || '')}</b></p>
+            <p style="margin:0">Tu hoja de vida queda guardada y te tendremos en cuenta para futuras vacantes. Ya puedes cerrar esta página.</p>`;
+          neg.hidden = false;
+        }
         $('gracias').hidden = false;
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } catch (ex) {
@@ -556,6 +670,7 @@
         btn.disabled = false; prog.hidden = true;
       }
     });
+    cargarVacantes();
   </script>
 </body>
 </html>

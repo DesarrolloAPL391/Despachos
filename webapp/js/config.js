@@ -10,7 +10,7 @@ export const TOMTOM_KEY = '465FQuidHJ1iGwmTWyGQJOkuXO1JF9MU';
 export const PAGE_SIZE = 50;
 
 // Versión visible del aplicativo (mantener igual al número de caché en sw.js)
-export const APP_VERSION = 'v390';
+export const APP_VERSION = 'v391';
 
 // Etiqueta para opciones de un FK (string = columna, función = formato libre)
 const labelVeh = (r) => `${r.numero ?? ''}${r.placa ? ' · ' + r.placa : ''}`;
@@ -506,23 +506,36 @@ export const ASPIRANTE_LISTAS = {
     'NO APROBÓ ENTREVISTA O PSICOTÉCNICAS', 'NO APROBÓ LA PRUEBA DE MANEJO', 'NO APTO EN EXAMEN MÉDICO', 'VISITA DOMICILIARIA NO FAVORABLE',
     'NO ASISTIÓ O NO RESPONDE', 'DESISTIÓ', 'OTRO'],
 };
-// Etapas en orden, con su lista de chequeo (cada ítem: ✅ cumple / ❌ no cumple / N/A) y datos extra
+// Etapas en orden, con su lista de chequeo (cada ítem: ✅ cumple / ❌ no cumple / N/A) y datos extra.
+// filtro = a cuál de los 3 filtros del libro de GH pertenece (sql/229); solo = la hace solo ese tipo de cargo.
 export const ASPIRANTE_ETAPAS = [
-  { key: 'DOCUMENTOS', icon: '📄', label: 'Documentos y antecedentes', corto: 'Documentos',
+  { key: 'DOCUMENTOS', icon: '📄', label: 'Documentos y antecedentes', corto: 'Documentos', filtro: 1,
     checks: [['hoja_vida', 'Hoja de vida'], ['cedula', 'Cédula'], ['licencia', 'Licencia C2/C3 vigente (verificada en RUNT)'],
       ['policia', 'Antecedentes Policía Nacional'], ['procuraduria', 'Antecedentes Procuraduría'], ['contraloria', 'Antecedentes Contraloría'],
       ['simit', 'SIMIT sin multas pendientes'], ['referencias', 'Certificados y referencias laborales verificadas']] },
-  { key: 'ENTREVISTA', icon: '🗣️', label: 'Entrevista y psicotécnicas', corto: 'Entrevista',
+  { key: 'ENTREVISTA', icon: '🗣️', label: 'Entrevista y psicotécnicas', corto: 'Entrevista', filtro: 1,
     checks: [['entrevista', 'Entrevista con Gestión Humana'], ['psicotecnica', 'Prueba psicotécnica'], ['psicosensometrica', 'Prueba psicosensométrica']],
     campos: [{ key: 'entrevistador', label: 'Entrevistó', type: 'text' }, { key: 'concepto', label: 'Concepto / puntaje', type: 'text' }] },
-  { key: 'MANEJO', icon: '🚌', label: 'Prueba de manejo', corto: 'Manejo',
+  { key: 'APROBACION', icon: '🏛️', label: 'Aprobación de Gerencia y Junta', corto: 'Aprobación', filtro: 2,
+    checks: [['gerencia', 'Aval de Gerencia'], ['junta', 'Aval de la Junta Directiva (si aplica)'], ['afiliado', 'El afiliado está de acuerdo (conductores)']],
+    campos: [{ key: 'acta', label: 'Acta o correo de la aprobación', type: 'text' }] },
+  { key: 'MANEJO', icon: '🚌', label: 'Prueba de manejo', corto: 'Manejo', filtro: 3, solo: 'CONDUCTOR',
     checks: [['conduccion', 'Conducción en ruta'], ['maniobras', 'Maniobras, reversa y parqueo'], ['normas', 'Normas de tránsito y trato al pasajero']],
     campos: [{ key: 'instructor', label: 'Instructor', type: 'text' }, { key: 'movil', label: 'Móvil usado', type: 'text' },
       { key: 'calificacion', label: 'Calificación (0 a 100)', type: 'number' }] },
-  { key: 'MEDICOS', icon: '🩺', label: 'Médicos y visita domiciliaria', corto: 'Médicos',
+  { key: 'MEDICOS', icon: '🩺', label: 'Médicos y visita domiciliaria', corto: 'Médicos', filtro: 3,
     checks: [['examen_medico', 'Examen médico de ingreso'], ['visita', 'Visita domiciliaria'], ['estudio_seguridad', 'Estudio de seguridad']],
     campos: [{ key: 'concepto_medico', label: 'Concepto médico', type: 'enum', options: ['APTO', 'APTO CON RESTRICCIONES', 'NO APTO'] }] },
 ];
+// Los 3 filtros del libro de Gestión Humana (de ahí salen los indicadores de hojas de vida)
+export const ASPIRANTE_FILTROS = [
+  { n: 1, label: '1er filtro · Gestión Humana', corto: 'GH' },
+  { n: 2, label: '2º filtro · Gerencia y Junta', corto: 'Gerencia / Junta' },
+  { n: 3, label: '3er filtro · Exámenes y prueba', corto: 'Exámenes' },
+];
+// Por dónde llegó una hoja de vida que Gestión Humana registra a mano (sql/229 aspirante_registrar)
+export const ASPIRANTE_ORIGENES = [['PAPEL', '📄 En papel'], ['WHATSAPP', '💬 WhatsApp'], ['CORREO', '✉️ Correo'],
+  ['REFERIDO', '🤝 Referido'], ['PORTAL', '🌐 Portal de empleo'], ['OTRO', 'Otro']];
 // Datos de la inscripción, en el orden en que se muestran y se exportan
 export const ASPIRANTE_CAMPOS = [
   { grupo: 'Contacto y vivienda', campos: [['celular', 'Celular'], ['telefono', 'Otro teléfono'], ['correo', 'Correo'], ['direccion', 'Dirección'],
