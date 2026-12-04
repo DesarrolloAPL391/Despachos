@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#ED1C24" />
+  <title>Acuerdo de vacaciones · Autobuses El Poblado</title>
+  <link rel="icon" href="icons/icon-192.png" />
+  <!--
+    LINK PÚBLICO: ACUERDO PARA EL DISFRUTE FRACCIONADO DEL PERÍODO VACACIONAL (sql/225).
+    - Se abre desde el menú del conductor del preoperacional (la cédula llega escrita) o directo.
+    - El conductor se identifica con cédula + fecha de nacimiento (vac_acuerdo_identificar, mismo freno de
+      vacaciones.html). Abrirlo queda registrado: es evidencia de que se le informó.
+    - Ve el acuerdo que le armó Gestión Humana: el texto, y cada bloque con inicio, último día, días de disfrute y
+      el día en que entra a trabajar. Las fechas las calculó la base (sin domingos ni festivos).
+    - Acepta (declaración expresa + firma con el dedo) o dice que NO está de acuerdo (con motivo). La base guarda la
+      hora del servidor, el texto exacto, la IP, el navegador y una huella; aquí se le muestra el código de verificación.
+    - Si Gestión Humana cambió el acuerdo mientras lo leía, la base no deja responder y aquí se vuelve a cargar.
+    - Abierta desde este computador (localhost) es una VISTA DE PRUEBA: cédula 99000111222 (tiene un acuerdo por
+      responder) o 99000111223 (ya respondió). No consulta ni guarda nada.
+  -->
+  <style>
+    :root { --rojo: #ED1C24; --rojo2: #B70E14; --txt: #1c1c1c; --muted: #6b6b6b; --borde: #e6dada; --fondo: #f6f5f5; --ok: #16a34a; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background: var(--fondo); color: var(--txt); font-size: 16px; }
+    header { background: linear-gradient(135deg, #ED1C24 0%, #D5141B 55%, #B70E14 100%); color: #fff; padding: 22px 16px 58px; text-align: center; }
+    header img { width: 64px; height: 64px; border-radius: 14px; background: #fff; padding: 6px; }
+    header h1 { font-size: 21px; margin: 10px 0 4px; }
+    header p { margin: 0; opacity: .92; font-size: 14px; }
+    main { max-width: 640px; margin: -40px auto 40px; padding: 0 16px; }
+    .card { background: #fff; border-radius: 16px; box-shadow: 0 10px 30px rgba(237,28,36,.10); padding: 18px; margin-bottom: 14px; min-width: 0; }
+    h2 { font-size: 16px; margin: 0 0 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } }
+    label { display: block; font-size: 13px; font-weight: 600; color: #333; min-width: 0; }
+    label > input, label > textarea { display: block; margin-top: 5px; }
+    .req { color: var(--rojo); }
+    input, textarea { width: 100%; min-width: 0; font: inherit; font-size: 16px; padding: 11px 12px; border: 1px solid var(--borde); border-radius: 10px; background: #fff; color: var(--txt); }
+    input:focus, textarea:focus { outline: 2px solid rgba(237,28,36,.35); border-color: var(--rojo); }
+    .hint { font-weight: 400; color: var(--muted); font-size: 12.5px; display: block; margin-top: 4px; line-height: 1.4; }
+    .btn { display: block; width: 100%; border: 0; border-radius: 12px; padding: 14px; font-size: 16px; font-weight: 700; cursor: pointer; background: var(--rojo); color: #fff; box-shadow: 0 8px 18px rgba(237,28,36,.28); margin-top: 14px; }
+    .btn:disabled { opacity: .55; cursor: not-allowed; box-shadow: none; }
+    .btn-sec { background: #fff; color: var(--txt); border: 1px solid var(--borde); box-shadow: none; }
+    .err { background: #fff1f1; border: 1px solid #ffd2d2; color: #b3121b; border-radius: 10px; padding: 10px 12px; font-size: 14px; margin: 12px 0 0; }
+    .hola { display: flex; gap: 12px; align-items: center; }
+    .hola .av { width: 46px; height: 46px; border-radius: 50%; background: #fff1f1; display: grid; place-items: center; font-size: 22px; flex: none; }
+    .hola b { font-size: 18px; display: block; }
+    .hola small { color: var(--muted); }
+    .chip { display: inline-block; border-radius: 99px; padding: 2px 9px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+    .c-pend { background: #fef3c7; color: #92400e; }
+    .c-ACEPTADO { background: #dcfce7; color: #15803d; }
+    .c-NO_ACEPTADO { background: #fee2e2; color: #b91c1c; }
+    .c-ANULADO { background: #e5e7eb; color: #374151; }
+    /* El documento */
+    .doc { border: 1px solid var(--borde); border-radius: 12px; padding: 16px; background: #fffdfd; }
+    .doc .doc-t { text-align: center; font-weight: 800; font-size: 15px; letter-spacing: .2px; margin: 0 0 12px; line-height: 1.35; }
+    .doc p { margin: 0 0 12px; line-height: 1.55; font-size: 15px; }
+    /* Justificado solo en pantallas anchas: en el celular deja huecos grandes entre palabras */
+    @media (min-width: 560px) { .doc p:not(.doc-t) { text-align: justify; hyphens: auto; } }
+    .meta { font-size: 13px; color: var(--muted); margin: -4px 0 12px; }
+    .bloques { display: grid; gap: 10px; margin: 0 0 14px; }
+    .bq { border: 1px solid #cfe8cf; background: #eef7ee; border-radius: 12px; padding: 10px 12px; color: #14532d; }
+    .bq-h { display: flex; justify-content: space-between; align-items: center; font-weight: 800; margin-bottom: 6px; }
+    .bq-h span { font-size: 12.5px; font-weight: 700; background: #fff; border: 1px solid #bbe5bb; border-radius: 99px; padding: 1px 9px; color: #15803d; }
+    .bq-f { display: grid; gap: 4px; }
+    .bq-f > div { display: grid; gap: 1px; font-size: 14px; }
+    .bq-f span { color: #3f6b4f; }
+    .bq-f .entra { background: #fff; border: 1px solid #bbe5bb; border-radius: 8px; padding: 6px 8px; margin-top: 2px; }
+    .bq-f .entra b { color: #15803d; }
+    .bq-fes { font-size: 12.5px; color: #3f6b4f; margin-top: 6px; }
+    /* Responder */
+    .pregunta { margin-top: 16px; }
+    .pregunta h3 { font-size: 15px; margin: 0 0 8px; }
+    .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    @media (max-width: 420px) { .opts { grid-template-columns: 1fr; } }
+    .opt { display: flex; gap: 10px; align-items: center; border: 1px solid var(--borde); border-radius: 12px; padding: 12px; cursor: pointer; font: inherit; font-size: 15px; font-weight: 700; background: #fff; text-align: left; width: 100%; color: var(--txt); }
+    .opt .dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid #cbb; flex: none; }
+    .opt.on { border-color: var(--rojo); background: #fff5f5; box-shadow: 0 0 0 2px rgba(237,28,36,.12); }
+    .opt.on .dot { border-color: var(--rojo); background: radial-gradient(var(--rojo) 45%, #fff 50%); }
+    .decl { display: flex; gap: 10px; align-items: flex-start; border: 1px solid #fed7aa; background: #fff7ed; border-radius: 12px; padding: 12px; margin-top: 12px; font-size: 14.5px; font-weight: 600; line-height: 1.45; cursor: pointer; }
+    .decl input { width: 22px; height: 22px; flex: none; margin: 1px 0 0; accent-color: var(--rojo); }
+    .firma-t { font-size: 14px; font-weight: 700; margin: 14px 0 6px; }
+    .ok-card { text-align: center; padding: 24px 18px; }
+    .ok-card .big { font-size: 46px; }
+    .codigo { font-family: ui-monospace, Consolas, monospace; font-size: 20px; font-weight: 800; letter-spacing: 1px; color: var(--rojo2); background: #fff5f5; border: 1px dashed #f0b8bb; border-radius: 10px; padding: 8px 12px; display: inline-block; margin: 6px 0; }
+    .resumen { text-align: left; border: 1px solid var(--borde); border-radius: 12px; padding: 12px 14px; font-size: 14px; line-height: 1.6; margin: 12px 0 0; }
+    .ant { border: 1px solid var(--borde); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; font-size: 14px; line-height: 1.5; }
+    .ant .top { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    .vacio { text-align: center; color: var(--muted); padding: 22px 12px; }
+    .vacio .big { font-size: 40px; }
+    .prueba { background: #fff7ed; border: 1px dashed #fdba74; color: #9a3412; border-radius: 10px; padding: 8px 10px; font-size: 13px; margin-bottom: 14px; text-align: center; }
+    footer { text-align: center; color: var(--muted); font-size: 12px; padding: 0 16px 30px; }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="icons/icon-192.png" alt="Autobuses El Poblado" />
+    <h1>Acuerdo de vacaciones</h1>
+    <p>Autobuses El Poblado Laureles S.A.</p>
+  </header>
+
+  <main>
+    <div id="prueba" class="prueba" hidden>Vista de prueba: abierta desde este computador. Usa la cédula 99000111222 (tiene un acuerdo por responder) o 99000111223 (ya respondió) y cualquier fecha.</div>
+
+    <section class="card" id="p1">
+      <h2>🪪 Identifícate</h2>
+      <div class="grid">
+        <label>Cédula <span class="req">*</span>
+          <input type="tel" id="cedula" inputmode="numeric" autocomplete="off" placeholder="Sin puntos ni comas" />
+        </label>
+        <label>Fecha de nacimiento <span class="req">*</span>
+          <input type="date" id="fnac" />
+          <span class="hint">Es para confirmar que eres tú.</span>
+        </label>
+      </div>
+      <div class="err" id="err1" hidden></div>
+      <button type="button" class="btn" id="entrar">Continuar →</button>
+    </section>
+
+    <section class="card" id="hola" hidden>
+      <div class="hola"><span class="av">🏖️</span><span><b id="hola-n"></b><small id="hola-c"></small></span></div>
+    </section>
+
+    <div id="acuerdos"></div>
+    <section class="card" id="anteriores" hidden><h2>📋 Tus acuerdos anteriores</h2><div id="ant-l"></div></section>
+  </main>
+
+  <footer>Autobuses El Poblado Laureles S.A. · Gestión Humana</footer>
+
+  <script type="module">
+    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+    import { SUPABASE_URL, SUPABASE_ANON_KEY } from './js/config.js?v=391';
+    import { firmaPad } from './js/hoja-vida.js?v=391';
+
+    const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+    const PRUEBA = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+    const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    // "lunes 1 de febrero de 2027": desde el texto de la fecha, para que la zona horaria no la corra. Con el año:
+    // es un acuerdo y debe quedar claro.
+    const fLarga = (iso) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); if (!m) return '—';
+      const dow = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay();
+      return `${DIAS[dow]} ${+m[3]} de ${MESES[+m[2] - 1]} de ${m[1]}`;
+    };
+    const fCorta = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? `${m[3]}/${m[2]}/${m[1]}` : '—'; };
+    const fHora = (ts) => { try { return new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', dateStyle: 'long', timeStyle: 'short' }).format(new Date(ts)); } catch { return String(ts || ''); } };
+    const mostrarError = (el, txt) => { el.textContent = txt || ''; el.hidden = !txt; if (txt) el.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+    const ced = () => ($('cedula').value || '').replace(/\D/g, '');
+    const esPrueba = () => PRUEBA && ['99000111222', '99000111223'].includes(ced());
+    const dias = (n) => `${n} día${Number(n) === 1 ? '' : 's'} hábil${Number(n) === 1 ? '' : 'es'}`;
+
+    let datos = null;            // lo que devolvió la identificación
+    const pads = {};             // la firma de cada acuerdo
+    if (PRUEBA) $('prueba').hidden = false;
+
+    // ---- Vista de prueba: un conductor inventado. Nada sale de este computador. ----
+    const TEXTO_DEMO = (b) => ({
+      titulo: 'ACUERDO PARA EL DISFRUTE FRACCIONADO DEL PERÍODO VACACIONAL',
+      intro: 'Yo, PRUEBA INVENTADA JUAN CARLOS, identificado(a) con cédula de ciudadanía No. 99000111222, manifiesto que he sido informado(a) de la programación opcional propuesta para el disfrute de un período vacacional PARCIAL y que, de manera libre y voluntaria, estoy de acuerdo con que este se disfrute en las siguientes fechas:',
+      bloques: b,
+      despues: ['Declaro que las fechas y los días indicados me fueron informados previamente, que comprendo la forma en que se distribuirá el disfrute de mis vacaciones y que acepto expresamente esta programación. Asimismo, entiendo que esta aceptación quedará registrada como soporte del proceso administrado por Gestión Humana.'],
+      casilla: 'Declaro que estoy de acuerdo con disfrutar mis vacaciones de forma fraccionada, en los bloques y en las fechas indicados arriba.',
+      boton: 'Confirmar y firmar', temporada: 'Diciembre 2026 – marzo 2027', periodo: '10/03/2025 al 09/03/2026' });
+    const BLOQUES_DEMO = [
+      { n: 1, inicio: '2026-12-14', dias: 6, fin: '2026-12-19', regreso: '2026-12-21', festivos: [] },
+      { n: 2, inicio: '2027-01-11', dias: 5, fin: '2027-01-16', regreso: '2027-01-18', festivos: ['2027-01-11'] },
+      { n: 3, inicio: '2027-03-15', dias: 4, fin: '2027-03-18', regreso: '2027-03-19', festivos: [] }];
+    const DEMO = () => ced() === '99000111223'
+      ? { ok: true, nombre: 'Pedro', cargo: 'CONDUCTOR', vehiculo: '5601', pendientes: [],
+          respondidos: [{ id: 7, temporada: 'Diciembre 2026 – marzo 2027', bloques: BLOQUES_DEMO, estado: 'ACEPTADO', respuesta_en: '2026-12-03T15:20:00Z', codigo: '3FA9C21B07DE', reprogramado: false }] }
+      : { ok: true, nombre: 'Juan Carlos', cargo: 'CONDUCTOR', vehiculo: '5601',
+          pendientes: [{ id: 12, temporada: 'Diciembre 2026 – marzo 2027', periodo: '10/03/2025 al 09/03/2026', texto: TEXTO_DEMO(BLOQUES_DEMO), version: 'demo', completo: true }],
+          respondidos: [] };
+
+    // ---- 1 · Identificarse ----
+    async function identificar() {
+      if (esPrueba()) return DEMO();
+      const r = await sb.rpc('vac_acuerdo_identificar', { p_cedula: ced(), p_fecha_nacimiento: $('fnac').value });
+      if (r.error) throw r.error;
+      return r.data;
+    }
+    $('entrar').addEventListener('click', async () => {
+      if (!ced()) return mostrarError($('err1'), 'Escribe tu cédula.');
+      if (!$('fnac').value) return mostrarError($('err1'), 'Escribe tu fecha de nacimiento.');
+      mostrarError($('err1'), '');
+      const b = $('entrar'); b.disabled = true; b.textContent = 'Buscando…';
+      try {
+        const d = await identificar();
+        if (!d || !d.ok) return mostrarError($('err1'), (d && d.error) || 'No encontramos tus datos.');
+        datos = d;
+        $('cedula').readOnly = true; $('fnac').readOnly = true; b.hidden = true;
+        $('hola-n').textContent = `Hola, ${d.nombre || ''}`;
+        $('hola-c').textContent = [d.cargo, d.vehiculo ? 'bus ' + d.vehiculo : ''].filter(Boolean).join(' · ');
+        $('hola').hidden = false;
+        pintar();
+        $('hola').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch {
+        mostrarError($('err1'), 'No pudimos conectarnos. Revisa tu internet e intenta de nuevo.');
+      } finally { b.disabled = false; b.textContent = 'Continuar →'; }
+    });
+
+    // ---- 2 · Los acuerdos ----
+    function bloquesHtml(bloques) {
+      return `<div class="bloques">${(bloques || []).map((b) => `<div class="bq">
+          <div class="bq-h">Bloque ${esc(b.n)} <span>${esc(dias(b.dias))}</span></div>
+          <div class="bq-f">
+            <div><span>🏖️ Inicio</span><b>${esc(fLarga(b.inicio))}</b></div>
+            <div><span>🏁 Último día de vacaciones</span><b>${esc(fLarga(b.fin))}</b></div>
+            <div class="entra"><span>✅ Entras a trabajar el</span><b>${esc(fLarga(b.regreso))}</b></div>
+          </div>
+          ${(b.festivos || []).length ? `<div class="bq-fes">No se cuenta${b.festivos.length > 1 ? 'n' : ''} como día${b.festivos.length > 1 ? 's' : ''} de vacaciones: ${esc(b.festivos.map(fCorta).join(', '))} (festivo${b.festivos.length > 1 ? 's' : ''}). Los domingos tampoco cuentan.</div>` : ''}
+        </div>`).join('')}</div>`;
+    }
+
+    function pintar() {
+      const pend = datos.pendientes || [];
+      const cont = $('acuerdos');
+      Object.keys(pads).forEach((k) => delete pads[k]);
+      if (!pend.length) {
+        cont.innerHTML = `<section class="card vacio"><div class="big">🗂️</div>
+          <b>No tienes acuerdos de vacaciones por responder.</b>
+          <p class="hint">Cuando Gestión Humana te programe vacaciones por bloques, aquí te aparece el acuerdo para leerlo y firmarlo.</p></section>`;
+      } else {
+        cont.innerHTML = pend.map((a) => {
+          const t = a.texto || {};
+          return `<section class="card" data-acu="${esc(a.id)}">
+            <h2>✍️ Acuerdo por responder <span class="chip c-pend">${esc(a.temporada || '')}</span></h2>
+            <div class="doc">
+              <p class="doc-t">${esc(t.titulo)}</p>
+              <p>${esc(t.intro)}</p>
+              ${bloquesHtml(t.bloques)}
+              ${t.periodo ? `<div class="meta">Período de vacaciones: <b>${esc(t.periodo)}</b></div>` : ''}
+              ${(t.despues || []).map((p) => `<p>${esc(p)}</p>`).join('')}
+            </div>
+            ${a.completo === false ? `<div class="err">A este acuerdo le falta información de algún bloque. Avísale a Gestión Humana: todavía no se puede firmar.</div>` : `
+            <div class="pregunta">
+              <h3>¿Estás de acuerdo?</h3>
+              <div class="opts">
+                <button type="button" class="opt" data-resp="si"><span class="dot"></span>✅ Sí, estoy de acuerdo</button>
+                <button type="button" class="opt" data-resp="no"><span class="dot"></span>✋ No estoy de acuerdo</button>
+              </div>
+              <div data-si hidden>
+                <label class="decl"><input type="checkbox" data-decl /> <span>${esc(t.casilla)}</span></label>
+                <div class="firma-t">✍️ Tu firma</div>
+                <div data-firma></div>
+                <button type="button" class="btn" data-firmar disabled>${esc(t.boton || 'Confirmar y firmar')}</button>
+                <span class="hint" style="text-align:center">Se guarda con la fecha y la hora en que firmas.</span>
+              </div>
+              <div data-no hidden>
+                <label style="margin-top:12px">¿Por qué no estás de acuerdo? <span class="req">*</span>
+                  <textarea data-motivo rows="3" maxlength="500" placeholder="Ej.: esas fechas me cruzan con un compromiso familiar"></textarea>
+                  <span class="hint">Gestión Humana lo lee para revisar las fechas contigo.</span></label>
+                <button type="button" class="btn btn-sec" data-enviar-no>Enviar mi respuesta</button>
+              </div>
+            </div>`}
+            <div class="err" data-err hidden></div>
+          </section>`;
+        }).join('');
+      }
+      const ant = datos.respondidos || [];
+      $('anteriores').hidden = !ant.length;
+      $('ant-l').innerHTML = ant.map((a) => {
+        const est = a.reprogramado ? 'ANULADO' : a.estado;
+        const txt = a.reprogramado ? 'Reprogramado' : a.estado === 'ACEPTADO' ? 'Aceptado' : 'No aceptado';
+        return `<div class="ant"><div class="top"><b>${esc(a.temporada || '')}</b><span class="chip c-${esc(est)}">${esc(txt)}</span></div>
+          <div>${(a.bloques || []).map((b) => `Bloque ${esc(b.n)}: ${esc(fCorta(b.inicio))} al ${esc(fCorta(b.fin))}, entras el ${esc(fCorta(b.regreso))}`).join('<br>')}</div>
+          <div class="hint" style="margin:2px 0 0">Respondiste el ${esc(fHora(a.respuesta_en))}${a.codigo ? ` · código ${esc(a.codigo)}` : ''}</div></div>`;
+      }).join('');
+    }
+
+    // Un solo manejador para todos los acuerdos de la página.
+    $('acuerdos').addEventListener('click', (e) => {
+      const card = e.target.closest('[data-acu]'); if (!card) return;
+      const r = e.target.closest('[data-resp]');
+      if (r) {
+        card.querySelectorAll('[data-resp]').forEach((x) => x.classList.toggle('on', x === r));
+        card.querySelector('[data-si]').hidden = r.dataset.resp !== 'si';
+        card.querySelector('[data-no]').hidden = r.dataset.resp !== 'no';
+        if (r.dataset.resp === 'si' && !pads[card.dataset.acu]) pads[card.dataset.acu] = firmaPad(card.querySelector('[data-firma]'));
+        mostrarError(card.querySelector('[data-err]'), '');
+        return;
+      }
+      if (e.target.closest('[data-firmar]')) responder(card, true);
+      if (e.target.closest('[data-enviar-no]')) responder(card, false);
+    });
+    // Sin la declaración marcada no se habilita el botón de firmar.
+    $('acuerdos').addEventListener('change', (e) => {
+      const c = e.target.closest('[data-decl]'); if (!c) return;
+      c.closest('[data-acu]').querySelector('[data-firmar]').disabled = !c.checked;
+    });
+
+    async function responder(card, acepta) {
+      const id = Number(card.dataset.acu);
+      const a = (datos.pendientes || []).find((x) => x.id === id);
+      const err = card.querySelector('[data-err]');
+      let firma = null, motivo = null;
+      if (acepta) {
+        if (!card.querySelector('[data-decl]').checked) return mostrarError(err, 'Marca la declaración para poder firmar.');
+        const pad = pads[id];
+        if (!pad || pad.vacia()) return mostrarError(err, 'Firma con el dedo dentro del recuadro.');
+        firma = pad.dataUrl();
+      } else {
+        motivo = (card.querySelector('[data-motivo]').value || '').trim();
+        if (motivo.length < 5) return mostrarError(err, 'Cuéntanos por qué no estás de acuerdo.');
+      }
+      mostrarError(err, '');
+      const b = card.querySelector(acepta ? '[data-firmar]' : '[data-enviar-no]');
+      const txt = b.textContent; b.disabled = true; b.textContent = 'Guardando…';
+      try {
+        let d;
+        if (esPrueba()) d = { ok: true, estado: acepta ? 'ACEPTADO' : 'NO_ACEPTADO', respuesta_en: new Date().toISOString(), codigo: 'DEMO7C41A0B9' };
+        else {
+          const r = await sb.rpc('vac_acuerdo_responder', { p_cedula: ced(), p_fecha_nacimiento: $('fnac').value, p_id: id,
+            p_version: a.version, p_acepta: acepta, p_firma: firma, p_motivo: motivo });
+          if (r.error) throw r.error;
+          d = r.data;
+        }
+        if (!d || !d.ok) {
+          // Lo cambiaron mientras lo leía: se vuelve a traer y se avisa.
+          if (d && d.cambio) {
+            const nuevo = await identificar();
+            if (nuevo && nuevo.ok) { datos = nuevo; pintar(); }
+            const c2 = document.querySelector(`[data-acu="${id}"] [data-err]`) || $('err1');
+            mostrarError(c2, d.error);
+            return;
+          }
+          throw new Error((d && d.error) || 'No se pudo guardar tu respuesta.');
+        }
+        card.outerHTML = `<section class="card ok-card">
+          <div class="big">${acepta ? '✅' : '📝'}</div>
+          <h2 style="justify-content:center">${acepta ? 'Aceptaste el acuerdo' : 'Registramos que no estás de acuerdo'}</h2>
+          <p class="hint" style="font-size:14px">${esc(fHora(d.respuesta_en))}</p>
+          <div>Código de verificación</div><div class="codigo">${esc(d.codigo)}</div>
+          <div class="resumen"><b>${esc(a.temporada || '')}</b><br>${(a.texto.bloques || []).map((x) =>
+            `Bloque ${esc(x.n)}: del ${esc(fLarga(x.inicio))} al ${esc(fLarga(x.fin))} · entras el ${esc(fLarga(x.regreso))}`).join('<br>')}</div>
+          <p class="hint" style="margin-top:12px">${acepta
+            ? 'Gestión Humana ya tiene tu aceptación firmada. Guarda el código por si necesitas consultarla.'
+            : 'Gestión Humana ya tiene tu respuesta y te va a contactar para revisar las fechas.'}</p>
+        </section>`;
+        datos.pendientes = (datos.pendientes || []).filter((x) => x.id !== id);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch (ex) {
+        mostrarError(err, (ex && ex.message) ? ex.message : 'No se pudo guardar. Revisa tu conexión e intenta de nuevo.');
+        b.disabled = acepta ? !card.querySelector('[data-decl]').checked : false; b.textContent = txt;
+      }
+    }
+  </script>
+  <!-- Viene del menú del conductor (preoperacional.html): la cédula va escrita y hay un botón para volver.
+       La fecha de nacimiento se sigue pidiendo, igual que en permisos y vacaciones. -->
+  <script>
+    (function () {
+      try {
+        if (sessionStorage.getItem('menu_conductor') !== '1') return;
+        var c = sessionStorage.getItem('preop_ced') || '';
+        var i = document.getElementById('cedula');
+        if (i && c && !i.value) i.value = c;
+        var a = document.createElement('a');
+        a.href = 'preoperacional.html#menu';
+        a.id = 'volver-menu';
+        a.textContent = '⬅ Volver al menú del conductor';
+        a.style.cssText = 'display:inline-block;margin:0 0 12px;padding:10px 14px;background:#fff;color:#1c1c1c;'
+          + 'border:1px solid #e6dada;border-radius:12px;font-weight:700;font-size:14px;text-decoration:none;'
+          + 'box-shadow:0 4px 14px rgba(0,0,0,.08)';
+        var m = document.querySelector('main');
+        if (m) m.insertBefore(a, m.firstChild);
+      } catch (e) { /* modo privado: la cédula se escribe a mano */ }
+    })();
+  </script>
+</body>
+</html>

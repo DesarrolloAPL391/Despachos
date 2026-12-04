@@ -249,6 +249,9 @@
     .mop.prin small { color: #fff; opacity: .95; font-weight: 600; }
     .mop.prin::after { color: rgba(255,255,255,.85); }
     .mop.prin.hecho { background: var(--ok); border-color: var(--ok); }
+    /* Acuerdo de vacaciones por firmar (sql/225): resalta hasta que lo responda */
+    .mop.alerta { border-color: #f59e0b; background: #fffbeb; box-shadow: 0 0 0 2px rgba(245,158,11,.18); }
+    .mop.alerta small { color: #92400e; font-weight: 700; }
     .m-nota { font-size: 12.5px; color: var(--muted); margin: 12px 2px 0; line-height: 1.45; }
     .m-salir { display: block; margin: 14px auto 0; background: none; border: 0; padding: 8px;
                color: var(--muted); font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; }
@@ -324,11 +327,14 @@
         <button type="button" class="mop" id="m-vac">
           <span class="mi">🏖️</span><span><b>Pedir vacaciones</b><small>Tus períodos, las fechas y el día en que vuelves a trabajar</small></span>
         </button>
+        <button type="button" class="mop" id="m-acu" hidden>
+          <span class="mi">✍️</span><span><b>Acuerdo de vacaciones</b><small id="m-acu-est">Tus vacaciones por bloques: léelo y respóndelo</small></span>
+        </button>
         <button type="button" class="mop" id="m-mis">
           <span class="mi">📋</span><span><b>¿Cómo va mi solicitud?</b><small>En qué va tu permiso o tus vacaciones</small></span>
         </button>
       </div>
-      <p class="m-nota">Para permisos y vacaciones te pedimos también tu fecha de nacimiento, porque ahí se ven tus datos personales.</p>
+      <p class="m-nota">Para permisos, vacaciones y el acuerdo de vacaciones te pedimos también tu fecha de nacimiento, porque ahí se ven tus datos personales.</p>
       <button type="button" class="m-salir" id="m-salir">👤 No soy yo · es otra persona</button>
     </section>
 
@@ -612,6 +618,22 @@
       }
       $('m-docs-est').textContent = (SUG ? 'Bus ' + SUG.movil + ': ' : '')
         + 'SOAT, técnico-mecánica, tarjeta de operación y preventiva';
+      revisarAcuerdo();
+    }
+    // ✍️ Acuerdo de vacaciones fraccionadas (sql/225): el botón sale solo si Gestión Humana le armó uno, y se
+    // resalta mientras tenga uno por responder. La base solo dice cuántos, sin datos.
+    async function revisarAcuerdo() {
+      const b = $('m-acu');
+      try {
+        const { data, error } = await sb.rpc('vac_acuerdo_hay', { p_cedula: CED });
+        if (error || !data || !data.ok || !data.total) { b.hidden = true; return; }
+        const n = Number(data.pendientes || 0);
+        b.hidden = false;
+        b.classList.toggle('alerta', n > 0);
+        $('m-acu-est').textContent = n > 0
+          ? (n === 1 ? '⚠️ Tienes un acuerdo por responder' : '⚠️ Tienes ' + n + ' acuerdos por responder')
+          : 'Mira los acuerdos que ya respondiste';
+      } catch (e) { b.hidden = true; }
     }
     $('m-preop').addEventListener('click', () => paso(2));
     $('m-docs').addEventListener('click', () => abrirDocs(SUG ? SUG.movil : ''));
@@ -625,6 +647,7 @@
     }
     $('m-perm').addEventListener('click', () => irA('permisos.html'));
     $('m-vac').addEventListener('click', () => irA('vacaciones.html'));
+    $('m-acu').addEventListener('click', () => irA('acuerdo-vacaciones.html'));   // sql/225
     $('m-mis').addEventListener('click', () => irA('mis-solicitudes.html'));
     $('m-salir').addEventListener('click', () => {
       try { sessionStorage.removeItem('preop_ced'); sessionStorage.removeItem('menu_conductor'); } catch (e) { /* modo privado */ }

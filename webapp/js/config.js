@@ -10,7 +10,7 @@ export const TOMTOM_KEY = '465FQuidHJ1iGwmTWyGQJOkuXO1JF9MU';
 export const PAGE_SIZE = 50;
 
 // Versión visible del aplicativo (mantener igual al número de caché en sw.js)
-export const APP_VERSION = 'v391';
+export const APP_VERSION = 'v392';
 
 // Etiqueta para opciones de un FK (string = columna, función = formato libre)
 const labelVeh = (r) => `${r.numero ?? ''}${r.placa ? ' · ' + r.placa : ''}`;
@@ -953,6 +953,9 @@ export const TABLES = {
       { key: 'viajes', label: 'Viajes' },
       { key: 'puesto', label: 'Puesto' },
       { path: 'desp.nombre', label: 'Despachador' },
+      // 🚪 Portería (sql/176): "Portería · vigilante" si lo abrió el vigilante en el patio. En local solo
+      // administración y control (soloControl); al publicar se decide si lo ve el despachador.
+      { key: 'abierto_por', label: 'Abrió en portería', soloControl: true },
       { key: 'hora_cierre', label: 'Cierre' },
       { key: 'estado', label: 'Estado', badge: true, m: true },
     ],

@@ -3789,6 +3789,19 @@ input.pqr-dest { width: 100%; min-width: 150px; font: inherit; font-size: 13px; 
 .liq-tot-pago { margin-top: 2px; font-size: 13.5px; color: var(--muted); }
 .liq-tot-pago small { font-size: 12px; }
 .liq-amar { color: #8a5a00; }
+/* 🏦 Archivos del banco: qué días están cargados */
+.liq-est .liq-banco-txt.mal, .car-banco-falta { color: #b91c1c; font-weight: 600; }
+.liq-verif.liq-banco-falta { background: #fff5f5; border-color: #f5c2c2; }
+.liq-banco-falta .liq-verif-t { color: #8f1d1d; }
+.liq-banco-falta .liq-verif-t small { color: #9b3a3a; }
+.liq-verif.liq-banco-bien { background: #f3fbf5; border-color: #c9ebd3; }
+.liq-banco-bien .liq-verif-t { color: #166534; }
+.liq-banco-bien .liq-verif-t small { color: #3f7a52; }
+.liq-banco-tabla tr.liq-bd-falta td { background: #fff7f7; }
+.liq-banco-tabla tr.liq-bd-domfest td, .liq-banco-tabla tr.liq-bd-hoy td { color: var(--muted); }
+.liq-banco-tabla .liq-pago-chip { margin: 0; display: inline-block; font-size: 12.5px; padding: 3px 10px; }
+.liq-banco-antes { margin-top: 10px; font-size: 13.5px; }
+.liq-banco-antes summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
 
 /* --- Reingreso (sql/143) --- */
 /* Lo primero es QUIEN es: antes de ofrecer nada hay que poder reconocer a la persona y ver
@@ -3955,6 +3968,11 @@ input.pqr-dest { width: 100%; min-width: 150px; font: inherit; font-size: 13px; 
 .vig-it:hover { background: #fafbfd; }
 .vig-it.vig-apagado { border-left-color: #0d9488; }
 .vig-it.vig-fuera_ruta { border-left-color: #7c3aed; }
+.vig-it.vig-tramo_no_recorrido { border-left-color: #be185d; }
+.vig-it.vig-parado { border-left-color: #0369a1; }
+.vig-it.vig-sin_despacho { border-left-color: #4d7c0f; }
+.vig-it.vig-sitio_saltado { border-left-color: #b91c1c; }
+.vig-it.vig-incompleto { border-left-color: #78350f; }
 .vig-ruido { font-size: 12px; color: var(--muted); }
 /* 🚨 El vigilante en las filas de los despachos (sql/193): un botón por caso, con el color de su tipo */
 .vigf { display: grid; gap: 4px; min-width: 190px; }
@@ -3965,6 +3983,12 @@ input.pqr-dest { width: 100%; min-width: 150px; font: inherit; font-size: 13px; 
 .vigf-it:hover { background: #fafbfd; }
 .vigf-it.vigf-apagado { border-left-color: #0d9488; }
 .vigf-it.vigf-fuera_ruta { border-left-color: #7c3aed; }
+.vigf-it.vigf-tramo_no_recorrido { border-left-color: #be185d; }
+.vigf-it.vigf-parado { border-left-color: #0369a1; }
+.vigf-it.vigf-sin_despacho { border-left-color: #4d7c0f; }
+.vigf-it.vigf-sitio_saltado { border-left-color: #b91c1c; }
+.vigf-it.vigf-incompleto { border-left-color: #78350f; }
+.vigf-it.vigf-info { cursor: help; }
 .vigf-it .chip { font-size: 11px; padding: 1px 7px; }
 .vigf-it.vigf-tenue { opacity: .72; }
 .vigf-it.vigf-tenue:hover { opacity: 1; }
@@ -4074,6 +4098,77 @@ input.pqr-dest { width: 100%; min-width: 150px; font: inherit; font-size: 13px; 
   .vig-body, .vigc-body { padding: 10px; }
 }
 
+/* ---------- 🚪 Portería (sql/176): el vigilante registra carro + conductor + foto ---------- */
+.porteria-view { flex: 1; min-height: 0; min-width: 0; overflow: auto; }
+.port { padding: 16px; max-width: 1180px; margin: 0 auto; }
+.port-head { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.port-head h2 { margin: 0 0 4px; font-size: 22px; }
+.port-sub { margin: 0; color: var(--muted); font-size: 14px; max-width: 640px; }
+.port-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); gap: 16px; align-items: start; }
+.port-form { display: flex; flex-direction: column; gap: 10px; }
+.port-paso { display: flex; gap: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; box-shadow: var(--shadow-sm); }
+.port-paso h3 { margin: 2px 0 10px; font-size: 16px; }
+.port-cuerpo { flex: 1; min-width: 0; }
+.port-n { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 700;
+  background: var(--grad-soft); color: var(--primary-dark); border: 1px solid var(--border); }
+.port-paso.listo .port-n { background: var(--ok); color: #fff; border-color: var(--ok); }
+.port-paso.listo .port-n::after { content: '✓'; }
+.port-paso.listo .port-n { font-size: 0; }
+.port-paso.listo .port-n::after { font-size: 16px; }
+.port-fila { display: flex; gap: 8px; }
+.port-fila input { flex: 1; min-width: 0; }
+.port-form input[type="search"], .port-form input[type="text"], .port-form select {
+  width: 100%; font-size: 18px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); }
+.port-form .btn { min-height: 46px; }
+.port-opciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.port-op { font: inherit; font-size: 16px; text-align: left; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); cursor: pointer; min-height: 46px; }
+.port-op:hover, .port-op:focus-visible { border-color: var(--primary); outline: none; box-shadow: var(--shadow-sm); }
+.port-op small { color: var(--muted); }
+.port-op.ya { opacity: .75; }
+.port-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.port-tabs button { flex: 1; font: inherit; font-size: 15px; padding: 10px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); cursor: pointer; }
+.port-tabs button.on { background: var(--grad); color: #fff; border-color: transparent; font-weight: 600; }
+.port-elegido-fila { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.port-chip { font-size: 18px; font-weight: 700; padding: 8px 12px; border-radius: 10px; background: var(--grad-soft); border: 1px solid var(--border); }
+.port-alerta { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #fff7e6; border: 1px solid #f5c26b; color: #7a4b00; font-size: 14px; }
+.port-nota { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+.port-foto { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+.port-foto img { width: 120px; height: 120px; object-fit: cover; border-radius: 12px; border: 1px solid var(--border); }
+.port-msg { padding: 12px 14px; border-radius: 12px; font-size: 15px; background: var(--surface); border: 1px solid var(--border); }
+.port-msg.ok { background: #ecfdf3; border-color: #9fdcb5; color: #14532d; }
+.port-msg.err { background: #fff1f1; border-color: #f3a7aa; color: #8a1116; }
+.port-enviar { width: 100%; font-size: 18px; min-height: 56px; border-radius: 14px; }
+.port-enviar:disabled { opacity: .6; cursor: not-allowed; }
+.port-hoy { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; box-shadow: var(--shadow-sm); }
+.port-hoy h3 { margin: 0 0 10px; font-size: 16px; }
+.port-hoy h3 small { color: var(--muted); font-weight: 400; }
+.port-hoy ul { list-style: none; margin: 0; padding: 0; max-height: 70vh; overflow: auto; }
+.port-hoy li { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.port-hoy li:first-child { border-top: 0; }
+.port-hoy li.anulado { opacity: .55; }
+.port-hoy li.anulado .port-li b { text-decoration: line-through; }
+.port-hora { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 42px; }
+.port-li { flex: 1; min-width: 0; }
+.port-li small { color: var(--muted); }
+.port-vacio { color: var(--muted); justify-content: center; }
+.port-tag { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #fff7e6; color: #7a4b00; border: 1px solid #f5c26b; white-space: nowrap; }
+.port-tag.ok { background: #ecfdf3; color: #14532d; border-color: #9fdcb5; }
+.port-tag.gris { background: #f1f1f1; color: #555; border-color: #ddd; }
+.port-ctl-res { font-size: 13px; color: var(--muted); }
+table.port-ctl tr.anulado td { opacity: .6; }
+@media (max-width: 860px) {
+  .port-grid { grid-template-columns: 1fr; }
+  .port-hoy ul { max-height: none; }
+}
+@media (max-width: 520px) {
+  .port { padding: 10px; }
+  .port-paso { padding: 12px; gap: 10px; }
+  .port-fila { flex-wrap: wrap; }
+  .port-fila .btn { flex: 1 1 auto; }
+}
+
 /* ---------- 📷 QR obligatorio en cada despacho (sql/178) ---------- */
 .qrd { border-radius: 12px; padding: 10px 12px; border: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
 .qrd.pend { border: 2px dashed var(--primary); background: var(--grad-soft); }
@@ -4129,6 +4224,7 @@ tr.qrc-sel td { background: #fff1f1; }
 .qrc-foto { border: 1px solid var(--border); border-radius: 10px; padding: 0; overflow: hidden; background: var(--surface); cursor: pointer; display: flex; flex-direction: column; text-align: left; font: inherit; }
 .qrc-foto img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; background: #eee; }
 .qrc-foto span { font-size: 12px; padding: 4px 6px; color: var(--muted); }
+
 /* 📬 Correspondencia: la app de radicados dentro del ERP (pantalla de tableros, como Liquidaciones) */
 .corr-acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .corr-tabla td { vertical-align: top; }
@@ -4466,6 +4562,57 @@ button.pf-ca-falta b { font-weight: 700; color: var(--primary); }
   .pf-foto-abrir { align-self: flex-start; }
 }
 
+/* ===== 🛰️ Por qué SONAR no tomó el despacho, debajo de "PENDIENTE SONAR" (sql/216) ===== */
+.sr-motivo { display: grid; gap: 2px; justify-items: start; text-align: left; margin-top: 4px; min-width: 170px; max-width: 260px;
+  font: inherit; font-size: 12px; line-height: 1.3; color: var(--text); background: #fff8eb;
+  border: 1px solid #f3d9a4; border-left: 4px solid #d97706; border-radius: 8px; padding: 4px 8px; cursor: pointer; }
+.sr-motivo:empty { display: none; }
+.sr-motivo:hover { background: #fff1d6; }
+.sr-motivo .sr-tx { overflow-wrap: anywhere; }
+.sr-motivo .sr-meta { color: var(--muted, #6b7280); font-size: 11px; }
+
+/* ===== 🚨 Vigilante "como IA" (sql/217): tramo no recorrido, parado encendido, sin despacho, tramos de la ruta ===== */
+.vigc-tramo { display: grid; gap: 4px; font-size: 13px; line-height: 1.4; background: #fdf2f8; border: 1px solid #fbcfe8;
+  border-left: 4px solid #be185d; border-radius: 8px; padding: 8px 10px; }
+.vigc-tramo small { color: var(--muted); }
+.vigt-trazos { margin-top: 18px; }
+.vigt-trazos h4 { margin: 0 0 6px; }
+.vigt-nota { font-size: 12.5px; color: var(--muted); line-height: 1.45; margin: 4px 0 8px; }
+.vigt-trazos-grid { display: grid; grid-template-columns: minmax(200px, 300px) 1fr; gap: 12px; align-items: start; }
+.vigt-trazos-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 420px; overflow: auto; }
+.vigt-trazos-lista li { border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font-size: 12.5px; }
+.vigt-trazos-lista .btn-link.activo { text-decoration: underline; }
+.vigt-trazos-mapa { height: 420px; border-radius: 10px; border: 1px solid var(--border); }
+.vigt-tr { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 11.5px; font-weight: 600; color: #fff; margin: 2px 0; }
+.vigt-tr.nadie { background: #7c3aed; }
+.vigt-tr.varios { background: #be185d; }
+@media (max-width: 720px) {
+  .vigt-trazos-grid { grid-template-columns: 1fr; }
+  .vigt-trazos-mapa { height: 320px; }
+}
+/* 📍 sitios de la ruta y 🏁 por qué quedó incompleto (sql/219) */
+.vigc-tramo.vigc-sitio { background: #fef2f2; border-color: #fecaca; border-left-color: #b91c1c; }
+.vigc-sitio h5 { margin: 6px 0 2px; font-size: 12.5px; }
+.vigc-sitios { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 240px; overflow: auto; font-size: 12.5px; }
+.vigc-sitios li { display: flex; gap: 6px; align-items: baseline; }
+.vigc-sitios li small { color: var(--muted); }
+.vigc-sitios li.vs-no_paso b { color: #b91c1c; }
+.vigc-sitios li.vs-sin_datos { opacity: .75; }
+.vigc-sitios .vs-ic { width: 1.2em; flex: none; text-align: center; }
+.vigt-sitios-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.vigt-sitios-lista { max-height: 420px; overflow: auto; }
+.vigt-sitios-tabla { font-size: 12.5px; width: 100%; }
+.vigt-sitios-tabla th, .vigt-sitios-tabla td { padding: 5px 6px; vertical-align: top; }
+.vigt-sitios-tabla select { font-size: 12px; max-width: 118px; }
+.vigt-cl { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 600; color: #fff; background: #64748b; }
+.vigt-cl.obl { background: #b91c1c; }
+.vigt-cl.ruta { background: #b45309; }
+.vigt-cl.proh { background: #111827; }
+.vigt-cl.ab { background: #7c3aed; }
+@media (max-width: 720px) {
+  .vigt-sitios-grid { grid-template-columns: 1fr; }
+}
+
 /* ===== 🎯 Indicadores de Gestión Humana (sql/220) ===== */
 /* 🎯 es una PÁGINA (no una ventana): mientras está abierta la app se ajusta al alto de la ventana, como el mapa
    (.app.view-map), y así el título y las pestañas quedan fijos y baja solo el contenido */
@@ -4698,4 +4845,69 @@ span.ghi-rep { font-size: 11px; }
   .ghi-tabla th[scope="row"] { min-width: 140px; }
   .ghf-form { grid-template-columns: 1fr; }
   .ghi-buscar { min-width: 0; flex: 1; }
+}
+
+/* ✍️ Acuerdos de vacaciones fraccionadas (sql/225): página como 🎯 Indicadores + ventanas de ficha, cargue y texto */
+.app:has(#vaa-view:not([hidden])) { height: 100%; }
+.app:has(#vaa-view:not([hidden])) .main { overflow: hidden; }
+.vaa-filtros { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 10px; }
+.vaa-filtros input[type="search"], .vaa-filtros select { padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; background: #fff; }
+.vaa-filtros input[type="search"] { min-width: 260px; }
+.vaa-tabla-wrap { overflow: auto; }
+.vaa-tabla { table-layout: auto; min-width: 900px; }
+.vaa-tabla td { white-space: normal; vertical-align: top; }
+.vaa-bqc { display: inline-block; white-space: nowrap; font-size: 12px; background: #f0fdf4; border: 1px solid #bbf7d0; color: #14532d; border-radius: 99px; padding: 1px 8px; margin: 1px 0; }
+.vaa-vacio { max-width: 640px; margin: 30px auto; text-align: center; color: #475569; line-height: 1.5; }
+.vaa-card { max-width: 860px; }
+.vaa-ficha { padding: 12px 18px 16px; overflow: auto; max-height: 72vh; }
+.vaa-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 14px; }
+.vaa-motivo { flex: 1 1 180px; min-width: 160px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; font: inherit; }
+.vaa-bloques { display: grid; gap: 8px; margin: 6px 0 8px; }
+.vaa-bq { display: grid; grid-template-columns: 80px minmax(140px, 1fr) 120px auto; gap: 6px 10px; align-items: end; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; background: #fcfcfd; }
+.vaa-bq label { font-size: 12.5px; color: #475569; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.vaa-bq input { padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; font: inherit; min-width: 0; }
+.vaa-bq-n { align-self: center; font-size: 13px; }
+.vaa-calc { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); min-height: 0; }
+.vaa-calc.ok { color: #14532d; }
+.vaa-calc.mal { color: #b91c1c; }
+.vaa-faltan { margin-top: 8px; padding: 8px 11px; border-radius: 9px; background: #fff1f1; border: 1px solid #fecaca; color: #991b1b; font-size: 13px; }
+.vaa-alertas { margin-top: 8px; padding: 8px 11px; border-radius: 9px; background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; font-size: 13px; line-height: 1.45; }
+.vaa-nota { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: #475569; margin-top: 12px; }
+.vaa-nota input { padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; font: inherit; }
+.vaa-sol { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #f0fdf4; border: 1px solid #bbf7d0; font-size: 13.5px; line-height: 1.5; }
+.vaa-hist { margin-top: 12px; font-size: 13px; }
+.vaa-hist summary { cursor: pointer; font-weight: 600; color: #475569; }
+.vaa-hist ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.6; }
+.vaa-errs { margin: 6px 0 0; padding-left: 18px; color: #b91c1c; font-size: 13px; }
+/* 227: la aprobación del afiliado (ficha de GH) y sus acuerdos en «🏖️ Vacaciones de mis conductores» */
+.vaa-afi { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #eff6ff; border: 1px solid #bfdbfe; font-size: 13.5px; }
+.vaa-afi .pqr-h { margin-top: 0; }
+.vaa-afi-g { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 6px 14px; margin: 4px 0 6px; }
+.vaa-afi-g span { display: block; font-size: 11.5px; color: #64748b; }
+.vaa-afi-acc { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-top: 8px; padding-top: 8px; border-top: 1px dashed #bfdbfe; }
+.vaa-afi-acc label { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; }
+.vaa-afi-acc input[type="date"], .vaa-afi-nota { padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; font: inherit; }
+.vaa-afi-nota { flex: 1 1 200px; min-width: 160px; }
+.vac-acu-afi { margin: 0 0 14px; padding: 10px 12px; border: 1px solid #bfdbfe; border-radius: 12px; background: #f8fbff; }
+.vac-acu-afi .pqr-h { margin-top: 0; }
+.vac-acu-card { border: 1px solid var(--border); border-radius: 10px; background: #fff; padding: 9px 11px; margin: 8px 0; font-size: 13.5px; }
+.vac-acu-bl { margin: 6px 0; padding-left: 18px; line-height: 1.55; }
+.vac-acu-acc { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.vac-acu-acc input { flex: 1 1 200px; min-width: 160px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; font: inherit; }
+.vac-acu-hist { margin-top: 6px; font-size: 13px; }
+.vac-acu-hist summary { cursor: pointer; font-weight: 600; color: #475569; }
+.vac-acu-hist ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.7; }
+.vaa-texto label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: #475569; margin-bottom: 10px; }
+.vaa-texto input, .vaa-texto textarea { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 14px; resize: vertical; }
+.vac-acu { border: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; }
+/* las tablas pst alinean a la derecha (son de números); aquí casi todo es texto */
+.vaa-tabla td:not(:first-child), .vaa-tabla th:not(:first-child) { text-align: left; }
+.vaa-bq [data-quitar] { color: #64748b; background: #fff; border: 1px solid var(--border); border-radius: 8px; width: 34px; height: 34px; }
+.vaa-bq [data-quitar]:hover { color: #b91c1c; border-color: #fecaca; }
+@media (max-width: 760px) {
+  .vaa-filtros input[type="search"] { min-width: 0; flex: 1 1 100%; }
+  .vaa-bq { grid-template-columns: 1fr 1fr; }
+  .vaa-bq-n { grid-column: 1; grid-row: 1; }
+  .vaa-bq [data-quitar] { grid-column: 2; justify-self: end; grid-row: 1; }
+  .vaa-vista .ghi-top .btn { padding: 6px 10px; font-size: 13px; }
 }

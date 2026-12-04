@@ -75,6 +75,10 @@ function isAfiliado() { return CTX?.rol === 'afiliado'; }
 // GESTIÓN HUMANA (sql/78): rol aparte que SOLO ve 👥 Talento humano (perfil sociodemográfico,
 // estadísticas, actualizaciones de datos y aspirantes a conductor). Nada de la operación.
 function isGestionHumana() { return CTX?.rol === 'gestion_humana'; }
+// VIGILANTE (portería, sql/176): registra en el patio qué conductor sale en qué carro y con eso abre el
+// Resumen. Solo ve 🚪 Portería; en la base no lee ninguna tabla directo (sql/177), todo va por funciones.
+function isVigilante() { return CTX?.rol === 'vigilante'; }
+function puedePorteria() { return isVigilante() || isAdmin(); }
 // Quién maneja Talento humano: el administrador y Gestión Humana (= es_talento_humano() en la base).
 function isTalentoHumano() { return isAdmin() || isGestionHumana(); }
 // Área de OPERACIONES: cuentas de rol despachador cuyo correo contiene 'operaciones' o
@@ -222,6 +226,7 @@ function visibleTablesBase() {
   // Gestión Humana: las dos tablas del módulo + Seguridad vial completa — siniestros y la
   // conducción que mide el GPS (sql/85), porque de ahí salen las alertas a los conductores.
   if (isGestionHumana()) return ['perfilsociodemografico', 'perfil_vinculaciones', 'siniestros', 'eventos_bus'];
+  if (isVigilante()) return [];   // solo la pantalla de Portería
   // Afiliado: ve TODAS las tablas de despacho en VIVO y SOLO LECTURA — la vista general
   // "Despachos" + las tablas de puesto con datos (RLS ahora le muestra todos los vehículos,
   // no solo los suyos). Mapa y Pasajeros se agregan aparte como acciones del menú.
@@ -607,7 +612,9 @@ async function showApp(user) {
   buildSidebar();
   current = null;
   // Afiliado no tiene tablas: aterriza directo en el MAPA (su vista principal).
-  if (isAfiliado()) showMapView();
+  // Vigilante: directo a 🚪 Portería, su única pantalla.
+  if (isVigilante()) openPorteria();
+  else if (isAfiliado()) showMapView();
   else selectTable(visibleTables()[0] || 'despachos');
   updateNet();
   processQueue();
@@ -615,7 +622,7 @@ async function showApp(user) {
   // El aviso de ✨ Novedades va DESPUÉS de refrescarAlertasDocs: de ahí sale si esta cuenta ve
   // permisos (PERM_OK), y sin eso la lista saldría incompleta.
   // Los avisos de obligatoria respuesta van PRIMERO: son instrucciones, no información.
-  revisarAvisos().then(() => {
+  if (!isVigilante()) revisarAvisos().then(() => {   // al vigilante no le aplican (documentos, novedades del despacho)
     refrescarAlertasDocs().then(avisarAlEntrar, avisarAlEntrar); // pase lo que pase, sale un aviso: 🧭 recorrido o ✨ novedades
     avisarNovedadDesbloqueos(); // novedad v239: cómo desbloquear un móvil con documento vencido
   });
@@ -657,6 +664,8 @@ $('logout-btn').addEventListener('click', async () => {
 // ---------- navegación ----------
 function buildSidebar() {
   const nav = $('sidebar'); nav.innerHTML = '';
+  // Vigilante: una sola pantalla
+  if (isVigilante()) { addNavAction(nav, '🚪', 'Portería', openPorteria, 'nav-porteria'); return; }
   const vis = visibleTables();
   // Tablas de configuración/catálogo van DENTRO de submenús (no sueltas arriba)
   const TBL_GROUP = {
@@ -689,6 +698,9 @@ function buildSidebar() {
   }
   // 🚨 Vigilante de ruta (sql/172). Solo administración (sql/173); para abrirlo a auditores ver sql/173.
   if (isAdmin()) addNavAction(gOp, '🚨', 'Vigilante de ruta', openVigilante, 'nav-vigilante');
+  // 🚪 Portería (sql/176): en local solo administración; el vigilante la tiene como única pantalla.
+  if (isAdmin()) addNavAction(gOp, '🚪', 'Portería (vigilante)', openPorteria, 'nav-porteria');
+  if (isAdmin()) addNavAction(gOp, '📋', 'Control de portería', openPorteriaControl, 'nav-porteria-control');
   // 📷 QR obligatorio en cada despacho (sql/178): administración ve todas las rutas; el auditor, las suyas (sql/181).
   if (isAdmin() || isAuditor()) addNavAction(gOp, '📷', 'QR, fotos y carnets', openQrControl, 'nav-qr-control');
   if (isAdmin() || isAuditor() || isDespachador()) addNavAction(gOp, '🚏', 'Despachos en vivo lineal', openDespachosLineal, 'nav-lineal');
@@ -842,9 +854,11 @@ function buildSidebar() {
     if (PERM_OK) addNavAction(gTh, '📝', `Permisos y licencias${PERM_MIOS ? ` <span class="nav-badge">${PERM_MIOS}</span>` : ''}`, openPermisos, 'nav-permisos');
     // 🏖️ Vacaciones: Gestión Humana, Gerencia y Nómina; el aviso es lo que le falta hacer a QUIEN mira
     if (VAC_OK && !VAC_AFI) addNavAction(gTh, '🏖️', `Vacaciones${VAC_MIOS ? ` <span class="nav-badge">${VAC_MIOS}</span>` : ''}`, openVacaciones, 'nav-vacaciones');
+    // ✍️ Acuerdos de vacaciones fraccionadas (sql/225): el aviso son los "no" por reprogramar y los aceptados sin solicitudes
+    if (VAA_OK) addNavAction(gTh, '✍️', `Acuerdos de vacaciones${VAA_N ? ` <span class="nav-badge">${VAA_N}</span>` : ''}`, () => openAcuerdos(), 'nav-vaa');
   }
   // El afiliado aprueba las vacaciones de los conductores de sus carros (sql/169).
-  if (VAC_AFI) addNavAction(nav, '🏖️', `Vacaciones de mis conductores${VAC_MIOS ? ` <span class="nav-badge">${VAC_MIOS}</span>` : ''}`, openVacaciones, 'nav-vacaciones');
+  if (VAC_AFI) addNavAction(nav, '🏖️', `Vacaciones de mis conductores${VAC_MIOS + VAC_ACU_AFI ? ` <span class="nav-badge">${VAC_MIOS + VAC_ACU_AFI}</span>` : ''}`, openVacaciones, 'nav-vacaciones');
 
   // 📬 Correspondencia: la app de radicados (misma base) dentro del ERP. Solo administración.
   if (isAdmin()) {
@@ -2781,14 +2795,35 @@ function capaMapaBase(map) {
 // (6 min). Aquí se INVESTIGA (el mapa con la evidencia, el trazo y el recorrido real de SONAR), se
 // AUDITA (confirmado, justificado o falsa alarma) y se GESTIONA (la medida). Al confirmar, la base
 // marca el despacho de ese viaje (abandono de ruta, pérdida deliberada de tiempo o novedad ADELANTADO).
-const VIG_TIPOS = { ADELANTAMIENTO: ['🔀', 'Adelantamiento'], APAGADO: ['🔌', 'Apagado en ruta'], FUERA_RUTA: ['🧭', 'Fuera de ruta'] };
+const VIG_TIPOS = { ADELANTAMIENTO: ['🔀', 'Adelantamiento'], APAGADO: ['🔌', 'Apagado en ruta'], FUERA_RUTA: ['🧭', 'Fuera de ruta'],
+  // sql/217 (vigilante "como IA", 28/11/2026): lo que el vigilante no veía
+  TRAMO_NO_RECORRIDO: ['✂️', 'Tramo no recorrido'], PARADO: ['⏸️', 'Parado encendido'], SIN_DESPACHO: ['🚫', 'Sin despacho'],
+  // sql/219: sitios de la ruta (geocercas de SONAR) y el porqué de cada incompleto
+  SITIO_SALTADO: ['📍', 'Sitio saltado'], INCOMPLETO: ['🏁', 'Viaje incompleto'] };
 const VIG_CAUSAS = {
   ATRAS_ADELANTO: 'El de adelante iba normal: el de atrás se lo adelantó',
   ADELANTE_APAGADO: 'El de adelante estaba apagado: ¿se varó?',
   ADELANTE_FUERA_RUTA: 'El de adelante se salió de la ruta',
   ADELANTE_SIN_GPS: 'El de adelante no tenía señal de GPS',
   ADELANTE_SIN_AVANCE: 'El de adelante seguía en la salida',
+  POCOS_LO_SALTAN: 'Casi todos los buses de la ruta sí pasan por ahí: este se lo saltó',
+  VARIOS_LO_SALTAN: 'Varios buses de la ruta también se saltan ese tramo: revisar la ruta, no solo este bus',
+  SONAR_RECHAZA: 'SONAR le rechazó despachos hoy',
+  // sql/219
+  SITIO_OBLIGATORIO: 'Operaciones marcó ese sitio como obligatorio: no pasar es abandono de ruta',
+  SITIO_PROHIBIDO: 'Entró a un sitio que operaciones marcó como prohibido',
+  NO_LLEGO: 'No llegó al final de la ruta',
+  SE_DEVOLVIO: 'Se devolvió sin llegar a la punta de la ruta',
+  SE_SALTO: 'Se saltó una parte de la ruta y siguió',
+  NO_HIZO: 'No anduvo por la ruta',
 };
+// Lo que el vigilante revisó al terminar el viaje (✂️ tramo, 📍 sitio, 🏁 incompleto): viene en la lista (c.tramo) o en la
+// evidencia del caso.
+const VIG_AL_TERMINAR = ['TRAMO_NO_RECORRIDO', 'SITIO_SALTADO', 'INCOMPLETO'];
+const vigTramo = (c) => c.tramo || (VIG_AL_TERMINAR.includes(c.tipo) ? (c.evidencia || [])[0] : null) || {};
+const vigNombres = (l) => { const a = (l || []).map((x) => (typeof x === 'string' ? x : x.n)).filter(Boolean);
+  return a.length <= 1 ? (a[0] || '') : a.length <= 4 ? `${a.slice(0, -1).join(', ')} y ${a[a.length - 1]}` : `${a[0]}, ${a[1]} … ${a[a.length - 1]}`; };
+const vigDirCorta = (s) => String(s || '').split(',').slice(0, 2).join(',');
 const VIG_DECISION = { CONFIRMADO: ['✅', 'Confirmado', 'chip-red'], JUSTIFICADO: ['🟦', 'Justificado', 'chip-gray'], FALSA_ALARMA: ['⚪', 'Falsa alarma', 'chip-gray'] };
 const VIG_MEDIDAS = ['Llamado de atención verbal', 'Llamado de atención por escrito', 'Citación a descargos', 'Capacitación', 'Ninguna', 'Otra'];
 const VIG_VISTAS = [['curso', '🔴 En curso'], ['auditar', '📝 Por auditar'], ['auditados', '✅ Auditados'], ['todo', 'Todos']];
@@ -2810,6 +2845,32 @@ function vigFrase(c) {
   }
   if (c.tipo === 'APAGADO') {
     return `El <b>${esc(c.movil)}</b> estuvo con el motor apagado ${esc(vigMin(c.minutos))} en el punto ${esc(vigPunto(c.punto_desde, c.par_total))}, con el viaje abierto.`;
+  }
+  if (c.tipo === 'PARADO') {
+    return `El <b>${esc(c.movil)}</b> estuvo quieto con el motor <b>encendido</b> ${esc(vigMin(c.minutos))} en el punto ${esc(vigPunto(c.punto_desde, c.par_total))}, a mitad del viaje.`;
+  }
+  if (c.tipo === 'TRAMO_NO_RECORRIDO') {
+    const t = vigTramo(c);
+    return `El <b>${esc(c.movil)}</b> (salió ${esc(c.sale || '—')}) <b>no pasó por ${esc(c.max_dist)} m</b> de su ruta`
+      + `${t.dir ? `: ${esc(vigDirCorta(t.dir))}` : ''}${t.hora ? `, cerca de las ${esc(t.hora)}` : ''}.`
+      + `${t.otros_pct != null ? ` El ${esc(t.otros_pct)} % de los demás viajes de la ruta sí pasa por ahí.` : ''}`
+      + `${t.estado_sonar ? ` SONAR lo dio por <b>${esc(String(t.estado_sonar).toLowerCase())}</b>.` : ''}`;
+  }
+  if (c.tipo === 'SIN_DESPACHO') {
+    return `El <b>${esc(c.movil)}</b> anduvo ${esc(vigMin(c.minutos))} por la ruta ${esc(c.kmz || c.ruta || '—')} con el motor encendido`
+      + ` y abriendo puertas, <b>sin viaje abierto en SONAR</b>.`;
+  }
+  if (c.tipo === 'SITIO_SALTADO') {
+    const t = vigTramo(c), s = t.saltados || [], p = t.prohibidos || [];
+    return `El <b>${esc(c.movil)}</b> (salió ${esc(c.sale || '—')})`
+      + (s.length ? ` <b>no pasó por ${esc(vigNombres(s))}</b>${s.length === 1 ? ` (pasó a ${esc(s[0].m)} m)` : ''}.`
+        + `${s[0]?.pct != null ? ` El ${esc(s[0].pct)} % de los viajes de la ruta sí pasa por ahí.` : ''}` : '')
+      + (p.length ? ` Entró a <b>${esc(vigNombres(p))}</b>, que operaciones marcó como prohibido.` : '')
+      + `${t.estado_sonar ? ` SONAR lo dio por <b>${esc(String(t.estado_sonar).toLowerCase())}</b>.` : ''}`;
+  }
+  if (c.tipo === 'INCOMPLETO') {
+    const t = vigTramo(c);
+    return `El <b>${esc(c.movil)}</b> (salió ${esc(c.sale || '—')}) quedó <b>incompleto en SONAR</b>: ${esc(t.texto || VIG_CAUSAS[c.causa] || '')}`;
   }
   return `El <b>${esc(c.movil)}</b> anduvo hasta <b>${esc(c.max_dist)} m</b> fuera del trazo autorizado durante ${esc(vigMin(c.minutos))}.`;
 }
@@ -2879,7 +2940,8 @@ async function vigCargar() {
   const m = vigModal(), body = m.querySelector('.vig-body');
   body.innerHTML = '<div class="loading">Cargando…</div>';
   try {
-    const { data, error } = await sb.rpc('vigilancia_listar', { p_desde: _vig.desde, p_hasta: _vig.hasta });
+    // p_nuevos: los tipos de sql/217 (la versión publicada no los pide: no los conoce)
+    const { data, error } = await sb.rpc('vigilancia_listar', { p_desde: _vig.desde, p_hasta: _vig.hasta, p_nuevos: true });
     if (error) throw error;
     if (!data?.ok) throw new Error(data?.error || 'no se pudo');
     _vig.casos = data.casos || [];
@@ -2908,7 +2970,15 @@ function vigPintar() {
   const m = vigModal(), body = m.querySelector('.vig-body');
   vigQuitarMapas();
   m.querySelector('[data-modo]').textContent = _vig.modo === 'tablero' ? '📋 Lista de casos' : '📊 Tablero';
-  if (_vig.modo === 'tablero') { body.innerHTML = vigTableroHtml(vigFiltrados(true)); return; }
+  if (_vig.modo === 'tablero') {
+    body.innerHTML = vigTableroHtml(vigFiltrados(true))
+      + '<div class="vigt-trazos" data-trazos><div class="loading">Revisando los tramos de las rutas…</div></div>'
+      + '<div class="vigt-trazos vigt-sitios" data-sitios-ruta><div class="loading">Revisando los sitios de las rutas…</div></div>';
+    vigTrazosCargar();
+    _vig.sitiosRutas = null;
+    vigSitiosCargar(_vig.sitiosKmz);
+    return;
+  }
   const base = vigFiltrados();
   const lista = base.filter((c) => vigEnVista(c, _vig.vista));
   const n = (f) => base.filter(f).length;
@@ -2939,8 +3009,14 @@ function vigPintar() {
       </button>`).join('')}</div>`
     : `<div class="cump-empty">${_vig.casos.length ? 'No hay casos en esta vista.' : 'No hay casos en estas fechas. El vigilante revisa cada 2 minutos los buses en viaje.'}</div>`}
     <div class="vig-pie">Revisa cada 2 minutos los buses en viaje. Abre un caso cuando el de atrás va más adelante que el de adelante
-      4 minutos seguidos, cuando el motor está apagado 10 minutos en mitad del recorrido, o cuando el bus va a más de 300 m del trazo KMZ
-      6 minutos seguidos. Las rutas sin trazo cargado (hoy 133ii, 193i y 193ii) no se revisan por distancia.</div>`;
+      4 minutos seguidos, cuando el motor está apagado 10 minutos en mitad del recorrido, cuando está quieto con el motor encendido
+      5 minutos a mitad del viaje, o cuando el bus va a más de 300 m del trazo KMZ 6 minutos seguidos. También avisa del bus que anda
+      por una ruta, abriendo puertas, sin viaje abierto en SONAR (15 min). Y al terminar cada viaje revisa con el GPS de SONAR por qué
+      cuadras de la ruta pasó: si se saltó un tramo que los demás buses sí hacen, abre un caso de tramo no recorrido; si no pasó por
+      un sitio obligatorio de la ruta (una geocerca de SONAR, como el CES de la 136), uno de sitio saltado; y a cada viaje que SONAR
+      dio por incompleto le dice por qué: si no llegó al final, se devolvió, se saltó una parte o no anduvo por la ruta (caso 🏁), o
+      si por GPS hizo todo y lo incompleto es de SONAR (sale en la fila del despacho).
+      Las rutas sin trazo cargado (hoy 133ii, 193i y 193ii) no se revisan por distancia.</div>`;
 }
 
 // ---- El caso: investigar (mapa y evidencia), auditar y gestionar ----
@@ -2980,7 +3056,8 @@ async function openVigCaso(id) {
   if (turno !== _vig.turnoCaso) return;
   const c = d.caso; _vig.caso = d;
   const ev = c.evidencia || [];
-  const adel = c.tipo === 'ADELANTAMIENTO';
+  const adel = c.tipo === 'ADELANTAMIENTO', tramo = c.tipo === 'TRAMO_NO_RECORRIDO', sinDesp = c.tipo === 'SIN_DESPACHO';
+  const sitio = c.tipo === 'SITIO_SALTADO', inc = c.tipo === 'INCOMPLETO', alTerminar = VIG_AL_TERMINAR.includes(c.tipo);
   m.querySelector('[data-tit]').textContent = `${VIG_TIPOS[c.tipo][0]} ${VIG_TIPOS[c.tipo][1]} · bus ${c.movil} · ruta ${c.ruta || '—'}`;
   const resumen = { ...c, sale: c.sale, sale_rel: c.sale_rel, minutos: Math.round((new Date(c.hasta || c.visto_en) - new Date(c.desde)) / 60000) };
   const desp = (l, quien) => (l || []).length
@@ -2992,10 +3069,12 @@ async function openVigCaso(id) {
       ${c.causa ? `<div class="vig-causa">Causa probable: ${esc(VIG_CAUSAS[c.causa] || c.causa)}${(c.causas || []).length > 1
     ? ` <small>(mientras duró también se vio: ${esc(c.causas.filter((x) => x !== c.causa).map((x) => VIG_CAUSAS[x] || x).join('; '))})</small>` : ''}</div>` : ''}
       <div class="vigc-meta">Del ${esc(c.desde_h)} al ${esc(c.hasta_h)} · ${esc(String(c.fecha).split('-').reverse().join('/'))}
-        · ${c.estado === 'ABIERTO' ? '🔴 sigue pasando' : 'terminó'} · ${ev.length} lectura(s) cada 2 min${c.kmz ? ` · trazo ${esc(c.kmz)}` : ' · <b>la ruta no tiene trazo KMZ</b>'}</div>
+        · ${c.estado === 'ABIERTO' ? '🔴 sigue pasando' : 'terminó'} · ${alTerminar ? 'revisado al terminar el viaje con el GPS de SONAR' : `${ev.length} lectura(s) cada 2 min`}${c.kmz ? ` · trazo ${esc(c.kmz)}` : ' · <b>la ruta no tiene trazo KMZ</b>'}</div>
     </div>
-    ${vigFinalHtml(c, d)}
-    <div class="vigc-donde cargando" data-donde>📍 Buscando en el GPS de SONAR ${adel ? 'dónde lo pasó' : c.tipo === 'FUERA_RUTA' ? 'dónde se salió de la ruta' : 'dónde se quedó apagado'}…</div>
+    ${sinDesp ? vigSinDespachoHtml(c) : vigFinalHtml(c, d)}
+    <div class="vigc-donde cargando" data-donde>📍 Buscando en el GPS de SONAR ${adel ? 'dónde lo pasó' : c.tipo === 'FUERA_RUTA' ? 'dónde se salió de la ruta'
+    : tramo ? 'por dónde fue en vez de ese tramo' : sitio ? 'por dónde fue en vez de ese sitio' : inc ? 'por dónde anduvo en el viaje'
+      : sinDesp ? 'por dónde anduvo sin viaje' : 'dónde se quedó quieto'}…</div>
     <div class="vigc-grid">
       <div>
         <div class="vigc-mapa" id="vigc-mapa"></div>
@@ -3006,16 +3085,20 @@ async function openVigCaso(id) {
         <span class="pst-nota" data-sonar-msg></span>
       </div>
       <div class="vigc-ev">
-        <table class="pp-tabla"><thead><tr><th>Hora</th><th>Punto</th><th>Vel.</th><th>Motor</th><th>Trazo</th>
+        ${tramo ? vigTramoHtml(c) : sitio || inc ? vigSitiosHtml(c) : sinDesp ? `<table class="pp-tabla"><thead><tr><th>Hora</th><th>Vel.</th><th>Motor</th><th>Último evento</th><th>Trazo</th></tr></thead>
+          <tbody>${ev.map((x) => `<tr><td>${esc(x.t)}</td><td>${x.vel ?? ''}</td><td>${esc(x.motor || '')}</td>
+            <td>${x.puerta ? '🚪 ' : ''}${esc(x.evento || '')}</td><td>${x.dist == null ? '—' : esc(x.dist) + ' m'}</td></tr>`).join('')}</tbody></table>`
+    : `<table class="pp-tabla"><thead><tr><th>Hora</th><th>Punto</th><th>Vel.</th><th>Motor</th><th>Trazo</th>
           ${adel ? '<th>El de adel.</th><th>Su motor</th>' : '<th>Atraso</th>'}</tr></thead>
           <tbody>${ev.map((x) => `<tr><td>${esc(x.t)}</td><td>${esc(vigPunto(x.idx))}${x.parada ? `<small>${esc(x.parada)}</small>` : ''}</td>
             <td>${x.vel ?? ''}</td><td>${x.motor === 'Apagado' ? '🔌 Apagado' : esc(x.motor || '')}</td><td>${x.dist == null ? '—' : esc(x.dist) + ' m'}</td>
             ${adel ? `<td>${esc(vigPunto(x.r_idx))}</td><td>${x.r_motor === 'Apagado' ? '🔌 Apagado' : esc(x.r_motor || '')}</td>`
-    : `<td>${x.atraso == null ? '' : esc(x.atraso) + ' min'}</td>`}</tr>`).join('')}</tbody></table>
+    : `<td>${x.atraso == null ? '' : esc(x.atraso) + ' min'}</td>`}</tr>`).join('')}</tbody></table>`}
       </div>
     </div>
     <div class="vigc-grafica" data-grafica hidden></div>
-    <div class="vigc-desp">🧾 ${desp(d.despachos, adel ? `Viaje del de atrás (${esc(c.movil)})` : 'Este viaje')}
+    <div class="vigc-desp">🧾 ${sinDesp ? 'No hay viaje en SONAR que marcar: al confirmar queda el caso para la gestión con el conductor y el despachador.'
+    : desp(d.despachos, adel ? `Viaje del de atrás (${esc(c.movil)})` : 'Este viaje')}
       ${adel ? `<br>🧾 ${desp(d.despachos_rel, `Viaje del de adelante (${esc(c.movil_rel)})`)}` : ''}</div>
     <div class="vigc-form">
       <h4>📝 Auditoría</h4>
@@ -3051,6 +3134,57 @@ function vigFinalHtml(c, d) {
     : s?.txt ? `<br>⚠️ ${esc(s.txt)}.` : ''}</div>`;
 }
 
+// ✂️ TRAMO_NO_RECORRIDO (sql/217): qué tramo, cuánto, y contra qué se comparó.
+function vigTramoHtml(c) {
+  const t = vigTramo(c);
+  const km = t.ruta_largo_m ? ` (de ${(t.ruta_largo_m / 1000).toFixed(1).replace('.', ',')} km que tiene la ruta)` : '';
+  return `<div class="vigc-tramo">
+    <div class="vd-tit">✂️ No pasó por ${esc(c.max_dist)} m de la ruta${km}</div>
+    <div>📍 ${esc(t.dir || 'sin dirección en SONAR')}${t.hora ? ` · cerca de las ${esc(t.hora)}` : ''}${t.cerca_m != null ? ` (ahí el bus iba a ${esc(t.cerca_m)} m del tramo)` : ''}.</div>
+    <div>👥 El <b>${esc(t.otros_pct ?? '—')} %</b> de ${esc(t.viajes_comparados ?? '—')} viajes de la ruta en los últimos 14 días sí pasa por ahí.
+      ${c.causa ? `<small>${esc(VIG_CAUSAS[c.causa] || c.causa)}.</small>` : ''}</div>
+    <div>Este viaje pasó por el <b>${esc(t.cob_pct ?? '—')} %</b> de las cuadras de la ruta. SONAR lo dio por <b>${esc(String(t.estado_sonar || '—').toLowerCase())}</b>.</div>
+    <small>Cómo se mide: el trazo autorizado se parte en cuadras de 100 m y, con el GPS de SONAR del viaje, se marca por cuáles pasó
+      el bus a 70 m o menos. Un tramo de 400 m o más sin pasar, con el GPS reportando normal, se compara con lo que hacen los demás buses.</small>
+  </div>`;
+}
+// 📍 SITIO_SALTADO y 🏁 INCOMPLETO (sql/219): los sitios de la ruta (geocercas de SONAR) en orden, por cuáles pasó y el porqué.
+const VIG_SITIO_EST = { OK: ['✅', 'pasó'], NO_PASO: ['❌', 'no pasó'], SIN_DATOS: ['❔', 'el GPS no reportó ahí'] };
+function vigSitiosHtml(c) {
+  const t = vigTramo(c), sit = t.sitios || [], salt = t.saltados || [];
+  // (en el incompleto el porqué completo ya va arriba, en la frase del caso: aquí solo el título)
+  const cab = c.tipo === 'INCOMPLETO'
+    ? `<div class="vd-tit">🏁 ${esc(VIG_CAUSAS[c.causa] || 'Viaje incompleto')}</div>`
+    : `<div class="vd-tit">📍 No pasó por ${esc(vigNombres(salt) || 'un sitio de la ruta')}</div>
+       ${salt.map((s) => `<div>· <b>${esc(s.n)}</b>: pasó a <b>${esc(s.m)} m</b> (los buses que sí van pasan casi encima)${s.dir ? `; lo más cerca fue por ${esc(vigDirCorta(s.dir))}` : ''}${s.hora ? ` a las ${esc(s.hora)}` : ''}.
+         ${s.manual ? 'Operaciones lo marcó como <b>obligatorio</b>.' : `Lo hace el <b>${esc(s.pct)} %</b> de ${esc(s.viajes)} viajes de la ruta en los últimos 14 días.`}</div>`).join('')}
+       ${(t.prohibidos || []).length ? `<div>⛔ Entró a <b>${esc(vigNombres(t.prohibidos))}</b>, que operaciones marcó como prohibido.</div>` : ''}`;
+  const lista = sit.length
+    ? `<ol class="vigc-sitios">${sit.map((s) => { const e = VIG_SITIO_EST[s.estado] || ['·', s.estado];
+      return `<li class="vs-${esc(String(s.estado).toLowerCase())}"><span class="vs-ic">${e[0]}</span><span><b>${esc(s.n)}</b>
+        <small>${esc(e[1])}${s.estado === 'NO_PASO' ? ` (a ${esc(s.m)} m)` : s.estado === 'OK' && s.hora ? ` ${esc(s.hora)}` : ''} · lo hace el ${esc(s.pct)} %${s.manual ? ' · obligatorio (operaciones)' : s.obl ? ' · obligatorio' : ''}</small></span></li>`; }).join('')}</ol>`
+    : '<small>Todavía no hay viajes suficientes de la ruta para tener sus sitios (hacen falta 8 completos en 14 días).</small>';
+  const ab = t.abandono_sonar || [];
+  return `<div class="vigc-tramo vigc-sitio">
+    ${cab}
+    <div>Este viaje pasó por el <b>${esc(t.cob_pct ?? '—')} %</b> de las cuadras de la ruta${t.fin_ruta ? ` y llegó al final a las ${esc(t.fin_ruta)}` : ''}.
+      SONAR lo dio por <b>${esc(String(t.estado_sonar || '—').toLowerCase())}</b>${ab.length && c.tipo === 'SITIO_SALTADO' ? ` y marcó «Abandono de ruta» ${ab.length > 1 ? `${ab.length} veces, la primera` : ''} a las ${esc(ab[0].hora)}${ab[0].dir ? ` en ${esc(vigDirCorta(ab[0].dir))}` : ''}` : ''}.</div>
+    <h5>Sitios de la ruta, en orden</h5>${lista}
+    <small>Cómo se mide: los sitios son las geocercas de SONAR por las que pasan casi todos los viajes completos de la ruta (14 días).
+      Un sitio no se pasó si el bus no entró a la geocerca y pasó a más de 100 m (los que entran pasan a menos de 15 m). Si justo
+      ahí el GPS dejó de reportar, no se acusa.</small>
+  </div>`;
+}
+// 🚫 SIN_DESPACHO (sql/217): el aviso de arriba (en vez de "cómo terminó en SONAR", que aquí no hay viaje).
+function vigSinDespachoHtml(c) {
+  const ev = c.evidencia || [], ult = ev[ev.length - 1] || {};
+  const puertas = ev.filter((x) => x.puerta).length;
+  return `<div class="vigc-final">🚫 <b>Sin viaje abierto en SONAR</b> mientras andaba por la ruta ${esc(c.kmz || '—')}:
+    ${ev.length} lectura(s) cada 2 min, ${puertas} con puertas abriéndose o cerrándose.
+    ${ult.rechazos ? `<br>⚠️ <b>SONAR le rechazó ${esc(ult.rechazos)} despacho(s) hoy</b>${ult.rechazo ? `: «${esc(ult.rechazo)}»` : ''}: no es que no lo despacharan, es que SONAR no lo aceptó.`
+    : '<br>No hay despachos rechazados por SONAR hoy para este bus: puede estar trabajando sin despachar.'}</div>`;
+}
+
 // Qué va a marcar en el despacho, según la decisión (lo mismo que hace vigilancia_auditar).
 function vigFormPintar() {
   const m = vigCasoModal(), c = _vig.caso?.caso; if (!c) return;
@@ -3058,9 +3192,10 @@ function vigFormPintar() {
   const resp = m.querySelector('[data-resp]');
   resp.hidden = !(dec === 'CONFIRMADO' && c.tipo === 'ADELANTAMIENTO');
   const txt = dec !== 'CONFIRMADO' ? (dec ? 'No se marca nada en los despachos.' : '')
-    : c.tipo === 'FUERA_RUTA' ? 'Al confirmar se marca <b>¿Abandono de ruta? = Sí</b> en el despacho de este viaje.'
-      : c.tipo === 'APAGADO' ? 'Al confirmar se marca <b>¿Pérdida deliberada de tiempo? = Sí</b> en el despacho de este viaje.'
-        : 'Al confirmar: si fue el de adelante, <b>pérdida deliberada de tiempo</b> en su despacho; si fue el de atrás, la novedad <b>ADELANTADO</b> en el suyo (si no tenía otra).';
+    : ['FUERA_RUTA', 'TRAMO_NO_RECORRIDO', 'SITIO_SALTADO', 'INCOMPLETO'].includes(c.tipo) ? 'Al confirmar se marca <b>¿Abandono de ruta? = Sí</b> en el despacho de este viaje.'
+      : ['APAGADO', 'PARADO'].includes(c.tipo) ? 'Al confirmar se marca <b>¿Pérdida deliberada de tiempo? = Sí</b> en el despacho de este viaje.'
+        : c.tipo === 'SIN_DESPACHO' ? 'Al confirmar no se marca ningún despacho (no hay viaje): queda el caso auditado.'
+          : 'Al confirmar: si fue el de adelante, <b>pérdida deliberada de tiempo</b> en su despacho; si fue el de atrás, la novedad <b>ADELANTADO</b> en el suyo (si no tenía otra).';
   m.querySelector('[data-marca]').innerHTML = txt;
 }
 
@@ -3115,6 +3250,50 @@ async function vigMapa(c) {
   const ev = (c.evidencia || []);
   // las lecturas cada 2 min van en su propia capa: cuando llega el recorrido real de SONAR se quitan (lo dice mejor)
   _vig.capaEv = L.layerGroup().addTo(map); _vig.capaAn = null;
+  // ✂️ tramo no recorrido: el pedazo de la ruta por donde no pasó (se queda aunque llegue el recorrido real)
+  if (c.tipo === 'TRAMO_NO_RECORRIDO') {
+    const t = vigTramo(c), lin = (t.linea || []).filter((p) => Array.isArray(p) && p.length === 2);
+    if (lin.length > 1) L.polyline(lin, { color: '#be185d', weight: 10, opacity: 0.7 }).bindTooltip(`Por aquí no pasó · ${c.max_dist} m`, { sticky: true }).addTo(_vig.capaEv);
+    if (t.lat != null && t.lng != null) vigPin(t.lat, t.lng, '✂️', `No pasó · ${c.max_dist} m`, 'rojo').addTo(_vig.capaEv);
+    try {
+      const pts = lin.length ? lin : (t.lat != null ? [[t.lat, t.lng]] : []);
+      if (pts.length > 1) map.fitBounds(L.latLngBounds(pts).pad(1.5), { animate: false }); else if (pts.length) map.setView(pts[0], 16, { animate: false });
+    } catch (_) { /* sin puntos */ }
+    if (_vig.map === map) capaMapaBase(map);
+    setTimeout(() => { try { map.invalidateSize(); } catch (_) { /* cerrado */ } }, 150);
+    return;
+  }
+  // 📍 sitio saltado / 🏁 incompleto: los sitios de la ruta (rojo = no pasó, verde = pasó, gris = sin GPS) y, en el
+  // incompleto, los pedazos del trazo por los que no pasó y donde SONAR marcó "Abandono de ruta"
+  if (c.tipo === 'SITIO_SALTADO' || c.tipo === 'INCOMPLETO') {
+    const t = vigTramo(c), sit = (t.sitios || []).filter((s) => s.lat != null && s.lng != null);
+    const foco = [];
+    if (c.tipo === 'INCOMPLETO') {
+      for (const tr of t.tramos || []) {
+        const lin = (tr.linea || []).filter((p) => Array.isArray(p) && p.length === 2);
+        if (lin.length > 1) L.polyline(lin, { color: '#be185d', weight: 8, opacity: 0.6 }).bindTooltip(`Por aquí no pasó · ${tr.largo} m`, { sticky: true }).addTo(_vig.capaEv);
+      }
+      for (const a of t.abandono_sonar || []) {
+        if (a.lat != null && a.lng != null) vigPin(Number(a.lat), Number(a.lng), '⚠️', `SONAR: abandono · ${a.hora}`, 'gris').addTo(_vig.capaEv);
+      }
+    }
+    for (const s of sit) {
+      if (s.estado === 'NO_PASO') { vigPin(s.lat, s.lng, '📍', `No pasó · ${s.n} (${s.m} m)`, 'rojo').addTo(_vig.capaEv); foco.push([s.lat, s.lng]); }
+      else {
+        L.circleMarker([s.lat, s.lng], { radius: 6, color: '#fff', weight: 1.5, fillColor: s.estado === 'OK' ? '#16a34a' : '#94a3b8', fillOpacity: 0.95 })
+          .bindTooltip(`${s.n} · ${(VIG_SITIO_EST[s.estado] || ['', s.estado])[1]}${s.hora ? ' ' + s.hora : ''}`, { direction: 'top' }).addTo(_vig.capaEv);
+      }
+    }
+    for (const p of t.prohibidos || []) if (p.lat != null) { vigPin(Number(p.lat), Number(p.lng), '⛔', `Prohibido · ${p.n}`, 'rojo').addTo(_vig.capaEv); foco.push([Number(p.lat), Number(p.lng)]); }
+    try {
+      const pts = c.tipo === 'SITIO_SALTADO' && foco.length ? foco : sit.map((s) => [s.lat, s.lng]).concat(trazo);
+      if (c.tipo === 'SITIO_SALTADO' && foco.length === 1) map.setView(foco[0], 16, { animate: false });
+      else if (pts.length > 1) map.fitBounds(L.latLngBounds(pts).pad(c.tipo === 'SITIO_SALTADO' ? 0.6 : 0.05), { animate: false });
+    } catch (_) { /* sin puntos */ }
+    if (_vig.map === map) capaMapaBase(map);
+    setTimeout(() => { try { map.invalidateSize(); } catch (_) { /* cerrado */ } }, 150);
+    return;
+  }
   const linea = (lista, color, quien) => {
     const p = lista.filter((x) => x[0] != null && x[1] != null);
     if (!p.length) return [];
@@ -3236,17 +3415,20 @@ async function vigAnalizar() {
   const m = vigCasoModal(), box = m.querySelector('[data-donde]'), msg = m.querySelector('[data-sonar-msg]'), b = m.querySelector('[data-sonar]');
   const graf = m.querySelector('[data-grafica]'), leyenda = m.querySelector('[data-leyenda]');
   const adel = c.tipo === 'ADELANTAMIENTO', fuera = c.tipo === 'FUERA_RUTA';
+  const tramo = c.tipo === 'TRAMO_NO_RECORRIDO', sinDesp = c.tipo === 'SIN_DESPACHO';
+  const sitio = c.tipo === 'SITIO_SALTADO', inc = c.tipo === 'INCOMPLETO';
   const poner = (cls, html) => { if (_vig.caso !== d) return; box.className = 'vigc-donde' + (cls ? ' ' + cls : ''); box.innerHTML = html; };
   const ev = c.evidencia || [];
   if (!d.mid) { poner('sin', 'El bus no tiene GPS en la tabla de ubicaciones: no se puede traer su recorrido de SONAR. Usa las lecturas de la tabla.'); return; }
   const trazo = c.kmz ? (_vig.kmz.get(c.kmz) || await vigKmzPuntos(c.kmz)) : [];
-  if (trazo.length < 2 && c.tipo !== 'APAGADO') { poner('sin', 'Esta ruta no tiene trazo KMZ cargado: no se puede medir dónde pasó sobre la ruta. Usa las lecturas de la tabla.'); return; }
+  if (trazo.length < 2 && !['APAGADO', 'PARADO', 'SIN_DESPACHO'].includes(c.tipo)) { poner('sin', 'Esta ruta no tiene trazo KMZ cargado: no se puede medir dónde pasó sobre la ruta. Usa las lecturas de la tabla.'); return; }
   const T = trazo.length >= 2 ? vigTrazoMedido(trazo) : null;
   // ventana de consulta: desde antes de que empezara (para ver el momento) hasta un poco después
   const dMin = vigMinDe(c.desde_h), hMin0 = vigMinDe(c.hasta_h), hMin = hMin0 < dMin ? 1439 : hMin0;
   const salA = vigMinDe(c.sale), salB = vigMinDe(c.sale_rel);
-  const ini = adel ? Math.max(dMin - 30, salA != null && salA <= dMin ? salA - 1 : dMin - 30) : dMin - (fuera ? 15 : 12);
-  const fin = hMin + (adel ? 3 : fuera ? 12 : 5);
+  const ini = adel ? Math.max(dMin - 30, salA != null && salA <= dMin ? salA - 1 : dMin - 30)
+    : dMin - (fuera ? 15 : tramo || sitio ? 20 : inc ? 2 : sinDesp ? 5 : 12);
+  const fin = hMin + (adel ? 3 : fuera ? 12 : tramo || sitio ? 20 : inc ? 2 : 5);
   const desde = `${c.fecha} ${vigHM(ini * 60)}`, hasta = `${c.fecha} ${vigHM(fin * 60)}`;
   b.disabled = true; msg.textContent = '';
   poner('cargando', `📍 Consultando el GPS de SONAR de ${vigHM(ini * 60)} a ${vigHM(fin * 60)}…`);
@@ -3264,9 +3446,9 @@ async function vigAnalizar() {
   if (!A.length) { poner('sin', `SONAR no tiene reportes del bus ${esc(c.movil)} entre las ${vigHM(ini * 60)} y las ${vigHM(fin * 60)}: el GPS no transmitió.`); return; }
   const hint = (idx, sal) => (sal != null && sal >= ini - 1) || !T ? 0 : Math.max(0, (Number(idx) || 0) - 1) / Math.max(1, (c.par_total || 2) - 1) * T.total;
   if (T) { A = vigAvance(T, A, hint(ev[0]?.idx, salA)); if (B.length) B = vigAvance(T, B, hint(ev[0]?.r_idx, salB)); }
-  // el mapa: se quitan las lecturas cada 2 min y se dibuja el recorrido real
+  // el mapa: se quitan las lecturas cada 2 min y se dibuja el recorrido real (el tramo no recorrido se queda)
   const map = _vig.map;
-  if (_vig.capaEv) { map.removeLayer(_vig.capaEv); }
+  if (_vig.capaEv && !tramo && !sitio && !inc) { map.removeLayer(_vig.capaEv); }
   if (_vig.capaAn) map.removeLayer(_vig.capaAn);
   const capa = _vig.capaAn = L.layerGroup().addTo(map);
   const tip = (p, quien) => `${quien} · ${vigHM(p.seg)} · ${p.vel ?? '?'} km/h${p.d != null ? ` · ${Math.round(p.d)} m del trazo` : ''}${vigDir(p) ? ' · ' + esc(vigDir(p)) : ''}`;
@@ -3279,6 +3461,63 @@ async function vigAnalizar() {
   // sin animación: el mapa salta de una al sitio (con la red lenta la animación se veía a medias)
   const encuadrar = (pts) => { try { if (pts.length > 1) map.fitBounds(L.latLngBounds(pts).pad(0.35), { maxZoom: 17, animate: false }); else if (pts.length) map.setView(pts[0], 16, { animate: false }); } catch (_) { /* sin puntos */ } };
   const consultado = `<small>Recorrido real de SONAR de ${vigHM(ini * 60)} a ${vigHM(fin * 60)} (${A.length + B.length} reportes), medido sobre el trazo ${esc(c.kmz || '')}.</small>`;
+
+  // ✂️ tramo no recorrido: por dónde fue en vez de ese pedazo de la ruta
+  if (tramo) {
+    const t = vigTramo(c), lin = (t.linea || []).filter((p) => Array.isArray(p) && p.length === 2);
+    dibujar(A, '#475569', `Bus ${c.movil}`, 4, 0.9);
+    const aTramo = (p) => (lin.length ? Math.min(...lin.map((q) => vigMetros([p.lat, p.lon], q))) : Infinity);
+    const cerca = A.filter((p) => aTramo(p) < 500);
+    encuadrar([...lin, ...cerca.map((p) => [p.lat, p.lon])]);
+    // lo más cerca que pasó de la MITAD del tramo (a las puntas siempre pasa cerca: ahí empieza y termina lo que sí hizo)
+    const dmin = A.length && t.lat != null ? Math.round(Math.min(...A.map((p) => vigMetros([p.lat, p.lon], [t.lat, t.lng])))) : null;
+    poner('', `<div class="vd-tit">✂️ No pasó por ${esc(c.max_dist)} m de su ruta</div>
+      <div>📍 <span class="vd-dir">${esc(t.dir || 'sin dirección en SONAR')}</span>${t.hora ? `, cerca de las ${esc(t.hora)}` : ''}.</div>
+      ${dmin != null ? `<div>Entre las ${vigHM(A[0].seg)} y las ${vigHM(A[A.length - 1].seg)}, lo más cerca que pasó de la mitad de ese tramo
+        fue a <b>${dmin} m</b>: fue por otro lado (la línea gris del mapa).</div>` : ''}
+      ${consultado}`);
+    leyenda.innerHTML = `<span><i style="background:#2563eb"></i>Trazo autorizado (KMZ)</span><span><i style="background:#be185d"></i>✂️ Tramo por el que no pasó</span>
+      <span><i style="background:#475569"></i>Por donde fue el bus ${esc(c.movil)}</span>`;
+    return;
+  }
+
+  // 📍 sitio saltado / 🏁 incompleto: por dónde anduvo (gris) y qué tan cerca pasó de cada sitio que no hizo
+  if (sitio || inc) {
+    const t = vigTramo(c), sit = t.sitios || [];
+    dibujar(A, '#475569', `Bus ${c.movil}`, 4, 0.9);
+    const faltan = sitio ? (t.saltados || []) : sit.filter((s) => s.estado === 'NO_PASO');
+    const cerca = (s) => A.reduce((b, p) => { const dd = vigMetros([p.lat, p.lon], [s.lat, s.lng]); return dd < b.d ? { d: dd, p } : b; }, { d: Infinity, p: null });
+    let km = 0; for (let i = 1; i < A.length; i++) km += vigMetros([A[i - 1].lat, A[i - 1].lon], [A[i].lat, A[i].lon]);
+    const f0 = faltan.find((s) => s.lat != null);
+    if (sitio && f0) encuadrar([[f0.lat, f0.lng], ...A.filter((p) => vigMetros([p.lat, p.lon], [f0.lat, f0.lng]) < 600).map((p) => [p.lat, p.lon])]);
+    else encuadrar(A.map((p) => [p.lat, p.lon]));
+    const lineas = faltan.filter((s) => s.lat != null).slice(0, 6).map((s) => { const k = cerca(s);
+      return `<div>📍 <b>${esc(s.n)}</b>: lo más cerca que pasó fue a <b>${Math.round(k.d)} m</b>${k.p ? ` a las ${vigHM(k.p.seg)}${vigDir(k.p) ? ` (<span class="vd-dir">${esc(vigDir(k.p))}</span>)` : ''}` : ''}.</div>`; }).join('');
+    poner('', `<div class="vd-tit">${sitio ? '📍' : '🏁'} De ${vigHM(A[0].seg)} a ${vigHM(A[A.length - 1].seg)} anduvo ${(km / 1000).toFixed(1).replace('.', ',')} km</div>
+      ${lineas || (inc ? '<div>En el GPS pasó por todos los sitios de la ruta.</div>' : '')}
+      ${faltan.length > 6 ? `<div><small>… y ${faltan.length - 6} sitio(s) más (la lista de la derecha).</small></div>` : ''}
+      ${consultado}`);
+    leyenda.innerHTML = `<span><i style="background:#2563eb"></i>Trazo autorizado (KMZ)</span><span><i style="background:#475569"></i>Por donde fue el bus ${esc(c.movil)}</span>
+      <span>📍 No pasó</span><span><i style="background:#16a34a"></i>Pasó</span><span><i style="background:#94a3b8"></i>Sin GPS ahí</span>
+      ${inc ? '<span><i style="background:#be185d"></i>Tramo sin pasar</span><span>⚠️ «Abandono de ruta» según SONAR</span>' : ''}`;
+    return;
+  }
+
+  // 🚫 sin despacho: por dónde anduvo sin viaje abierto
+  if (sinDesp) {
+    dibujar(A, '#4d7c0f', `Bus ${c.movil}`, 4, 0.9);
+    encuadrar(A.map((p) => [p.lat, p.lon]));
+    let km = 0; for (let i = 1; i < A.length; i++) km += vigMetros([A[i - 1].lat, A[i - 1].lon], [A[i].lat, A[i].lon]);
+    const puertas = A.filter((p) => /puerta/i.test(p.desc || '')).length;
+    const enRuta = T ? A.filter((p) => p.d != null && p.d <= 150).length : null;
+    const ult = ev[ev.length - 1] || {};
+    poner('', `<div class="vd-tit">🚫 Anduvo ${(km / 1000).toFixed(1).replace('.', ',')} km sin viaje abierto, de ${vigHM(A[0].seg)} a ${vigHM(A[A.length - 1].seg)}</div>
+      <div>${enRuta != null ? `${Math.round((100 * enRuta) / A.length)} % de los reportes sobre el trazo de la ${esc(c.kmz)} · ` : ''}${puertas} evento(s) de puertas en el GPS.</div>
+      ${ult.rechazos ? `<div>⚠️ SONAR le rechazó <b>${esc(ult.rechazos)}</b> despacho(s) hoy${ult.rechazo ? `: «${esc(ult.rechazo)}»` : ''}.</div>` : ''}
+      ${consultado}`);
+    leyenda.innerHTML = `<span><i style="background:#2563eb"></i>Trazo autorizado (KMZ)</span><span><i style="background:#4d7c0f"></i>Bus ${esc(c.movil)} sin viaje</span>`;
+    return;
+  }
 
   if (adel) {
     if (!B.length || !T) {
@@ -3378,7 +3617,8 @@ async function vigAnalizar() {
     return;
   }
 
-  // apagado: dónde se detuvo y cuándo arrancó (velocidad de SONAR)
+  // apagado (o parado con el motor encendido): dónde se detuvo y cuándo arrancó (velocidad de SONAR)
+  const icq = c.tipo === 'PARADO' ? '⏸️' : '🔌';
   dibujar(A, '#dc2626', `Bus ${c.movil}`, 3);
   const dSeg = dMin * 60;
   let k = A.findIndex((p) => p.seg >= dSeg - 60 && Number(p.vel) === 0);
@@ -3391,10 +3631,10 @@ async function vigAnalizar() {
     let j = k; while (j < A.length - 1 && Number(A[j + 1].vel) <= 2) j++;
     const arranca = j + 1 < A.length ? A[j + 1] : null, p = A[i];
     const minQ = Math.round(((arranca ? arranca.seg : A[j].seg) - p.seg) / 60);
-    vigPin(p.lat, p.lon, '🔌', `Quieto ${minQ} min · desde ${vigHM(p.seg)}`, 'rojo').addTo(capa);
+    vigPin(p.lat, p.lon, icq, `Quieto ${minQ} min · desde ${vigHM(p.seg)}`, 'rojo').addTo(capa);
     encuadrar(A.slice(Math.max(0, i - 6), Math.min(A.length, j + 7)).map((q) => [q.lat, q.lon]));
     const pr = ev[0]?.parada ? ` · punto ${esc(vigPunto(ev[0].idx))} (${esc(ev[0].parada)})` : '';
-    poner('', `<div class="vd-tit">🔌 Se detuvo a las ${vigHM(p.seg)} y ${arranca ? `arrancó a las ${vigHM(arranca.seg)}` : `seguía quieto a las ${vigHM(A[j].seg)}`}: <b>${minQ} min</b> quieto</div>
+    poner('', `<div class="vd-tit">${icq} Se detuvo a las ${vigHM(p.seg)} y ${arranca ? `arrancó a las ${vigHM(arranca.seg)}` : `seguía quieto a las ${vigHM(A[j].seg)}`}: <b>${minQ} min</b> quieto</div>
       <div>📍 <span class="vd-dir">${esc(vigDir(p) || 'sin dirección en SONAR')}</span>${p.s != null ? `, ${vigKm(p.s)} del recorrido` : ''}${p.d != null && p.d > 300 ? ` · <b>a ${Math.round(p.d)} m del trazo</b>` : ''}${pr}.</div>
       ${consultado}`);
     graf.hidden = false;
@@ -3403,7 +3643,7 @@ async function vigAnalizar() {
     yMax: Math.max(30, ...A.map((q) => Number(q.vel) || 0)) * 1.1, yTit: 'Velocidad', yFmt: (v) => `${Math.round(v)} km/h`,
     franja: [p.seg, arranca ? arranca.seg : A[j].seg, `Quieto ${minQ} min`], marcas: [{ x: p.seg, y: 0, texto: `Se detuvo ${vigHM(p.seg)}`, color: '#0d9488' }] })}`;
   }
-  leyenda.innerHTML = `<span><i style="background:#2563eb"></i>Trazo autorizado (KMZ)</span><span><i style="background:#dc2626"></i>Bus ${esc(c.movil)}</span><span>🔌 Donde se quedó quieto</span>`;
+  leyenda.innerHTML = `<span><i style="background:#2563eb"></i>Trazo autorizado (KMZ)</span><span><i style="background:#dc2626"></i>Bus ${esc(c.movil)}</span><span>${icq} Donde se quedó quieto</span>`;
 }
 
 async function vigExcel(btn) {
@@ -3413,7 +3653,7 @@ async function vigExcel(btn) {
   try {
     const XLSX = await import('https://esm.sh/xlsx@0.18.5');
     const cab = ['Fecha', 'Desde', 'Hasta', 'Minutos', 'Tipo', 'Ruta', 'Bus', 'Salió', 'Bus de adelante', 'Salió (adelante)',
-      'Causa probable', 'Punto', 'De', 'Máx. distancia al trazo (m)', 'Estado', 'Decisión', 'Responsable', 'Medida', 'Auditó', 'Despachos marcados',
+      'Causa probable', 'Punto', 'De', 'Distancia al trazo o tramo no recorrido (m)', 'Estado', 'Decisión', 'Responsable', 'Medida', 'Auditó', 'Despachos marcados',
       '¿Vale la pena revisar?'];
     const filas = lista.map((c) => [celdaFechaXlsx(c.fecha), c.desde, c.hasta, c.minutos, VIG_TIPOS[c.tipo][1], c.ruta, c.movil, c.sale,
       c.movil_rel || '', c.sale_rel || '', c.causa ? (VIG_CAUSAS[c.causa] || c.causa) : '', c.punto_desde == null ? '' : c.punto_desde + 1, c.par_total,
@@ -3433,12 +3673,13 @@ async function vigExcel(btn) {
 // el recorrido o todavía no lo empezaba, un sitio donde se apagan muchos buses muchos días (espera), dos buses
 // que salieron casi juntos… El KMZ se comprueba con el GPS real de SONAR de viajes completos (el 12/11, 55 viajes
 // de 12 rutas: 98,9 % de los reportes a menos de 300 m del trazo; las salidas eran del bus yendo al patio).
-const VIG_COLOR = { ADELANTAMIENTO: '#d97706', APAGADO: '#0d9488', FUERA_RUTA: '#7c3aed' };
+const VIG_COLOR = { ADELANTAMIENTO: '#d97706', APAGADO: '#0d9488', FUERA_RUTA: '#7c3aed',
+  TRAMO_NO_RECORRIDO: '#be185d', PARADO: '#0369a1', SIN_DESPACHO: '#4d7c0f', SITIO_SALTADO: '#b91c1c', INCOMPLETO: '#78350f' };
 const VIG_RUIDO = {
   SIN_PUNTO: 'Sin punto del itinerario: el bus no iba haciendo la ruta (patio o antes de empezar)',
   SALIDA: 'En la salida, antes de arrancar el recorrido',
   TERMINO: 'Ya había terminado el recorrido (va para el patio o a otra ruta)',
-  ESPERA: 'Sitio de espera: ahí se apagan muchos buses, muchos días',
+  ESPERA: 'Sitio de espera: ahí se detienen muchos buses, muchos días',
   JUNTOS: 'Salieron con menos de 5 min de diferencia',
   CORTO: 'Duró menos de 10 min',
   FINAL: 'Llegando al final del recorrido',
@@ -3452,15 +3693,16 @@ const vigMediana = (a) => { const v = a.filter((x) => x != null && !Number.isNaN
 function vigClasificar(casos) {
   const dias = new Set(casos.map((c) => c.fecha)).size || 1;
   const sit = new Map();
+  // sitio de espera: por tipo (los apagados y los parados con motor encendido se cuentan aparte)
   for (const c of casos) {
-    if (c.tipo !== 'APAGADO' || c.punto_desde == null) continue;
-    const k = `${c.ruta}|${c.punto_desde}`;
+    if (!['APAGADO', 'PARADO'].includes(c.tipo) || c.punto_desde == null) continue;
+    const k = `${c.tipo}|${c.ruta}|${c.punto_desde}`;
     const s = sit.get(k) || { buses: new Set(), dias: new Set() };
     s.buses.add(c.movil); s.dias.add(c.fecha); sit.set(k, s);
   }
-  const espera = (c) => { const s = sit.get(`${c.ruta}|${c.punto_desde}`); return !!s && s.buses.size >= 4 && s.dias.size >= Math.min(3, dias); };
+  const espera = (c) => { const s = sit.get(`${c.tipo}|${c.ruta}|${c.punto_desde}`); return !!s && s.buses.size >= 4 && s.dias.size >= Math.min(3, dias); };
   for (const c of casos) {
-    c.espera = c.tipo === 'APAGADO' && espera(c);
+    c.espera = ['APAGADO', 'PARADO'].includes(c.tipo) && espera(c);
     c._ruido = vigRuido(c);
     c._hora = vigMinDe(c.desde) == null ? null : Math.floor(vigMinDe(c.desde) / 60);
   }
@@ -3470,7 +3712,8 @@ function vigClasificar(casos) {
 function vigRuido(c) {
   const fin = !!c.par_total && c.punto_desde != null && Number(c.punto_desde) >= Number(c.par_total) - 3;
   if (c.tipo === 'FUERA_RUTA') return c.punto_desde == null ? 'SIN_PUNTO' : Number(c.punto_desde) === 0 ? 'SALIDA' : fin ? 'TERMINO' : null;
-  if (c.tipo === 'APAGADO') return c.espera ? 'ESPERA' : null;
+  if (c.tipo === 'APAGADO' || c.tipo === 'PARADO') return c.espera ? 'ESPERA' : null;
+  if (VIG_AL_TERMINAR.includes(c.tipo) || c.tipo === 'SIN_DESPACHO') return null;   // sql/217-219: ya vienen filtrados en la base
   const a = vigMinDe(c.sale), b = vigMinDe(c.sale_rel);
   return c.causa === 'ADELANTE_SIN_GPS' ? 'SIN_GPS' : (a != null && b != null && a - b < 5) ? 'JUNTOS'
     : Number(c.minutos) < 10 ? 'CORTO' : fin ? 'FINAL' : null;
@@ -3481,15 +3724,17 @@ function vigRuido(c) {
 // del de adelante (regid_rel). Se trae una vez por carga de tabla y se pinta en la columna "🚨 Vigilante";
 // al tocarlo se abre el caso (mapa, dónde pasó y auditoría).
 const _vigFilas = new Map();      // regId -> [{ c, rol: 'PROPIO' | 'ADELANTE' }]
+const _vigRec = new Map();        // regId -> por qué quedó así el viaje (sql/219, vig_viajes_cob.resumen)
 const VIG_TOLERANCIA_ATRASO = 5;  // min: llegar hasta 5 min tarde no es "contratiempo"
 const VIG_RECORTE = 10;           // min: un fuera de ruta que llega más de 10 min antes pudo recortar la ruta
 
 async function vigFilasCargar(rows) {
-  _vigFilas.clear();
+  _vigFilas.clear(); _vigRec.clear();
   const regs = [...new Set(rows.map((r) => String(r.sonar_regid || '').trim()).filter((x) => /^\d{1,18}$/.test(x)))];
   if (!regs.length) return;
-  const { data, error } = await sb.rpc('vigilancia_por_viajes', { p_regids: regs });
+  const { data, error } = await sb.rpc('vigilancia_por_viajes', { p_regids: regs, p_nuevos: true });   // sql/217
   if (error || !data?.ok) return;
+  for (const [k, v] of Object.entries(data.recorridos || {})) _vigRec.set(String(k), v);   // sql/219
   const add = (reg, c, rol) => {
     if (!reg) return;
     const l = _vigFilas.get(String(reg)) || [];
@@ -3500,6 +3745,55 @@ async function vigFilasCargar(rows) {
     add(c.regid, c, 'PROPIO');
     if (c.tipo === 'ADELANTAMIENTO') add(c.regid_rel, c, 'ADELANTE');
   }
+}
+
+// 🛰️ Por qué SONAR NO tomó un despacho (sql/216). Cada rechazo queda en `sonar_rechazos` (lo guarda
+// notificar_error_despacho, en el servidor, antes del correo). Se trae una vez por carga de tabla para las filas
+// PENDIENTE SONAR y se pinta debajo del estado; al tocarlo se ven todos los intentos. Antes solo se veía en la
+// pantalla del despachador en el momento y en el correo (caso del 8152, 27-28/11/2026).
+const _srFilas = new Map();   // id de la fila -> intentos, el más reciente primero
+const puedeVerRechazosSonar = () => efIsAdmin();
+async function srFilasCargar(tabla, rows) {
+  _srFilas.clear();
+  const ids = [...new Set(rows.filter((r) => String(r.estado_despacho || '').toUpperCase() === 'PENDIENTE SONAR')
+    .map((r) => String(r.id)))];
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await sb.from('sonar_rechazos')
+      .select('fila_id, creado_en, motivo, mid, itinerario, http_status')
+      .eq('tabla', tabla).in('fila_id', ids.slice(i, i + 100))
+      .order('creado_en', { ascending: false }).limit(1000);
+    if (error) return;   // sin la tabla (falta sql/216) o sin permiso: la fila se pinta como siempre
+    for (const x of data || []) {
+      const l = _srFilas.get(String(x.fila_id)) || [];
+      l.push(x); _srFilas.set(String(x.fila_id), l);
+    }
+  }
+}
+function srHora(ts) { const t = fmtFechaHora(ts); return t.slice(t.indexOf(',') + 2); }
+// La línea debajo del chip "PENDIENTE SONAR": lo último que dijo SONAR, cuántas veces y a qué hora
+function srCeldaFila(row) {
+  const l = _srFilas.get(String(row.id)) || [];
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'sr-motivo';
+  if (!l.length) return b;
+  const u = l[0];
+  b.innerHTML = `<span class="sr-tx">🛰️ SONAR: ${esc(u.motivo)}</span>`
+    + `<span class="sr-meta">${l.length > 1 ? `${l.length} intentos · ` : ''}${esc(srHora(u.creado_en))}${u.mid ? ' · GPS ' + esc(u.mid) : ''}</span>`;
+  b.title = 'Lo que respondió SONAR cuando se intentó despachar. Toca para ver todos los intentos.';
+  b.onclick = (ev) => { ev.stopPropagation(); srVerIntentos(row); };
+  return b;
+}
+function srVerIntentos(row) {
+  const l = _srFilas.get(String(row.id)) || [];
+  const movil = row.veh?.numero || row.vehp?.numero || '';
+  confirmAction({
+    title: '🛰️ Por qué SONAR no tomó el despacho',
+    lead: `${movil ? 'Móvil ' + movil + ' · ' : ''}viaje de las ${String(row.hora || '').slice(0, 5)} · ${l.length} intento(s)`,
+    message: l.map((x) => `${fmtFechaHora(x.creado_en)}${x.mid ? ' · GPS ' + x.mid : ''}${x.itinerario ? ' · itinerario ' + x.itinerario : ''}`
+      + `${x.http_status ? ' · HTTP ' + x.http_status : ''}\n   ${x.motivo}`).join('\n\n'),
+    okLabel: 'Entendido', noCancel: true,
+  });
 }
 
 // Cómo terminó un viaje en SONAR, dicho en palabras (vigilancia_viajes: lo llena el cron cada 5 min).
@@ -3519,6 +3813,10 @@ function vigViajeTxt(v) {
 function vigSugerencia(c) {
   const v = c.viaje, vr = c.viaje_rel;
   const sinContratiempo = (x) => !!x && x.estado === 'COMPLETO' && x.atraso_fin != null && x.atraso_fin <= VIG_TOLERANCIA_ATRASO;
+  // ✂️ un tramo no recorrido es justo lo que SONAR no ve: que haya terminado "completo" no lo descarta
+  if (c.tipo === 'TRAMO_NO_RECORRIDO') return v && v.estado === 'COMPLETO' ? { ok: false, txt: 'SONAR lo dio por completo, pero el bus no pasó por ese tramo' } : null;
+  if (c.tipo === 'SITIO_SALTADO') return { ok: false, txt: 'SONAR lo dio por completo, pero el bus no pasó por ese sitio de la ruta' };
+  if (c.tipo === 'INCOMPLETO') return null;
   if (!sinContratiempo(v)) return null;
   if (c.tipo === 'ADELANTAMIENTO') {
     return sinContratiempo(vr) ? { ok: true, txt: 'los dos viajes terminaron completos y sin atraso' } : null;
@@ -3544,6 +3842,16 @@ function vigFraseCorta(c, rol) {
     return rol === 'ADELANTE' ? `Lo pasó el ${c.movil} a las ${c.desde}${p}` : `Pasó al ${c.movil_rel} a las ${c.desde}${p}`;
   }
   if (c.tipo === 'APAGADO') return `Apagado ${vigMin(c.minutos)} desde las ${c.desde}${p}`;
+  if (c.tipo === 'PARADO') return `Quieto con motor encendido ${vigMin(c.minutos)} desde las ${c.desde}${p}`;
+  if (c.tipo === 'TRAMO_NO_RECORRIDO') {
+    const t = vigTramo(c);
+    return `No pasó por ${c.max_dist} m de la ruta${t.dir ? ` (${vigDirCorta(t.dir)})` : ''}${t.hora ? ` hacia las ${t.hora}` : ''}`;
+  }
+  if (c.tipo === 'SITIO_SALTADO') {
+    const t = vigTramo(c), s = t.saltados || [];
+    return s.length ? `No pasó por ${vigNombres(s)}${s.length === 1 ? ` (${s[0].m} m)` : ''}` : `Entró a ${vigNombres(t.prohibidos)} (prohibido)`;
+  }
+  if (c.tipo === 'INCOMPLETO') return `Incompleto: ${vigTramo(c).corto || VIG_CAUSAS[c.causa] || ''}`;
   return `Fuera de ruta hasta ${c.max_dist} m, ${vigMin(c.minutos)} desde las ${c.desde}`;
 }
 function vigCeldaFila(row) {
@@ -3563,11 +3871,169 @@ function vigCeldaFila(row) {
     b.onclick = (ev) => { ev.stopPropagation(); _vig.alGuardar = () => loadData(); openVigCaso(c.id); };
     box.appendChild(b);
   }
+  // 🏁 El porqué de un INCOMPLETO que no abrió caso (por GPS hizo todo, sin GPS, sin comparar): solo se informa (sql/219)
+  const reg = String(row.sonar_regid || '').trim(), rec = _vigRec.get(reg);
+  const yaCaso = (_vigFilas.get(reg) || []).some(({ c }) => c.tipo === 'INCOMPLETO');
+  if (rec && !yaCaso && /^incompleto/i.test(rec.estado_sonar || '')) {
+    const CH = { HIZO_TODO: ['chip-green', '👍 Es de SONAR'], SIN_GPS: ['chip-gray', 'Sin GPS'], SIN_COMPARAR: ['chip-gray', 'Sin comparar'] };
+    const ch = CH[rec.causa] || ['chip-amber', '📝 Por revisar'];
+    const it = document.createElement('div');
+    it.className = 'vigf-it vigf-incompleto vigf-info' + (rec.causa === 'HIZO_TODO' ? ' vigf-tenue' : '');
+    it.innerHTML = `<span class="vigf-tx">🏁 Incompleto: ${esc(rec.corto || '')}</span><span class="chip ${ch[0]}">${esc(ch[1])}</span>`;
+    it.title = `Por qué quedó incompleto (vigilante, con el GPS de SONAR):\n${rec.texto || ''}`;
+    box.appendChild(it);
+  }
   return box;
 }
 
 function vigQuitarMapas() {
-  for (const k of ['mapS', 'mapK']) { if (_vig[k]) { try { _vig[k].remove(); } catch (_) { /* ya no existía */ } _vig[k] = null; } }
+  for (const k of ['mapS', 'mapK', 'mapT', 'mapP']) { if (_vig[k]) { try { _vig[k].remove(); } catch (_) { /* ya no existía */ } _vig[k] = null; } }
+}
+
+// 🗺️ Tramos de la ruta que los buses se saltan (sql/217, vigilancia_trazos): con la cobertura de los viajes revisados de
+// los últimos 14 días, los pedazos del trazo oficial por los que casi nadie pasa (< 40 %: trazo desactualizado o recorte de
+// toda la ruta → confirmarlo con operaciones) o que varios se saltan (40-70 %).
+async function vigTrazosCargar() {
+  const box = vigModal().querySelector('[data-trazos]'); if (!box) return;
+  const turno = (_vig.turnoTrazos = (_vig.turnoTrazos || 0) + 1);
+  let d;
+  try {
+    const r = await sb.rpc('vigilancia_trazos', { p_hasta: _vig.hasta });
+    if (r.error) throw r.error;
+    d = r.data;
+    if (!d?.ok) throw new Error(d?.error || 'no se pudo');
+  } catch (e) { if (turno === _vig.turnoTrazos) box.innerHTML = `<div class="cump-empty">No se pudieron revisar los tramos: ${esc(e.message || e)}</div>`; return; }
+  if (turno !== _vig.turnoTrazos || !box.isConnected) return;
+  _vig.trazos = d.rutas || [];
+  const con = _vig.trazos.filter((r) => (r.tramos || []).length);
+  const hoy = d.hoy || {};
+  box.innerHTML = `<h4>🗺️ Tramos de la ruta que los buses se saltan</h4>
+    <p class="vigt-nota">Al terminar cada viaje se revisa con el GPS de SONAR por qué cuadras de 100 m de su ruta pasó el bus.
+      Aquí, con los viajes de los 14 días hasta el ${esc(String(d.hasta || '').split('-').reverse().join('/'))}:
+      <span class="vigt-tr nadie">morado</span> = casi ningún bus pasa (menos del 40 %): o el trazo oficial está desactualizado o
+      toda la ruta lo recorta, hay que confirmarlo con operaciones; <span class="vigt-tr varios">rosado</span> = entre el 40 y el 70 %
+      de los viajes pasa: varios se lo saltan.
+      Hoy: <b>${esc(hoy.revisados || 0)}</b> viajes revisados, <b>${esc(hoy.con_caso || 0)}</b> con tramo no recorrido${hoy.errores ? `, ${esc(hoy.errores)} sin poder revisar` : ''}.</p>
+    ${con.length ? `<div class="vigt-trazos-grid">
+        <ul class="vigt-trazos-lista">${con.map((r) => `<li><button type="button" class="btn-link" data-trazo="${esc(r.kmz)}"><b>Ruta ${esc(r.kmz)}</b></button>
+          <small>${esc(r.comparados)} viajes</small><br>${r.tramos.map((t) => `<span class="vigt-tr ${t.tipo === 'NADIE' ? 'nadie' : 'varios'}"
+            title="Cuadras ${esc(t.desde)} a ${esc(t.hasta)} del trazo">${esc(t.largo)} m · ${esc(t.pct)} %</span>`).join(' ')}</li>`).join('')}</ul>
+        <div class="vigt-trazos-mapa" id="vigt-trazos-mapa"></div></div>`
+    : `<div class="cump-empty">${_vig.trazos.length ? 'Ninguna ruta tiene tramos que los buses se salten.'
+      : 'Todavía no hay suficientes viajes revisados para comparar (hacen falta 8 por ruta en los últimos 14 días).'}</div>`}
+    <p class="vigt-nota">${_vig.trazos.length} ruta(s) con suficientes viajes para comparar.</p>`;
+  box.querySelectorAll('[data-trazo]').forEach((b) => { b.onclick = () => vigTrazoVer(b.dataset.trazo); });
+  if (con.length) vigTrazoVer(con[0].kmz);
+}
+async function vigTrazoVer(kmz) {
+  const r = (_vig.trazos || []).find((x) => x.kmz === kmz), el = $('vigt-trazos-mapa');
+  if (!r || !el) return;
+  vigModal().querySelectorAll('[data-trazo]').forEach((b) => b.classList.toggle('activo', b.dataset.trazo === kmz));
+  if (_vig.mapT) { try { _vig.mapT.remove(); } catch (_) { /* ya no existía */ } _vig.mapT = null; }
+  const map = L.map(el, { scrollWheelZoom: false }).setView([6.244, -75.575], 13);
+  _vig.mapT = map;
+  const pts = _vig.kmz.get(kmz) || await vigKmzPuntos(kmz);
+  if (_vig.mapT !== map) return;
+  if (pts.length > 1) L.polyline(pts, { color: '#2563eb', weight: 4, opacity: 0.5, dashArray: '6 6' }).addTo(map);
+  for (const t of r.tramos) {
+    if ((t.linea || []).length > 1) {
+      L.polyline(t.linea, { color: t.tipo === 'NADIE' ? '#7c3aed' : '#be185d', weight: 9, opacity: 0.75 })
+        .bindTooltip(`${t.largo} m · pasa el ${t.pct} % de los viajes`, { sticky: true }).addTo(map);
+    }
+  }
+  try { map.fitBounds(L.latLngBounds(pts.length > 1 ? pts : r.tramos.flatMap((t) => t.linea || [])).pad(0.05), { animate: false }); } catch (_) { /* sin puntos */ }
+  capaMapaBase(map);
+  setTimeout(() => { try { map.invalidateSize(); } catch (_) { /* cerrado */ } }, 150);
+}
+
+// 📍 Sitios de la ruta (sql/219, vigilancia_sitios): las geocercas de SONAR por las que pasan los viajes completos de cada ruta
+// (14 días). Operaciones ve cuáles cuentan como obligatorios y les pone regla: Obligatorio (no pasar = caso 📍), Prohibido (entrar
+// = caso), No cuenta, o Automático (obligatorio si lo hace el 90 % o más). El CES de la 136 quedó Obligatorio (28/11/2026).
+const VIG_SITIO_CLASE = { OBLIGATORIO: ['Obligatorio (operaciones)', 'obl'], OBLIGATORIO_AUTO: ['Obligatorio (90 %+)', 'obl'],
+  DE_LA_RUTA: ['70-90 %: ¿obligatorio?', 'ruta'], PROHIBIDO: ['Prohibido (operaciones)', 'proh'],
+  NO_CUENTA: ['No cuenta (operaciones)', 'no'], ABANDONO: ['«ABANDONO» de SONAR', 'ab'], ALGUNOS: ['La hacen algunos', 'no'] };
+async function vigSitiosCargar(kmz) {
+  const box = vigModal().querySelector('[data-sitios-ruta]'); if (!box) return;
+  const turno = (_vig.turnoSitios = (_vig.turnoSitios || 0) + 1);
+  let rutas = _vig.sitiosRutas;
+  try {
+    if (!rutas) {
+      const r = await sb.rpc('vigilancia_sitios', { p_kmz: null, p_hasta: _vig.hasta });
+      if (r.error) throw r.error;
+      if (!r.data?.ok) throw new Error(r.data?.error || 'no se pudo');
+      rutas = _vig.sitiosRutas = r.data.rutas || [];
+    }
+  } catch (e) { if (turno === _vig.turnoSitios) box.innerHTML = `<div class="cump-empty">No se pudieron traer los sitios: ${esc(e.message || e)}</div>`; return; }
+  if (turno !== _vig.turnoSitios || !box.isConnected) return;
+  const cab = `<h4>📍 Sitios de la ruta (geocercas de SONAR)</h4>
+    <p class="vigt-nota">Los sitios por los que pasan los viajes completos de cada ruta en los últimos 14 días. Un bus que no pasa por un sitio
+      <b>obligatorio</b> abre un caso 📍 aunque no se salga del trazo (como no subir al CES en la 136). Regla de cada sitio:
+      <b>Obligatorio</b> (no pasar es abandono), <b>Prohibido</b> (entrar es abandono), <b>No cuenta</b>, o <b>Automático</b>
+      (obligatorio si lo hace el 90 % o más de los viajes).</p>`;
+  if (!rutas.length) { box.innerHTML = cab + '<div class="cump-empty">Todavía no hay viajes revisados con sus sitios: se llenan solos al terminar cada viaje.</div>'; return; }
+  if (!rutas.some((r) => r.kmz === kmz)) kmz = rutas.some((r) => r.kmz === _vig.sitiosKmz) ? _vig.sitiosKmz : (rutas.find((r) => r.saltos) || rutas[0]).kmz;
+  _vig.sitiosKmz = kmz;
+  box.innerHTML = cab + `<label class="vig-f">Ruta <select data-sitios-kmz>${rutas.map((r) => `<option value="${esc(r.kmz)}"${r.kmz === kmz ? ' selected' : ''}>${esc(r.kmz)}
+      · ${esc(r.viajes)} viajes${r.saltos ? ` · ${esc(r.saltos)} salto(s)` : ''}${r.reglas ? ` · ${esc(r.reglas)} regla(s)` : ''}</option>`).join('')}</select></label>
+    <div class="vigt-trazos-grid vigt-sitios-grid"><div class="vigt-sitios-lista" data-sitios-lista><div class="loading">Cargando…</div></div>
+      <div class="vigt-trazos-mapa" id="vigt-sitios-mapa"></div></div>`;
+  box.querySelector('[data-sitios-kmz]').onchange = (e) => vigSitiosCargar(e.target.value);
+  let d;
+  try {
+    const r = await sb.rpc('vigilancia_sitios', { p_kmz: kmz, p_hasta: _vig.hasta });
+    if (r.error) throw r.error;
+    d = r.data;
+    if (!d?.ok) throw new Error(d?.error || 'no se pudo');
+  } catch (e) { const l = box.querySelector('[data-sitios-lista]'); if (l) l.innerHTML = `<div class="cump-empty">No se pudo: ${esc(e.message || e)}</div>`; return; }
+  if (turno !== _vig.turnoSitios || !box.isConnected) return;
+  const sit = d.sitios || [];
+  const opciones = (s) => [['AUTO', 'Automático'], ['OBLIGATORIO', 'Obligatorio'], ['PROHIBIDO', 'Prohibido'], ['NO_CUENTA', 'No cuenta']]
+    .map(([k, l]) => `<option value="${k}"${(s.regla || 'AUTO') === k ? ' selected' : ''}>${l}</option>`).join('');
+  box.querySelector('[data-sitios-lista]').innerHTML = sit.length ? `<table class="pp-tabla vigt-sitios-tabla">
+    <thead><tr><th>Sitio (en orden)</th><th>Lo hace</th><th>Cuenta como</th><th>Saltos</th><th>Regla</th></tr></thead>
+    <tbody>${sit.map((s, i) => { const cl = VIG_SITIO_CLASE[s.clase] || [s.clase, 'no'];
+      return `<tr data-sitio-i="${i}"><td><b>${esc(s.n)}</b>${s.nota ? `<br><small>${esc(s.nota)}</small>` : ''}</td>
+        <td>${esc(s.pct)} %<br><small>${esc(s.entran)} de ${esc(s.viajes)}</small></td>
+        <td><span class="vigt-cl ${cl[1]}">${esc(cl[0])}</span></td><td>${s.saltos ? `<b>${esc(s.saltos)}</b>` : '—'}</td>
+        <td><select data-regla="${i}" aria-label="Regla de ${esc(s.n)}">${opciones(s)}</select></td></tr>`; }).join('')}</tbody></table>
+    ${(d.otras_reglas || []).length ? `<p class="vigt-nota">Otras reglas de esta ruta (sitios que ningún viaje completo tocó en estos días):
+      ${d.otras_reglas.map((o) => `${esc(o.n)} (${esc(String(o.regla).toLowerCase().replace('_', ' '))})`).join(', ')}.</p>` : ''}`
+    : '<div class="cump-empty">Esta ruta todavía no tiene sitios que la mayoría de los viajes haga.</div>';
+  box.querySelectorAll('[data-regla]').forEach((sel) => { sel.onchange = () => vigSitioRegla(kmz, sit[Number(sel.dataset.regla)], sel); });
+  const el = $('vigt-sitios-mapa'); if (!el) return;
+  if (_vig.mapP) { try { _vig.mapP.remove(); } catch (_) { /* ya no existía */ } _vig.mapP = null; }
+  const map = L.map(el, { scrollWheelZoom: false }).setView([6.244, -75.575], 13);
+  _vig.mapP = map;
+  const pts = _vig.kmz.get(kmz) || await vigKmzPuntos(kmz);
+  if (_vig.mapP !== map) return;
+  if (pts.length > 1) L.polyline(pts, { color: '#2563eb', weight: 4, opacity: 0.5, dashArray: '6 6' }).addTo(map);
+  const COL = { obl: '#b91c1c', ruta: '#d97706', proh: '#111827', ab: '#7c3aed', no: '#94a3b8' };
+  const marcas = sit.map((s) => { const cl = (VIG_SITIO_CLASE[s.clase] || [s.clase, 'no'])[1];
+    return L.circleMarker([s.lat, s.lng], { radius: cl === 'obl' ? 8 : 6, color: '#fff', weight: 1.5, fillColor: COL[cl], fillOpacity: 0.95 })
+      .bindTooltip(`${s.n} · ${s.pct} % · ${(VIG_SITIO_CLASE[s.clase] || [s.clase])[0]}`, { direction: 'top' }).addTo(map); });
+  box.querySelectorAll('[data-sitio-i]').forEach((tr) => { tr.onmouseenter = () => { try { marcas[Number(tr.dataset.sitioI)]?.openTooltip(); } catch (_) { /* sin mapa */ } }; });
+  try { map.fitBounds(L.latLngBounds(pts.length > 1 ? pts : sit.map((s) => [s.lat, s.lng])).pad(0.05), { animate: false }); } catch (_) { /* sin puntos */ }
+  capaMapaBase(map);
+  setTimeout(() => { try { map.invalidateSize(); } catch (_) { /* cerrado */ } }, 150);
+}
+async function vigSitioRegla(kmz, s, sel) {
+  if (!s) return;
+  const antes = s.regla || 'AUTO', regla = sel.value;
+  let nota = null;
+  if (regla === 'OBLIGATORIO' || regla === 'PROHIBIDO') {
+    nota = window.prompt(`¿Por qué «${s.n}» es ${regla === 'OBLIGATORIO' ? 'obligatorio' : 'prohibido'} en la ruta ${kmz}? (opcional)`, s.nota || '');
+    if (nota === null) { sel.value = antes; return; }
+  }
+  sel.disabled = true;
+  try {
+    const { data, error } = await sb.rpc('vigilancia_sitio_regla', { p_kmz: kmz, p_nombre: s.n, p_regla: regla, p_nota: nota });
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+    toast(`${s.n}: ${sel.options[sel.selectedIndex].text}. Cuenta desde el próximo viaje que se revise.`, 'ok');
+    _vig.sitiosRutas = null;
+    vigSitiosCargar(kmz);
+  } catch (e) { sel.value = antes; toast('No se pudo: ' + (e.message || e), 'err'); }
+  finally { sel.disabled = false; }
 }
 function vigCambiarModo(modo) {
   _vig.modo = modo;
@@ -5496,6 +5962,11 @@ async function loadData() {
     try { await revFilasCargar(rows); } catch { _revFilas.clear(); }
     if (reqTabla !== current || reqPage !== page) return;
   } else _revFilas.clear();
+  // 🛰️ Por qué SONAR rechazó los PENDIENTE SONAR de estas filas (sql/216)
+  if (cfg.dispatchable && puedeVerRechazosSonar()) {
+    try { await srFilasCargar(current, rows); } catch { _srFilas.clear(); }
+    if (reqTabla !== current || reqPage !== page) return;
+  } else _srFilas.clear();
   // ✅ Filtro de la revisión (con el día completo cargado): conteos del día y solo las filas del estado elegido
   if (cfg.dispatchable && puedeVerRevision() && diaSel) {
     revFiltroTabla.ult = { tabla: reqTabla, cfg, rows, total, diaSel };
@@ -5742,6 +6213,8 @@ function renderTable(cfg, rows, count, diaSel = false) {
         }
       } else if (c.badge && val != null && String(val).trim() !== '') {
         td.innerHTML = `<span class="${chipClass(val)}">${esc(fmt(val))}</span>`;
+        // 🛰️ lo que respondió SONAR cuando no tomó este despacho (sql/216)
+        if (c.key === 'estado_despacho' && _srFilas.has(String(row.id))) td.appendChild(srCeldaFila(row));
       } else if (cfg.dispatchable && (c.path === 'veh.numero' || c.path === 'vehp.numero') && val != null && String(val).trim() !== '') {
         // Punto de estado GPS junto al número de móvil (verde=movimiento, ámbar=detenido, gris=apagado)
         const est = estadoMoviles.get(String(val).trim());
@@ -7061,6 +7534,7 @@ async function cargarAlertasDocumentos() {
   return out;
 }
 async function refrescarAlertasDocs() {
+  if (isVigilante()) return;   // no ve vehículos ni documentos
   // Gestión Humana no ve vehículos ni licencias: solo sus contadores de Talento humano
   if (isGestionHumana()) { await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarPqrsfAcceso(false), refrescarPermisos(false), refrescarVacaciones(false), refrescarAntecedentes(false), refrescarIngresos(false), refrescarGhPend(false)]); buildSidebar(); return; }
   try { DOC_ALERTAS = await cargarAlertasDocumentos(); } catch { DOC_ALERTAS = []; }
@@ -9930,6 +10404,7 @@ function etiquetaUsuario(user) {
   if (CTX?.rol === 'admin') return `👤 ${nombre} · Administrador`;
   if (CTX?.rol === 'auditor') return `👤 ${nombre} · 🔎 Auditor`;
   if (CTX?.rol === 'gestion_humana') return `👤 ${nombre} · 👥 Gestión Humana`;
+  if (CTX?.rol === 'vigilante') return `👤 ${nombre} · 🚪 Portería`;
   if (CTX?.rol === 'afiliado') return `👤 ${nombre} · 🚗 Afiliado · ${(CTX.moviles || []).length} vehículo(s)`;
   if (CTX?.rol === 'despachador') {
     const hor = (CTX.hora_inicio || CTX.hora_fin) ? ` · 🕒 ${CTX.hora_inicio || '—'}${CTX.hora_fin ? '–' + CTX.hora_fin : ''}` : '';
@@ -15744,6 +16219,9 @@ function thMapa() {
       { k: 'vacaciones', icon: '🏖️', l: 'Vacaciones', e: 'si', id: 'nav-vacaciones', badge: () => VAC_MIOS,
         que: 'Formato FO-GH-82 con días hábiles, domingos y festivos; aprueban el área (afiliado, jefe o coordinador), Gestión Humana y Gerencia si aplica, y Nómina recibe. El empleado ve paso a paso en quién va en mis-solicitudes.html.',
         quien: 'Gestión Humana, Gerencia, Nómina y afiliados', ver: () => VAC_OK, abrir: openVacaciones, link: vacLinkUrl },
+      { k: 'acuerdos-vac', icon: '✍️', l: 'Acuerdos de vacaciones fraccionadas', e: 'si', id: 'nav-vaa', badge: () => VAA_N,
+        que: 'Gestión Humana arma los bloques de vacaciones de cada conductor (inicio, último día, días y reintegro) y los publica; el conductor los lee y los acepta con firma —o dice que no, con motivo— desde el menú del preoperacional. Queda la constancia con la hora, el texto exacto y una huella; del aceptado se crean con un botón las solicitudes FO-GH-82.',
+        quien: 'Gestión Humana', ver: () => VAA_OK, abrir: () => openAcuerdos(), link: vaaLinkUrl },
       { k: 'labores', tabla: 'asistencia', l: 'Inicio y fin de labores', e: 'si',
         que: 'Los monitores marcan el inicio y el fin; se cruza con los horarios y avisa del ingreso tarde.',
         donde: '🚌 Despachos → Inicio y fin de labores', quien: 'Monitores y administración' },
@@ -17614,11 +18092,18 @@ function liqPrepararVista(vista, titulo, navId = 'nav-liq') {
   const b = liqBody(); if (b) b.scrollTop = 0;
   return ++_liq.tok;
 }
-// El «Volver» de las páginas de adentro: a la lista (con sus filtros) o a lo que hay que corregir
+// El «Volver» de las páginas de adentro: a la lista (con sus filtros), a lo que hay que corregir, o a la
+// cartera / la mora cuando de ahí se vino a ver los archivos del banco
+const LIQ_VOLVER = {
+  revisar: ['‹ Volver a lo que hay que corregir', () => liqVerRevisar()],
+  cartera: ['‹ Volver a la cartera', () => openCartera()],
+  mora: ['‹ Volver a los conductores en mora', () => openMora()],
+};
 function liqBotonVolver(a = _liq.volver) {
-  const b = pstEl('button', 'btn btn-sec liq-volver', a === 'revisar' ? '‹ Volver a lo que hay que corregir' : '‹ Volver a Liquidaciones');
+  const [txt, ir] = LIQ_VOLVER[a] || ['‹ Volver a Liquidaciones', () => openLiquidaciones({ mantener: true })];
+  const b = pstEl('button', 'btn btn-sec liq-volver', txt);
   b.type = 'button';
-  b.addEventListener('click', () => (a === 'revisar' ? liqVerRevisar() : openLiquidaciones({ mantener: true })));
+  b.addEventListener('click', ir);
   return b;
 }
 // ↻ de la barra: vuelve a leer lo que está a la vista
@@ -17627,6 +18112,7 @@ function liqRecargar() {
   _liqCarCache.clear();
   if (_liq.vista === 'revisar') return liqVerRevisar();
   if (_liq.vista === 'colillas') return liqVerColillas();
+  if (_liq.vista === 'banco') return liqVerBanco(_liq.volver);
   if (_liq.vista === 'cpq') { cpqOlvidarCartera(); return liqVerConsignaPor(); }
   if (_liq.vista === 'dia' && _liq.fila) return abrirLiqDia(_liq.fila.movil, _liq.fila.fecha);
   return openLiquidaciones({ mantener: true });
@@ -17869,7 +18355,8 @@ function pintarLiqArmazon() {
         <button type="button" class="btn btn-sm" id="liq-sync">🔄 Traer lo nuevo de la hoja</button></section>
       <section class="liq-est" id="liq-banco"><h4>🏦 Recaudo del banco</h4>
         <p class="liq-banco-txt">consultando…</p>
-        <button type="button" class="btn btn-sm" id="liq-banco-cargar">📥 Cargar recaudo del banco</button>
+        <span class="liq-est-acc"><button type="button" class="btn btn-sm" id="liq-banco-cargar">📥 Cargar recaudo del banco</button>
+          <button type="button" class="btn btn-sm btn-sec" id="liq-banco-ver">Ver qué días hay ›</button></span>
         <small>Los zip del correo tal cual, varios a la vez, o el Excel</small>
         <input type="file" id="liq-banco-file" accept="${LIQ_BANCO_ACEPTA}" multiple hidden></section>
       <section class="liq-est"><h4>💼 Cartera por conductor</h4>
@@ -17927,14 +18414,15 @@ function pintarLiqArmazon() {
   body.querySelector('#liq-banco-file').addEventListener('change', (e) => {
     liqCargarExtractos([...e.target.files]).finally(() => { e.target.value = ''; });
   });
-  liqPintarBanco();
+  body.querySelector('#liq-banco-ver').addEventListener('click', () => liqVerBanco('lista'));
   body.querySelector('#liq-colillas').addEventListener('click', liqVerColillas);
   body.querySelector('#liq-col-link').addEventListener('click', liqCopiarEnlaceColilla);
   liqContarColillas();
   body.querySelector('#liq-cartera').addEventListener('click', () => openCartera());
   body.querySelector('#liq-mora').addEventListener('click', () => openMora());
   body.querySelector('#liq-cpq').addEventListener('click', () => liqVerConsignaPor());
-  liqContarCartera();
+  liqContarCartera();      // primero: el banco usa el arranque que trae esta misma consulta
+  liqPintarBanco();
   liqContarConsignaPor();
 }
 
@@ -18696,29 +19184,84 @@ async function liqEstadoBanco() {
   return _liqBanco;
 }
 
-// "18 días cargados, del 31/10 al 19/11 · sin archivo: 01/11, 02/11". Los días sin archivo se buscan en
-// los últimos 45 días cargados: un domingo sin pagos puede no traer archivo, pero conviene preguntarlo.
-function liqBancoTxt(b) {
+// Los días del banco desde el arranque de la cartera hasta hoy, cada uno con su estado:
+//   ok      → hay un archivo cargado que trae ese día
+//   falta   → día hábil (lunes a sábado, no festivo) ya pasado y sin archivo: hay que buscarlo en el correo
+//   domfest → domingo o festivo sin archivo: el banco solo lo manda si alguien consignó
+//   hoy     → el de hoy todavía no llega
+// `fest` es un Map fecha → nombre del festivo ('' = no es); sin él, un festivo sin archivo sale como «falta».
+// propios = los archivos de ESE día; dentro = un archivo de otro día que también trae pagos de este
+// (el del 31/10 trae lo que se consignó el 30/10 después del corte).
+function liqBancoDias(b, desde, hoy, fest) {
+  const out = [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(desde)) || !/^\d{4}-\d{2}-\d{2}$/.test(String(hoy))) return out;
+  const arch = ((b && b.archivos) || []).filter((a) => !/^PRUEBA/.test(a.archivo));
+  for (let f = desde; f <= hoy; f = liqMasDias(f, 1)) {
+    const dow = new Date(f + 'T12:00:00Z').getUTCDay();
+    const cubre = arch.filter((a) => f >= a.desde && f <= a.hasta);
+    const festivo = (fest && fest.get(f)) || '';
+    const est = cubre.length ? 'ok' : f === hoy ? 'hoy' : dow === 0 || festivo ? 'domfest' : 'falta';
+    out.push({ f, dow, est, festivo, propios: cubre.filter((a) => a.hasta === f), dentro: cubre.filter((a) => a.hasta !== f) });
+  }
+  return out;
+}
+
+// La línea de las tarjetas: "18 días cargados, del 31/10/2026 al 19/11/2026 · ⚠️ faltan 3: 20/11, 21/11, 23/11".
+// Sin `dias` (no se supo el arranque) solo dice qué hay cargado.
+function liqBancoTxt(b, dias) {
   if (!b) return 'no se pudo consultar';
   if (!b.dias) return 'todavía no hay ninguno cargado';
-  const base = b.dias === 1 ? `1 día cargado: ${fechaLegible(b.desde)}`
-    : `${b.dias} días cargados, del ${fechaLegible(b.desde)} al ${fechaLegible(b.hasta)}`;
-  const tiene = (f) => (b.archivos || []).some((a) => !/^PRUEBA/.test(a.archivo) && f >= a.desde && f <= a.hasta);
-  const faltan = [];
-  const fin = new Date(b.hasta + 'T12:00:00Z');
-  for (let d = new Date(fin.getTime() - 45 * 864e5); d < fin; d = new Date(d.getTime() + 864e5)) {
-    const f = d.toISOString().slice(0, 10);
-    if (f > b.desde && !tiene(f)) faltan.push(f);
+  if (!dias) {
+    return b.dias === 1 ? `1 día cargado: ${fechaLegible(b.desde)}`
+      : `${b.dias} días cargados, del ${fechaLegible(b.desde)} al ${fechaLegible(b.hasta)}`;
   }
-  if (!faltan.length) return base;
-  const lista = faltan.slice(-6).map((f) => fechaLegible(f).slice(0, 5)).join(', ');
-  return `${base} · sin archivo: ${faltan.length > 6 ? `${faltan.length} días (los últimos ${lista})` : lista}`;
+  const ok = dias.filter((d) => d.est === 'ok'), faltan = dias.filter((d) => d.est === 'falta');
+  const base = !ok.length ? 'ningún día cargado desde el arranque'
+    : ok.length === 1 ? `1 día cargado: ${fechaLegible(ok[0].f)}`
+      : `${ok.length} días cargados, del ${fechaLegible(ok[0].f)} al ${fechaLegible(ok[ok.length - 1].f)}`;
+  if (!faltan.length) return `${base} · ✅ no falta ninguno`;
+  const lista = faltan.slice(-6).map((d) => fechaLegible(d.f).slice(0, 5)).join(', ');
+  return `${base} · ⚠️ ${faltan.length === 1 ? 'falta 1' : `faltan ${faltan.length}`}: `
+    + (faltan.length > 6 ? `los últimos ${lista}` : lista);
+}
+
+// cartera_conductores, una sola consulta para la tarjeta de la cartera y el arranque del banco
+let _liqConductoresP = null;
+function liqCarteraConductores(fresca = false) {
+  if (fresca || !_liqConductoresP) {
+    _liqConductoresP = sb.rpc('cartera_conductores').then((r) => {
+      const d = r.error ? null : r.data;
+      if (d && d.ok && d.desde) _liqCarDesde = d.desde;
+      if (!d || !d.ok) _liqConductoresP = null;          // un error no se queda guardado
+      return d;
+    }, () => { _liqConductoresP = null; return null; });
+  }
+  return _liqConductoresP;
+}
+const liqArranque = async () => _liqCarDesde || ((await liqCarteraConductores()) || {}).desde || null;
+
+// El banco con sus días ya calificados (arranque → hoy). Los festivos se le preguntan a la base
+// (festivo_nombre) solo para los días hábiles sin archivo, que son pocos, y se guardan.
+const _liqFest = new Map();
+async function liqBancoResumen() {
+  const [b, arranque] = await Promise.all([liqEstadoBanco(), liqArranque().catch(() => null)]);
+  if (!b || !b.dias) return { b, dias: null };
+  const desde = arranque || b.desde, hoy = hoyServidor();
+  const cand = liqBancoDias(b, desde, hoy, _liqFest).filter((d) => d.est === 'falta' && !_liqFest.has(d.f)).map((d) => d.f);
+  await liqEnTandas(cand, 6, async (f) => {
+    try { const r = await sb.rpc('festivo_nombre', { d: f }); if (!r.error) _liqFest.set(f, r.data || ''); } catch (e) { /* sin red */ }
+  });
+  return { b, desde, hoy, arranque, dias: liqBancoDias(b, desde, hoy, _liqFest) };
 }
 
 async function liqPintarBanco() {
   const box = $('liq-banco');
   if (!box) return;
-  box.querySelector('.liq-banco-txt').textContent = liqBancoTxt(await liqEstadoBanco());
+  const r = await liqBancoResumen();
+  if (!box.isConnected) return;
+  const p = box.querySelector('.liq-banco-txt');
+  p.textContent = liqBancoTxt(r.b, r.dias);
+  p.classList.toggle('mal', (r.dias || []).some((d) => d.est === 'falta'));
 }
 
 const _sinTilde = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -18874,9 +19417,129 @@ async function liqCargarExtractos(files) {
   // Pagos nuevos: la columna «Pago» de la lista se vuelve a cruzar con el banco
   if (nuevas) {
     _liqCarCache.clear();
+    _liqConductoresP = null;
     if (currentView === 'liquidaciones' && _liq.vista === 'lista' && $('liq-lista')) cargarLiqPagina();
   }
   return { dias: ds, nuevas, repetidas, errores };
+}
+
+// ---------- 🏦 Archivos del banco: qué días están cargados ----------
+// Día por día desde el arranque de la cartera: si el archivo del banco de ese día está cargado, si
+// falta, o si es domingo/festivo sin archivo (el banco solo lo manda si alguien consignó). Lo que
+// falta es lo que importa: mientras un día no esté, la cartera no ve lo que se consignó ese día.
+const LIQ_DOW = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+function liqCuando(t) {
+  if (!t) return '—';
+  try {
+    return new Date(t).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit',
+      hour: '2-digit', minute: '2-digit', hour12: false });
+  } catch (e) { return String(t); }
+}
+async function liqVerBanco(volver = 'lista') {
+  if (!isAdmin()) return;
+  const tok = liqPrepararVista('banco', '🏦 Archivos del banco');
+  _liq.volver = volver;
+  const body = liqBody();
+  body.innerHTML = '<div class="loading">Revisando los archivos del banco…</div>';
+  const r = await liqBancoResumen();
+  if (!liqVivo(tok)) return;
+  body.innerHTML = '';
+  body.appendChild(liqBotonVolver(volver));
+  const sub = $('pst-sub');
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = LIQ_BANCO_ACEPTA; inp.multiple = true; inp.hidden = true;
+  body.appendChild(inp);
+  const botones = () => body.querySelectorAll('[data-cargar]');
+  inp.addEventListener('change', async () => {
+    const files = [...inp.files];
+    inp.value = '';
+    if (!files.length) return;
+    botones().forEach((b) => { b.disabled = true; b.textContent = 'Cargando…'; });
+    try { await liqCargarExtractos(files); } finally { if (liqVivo(tok)) liqVerBanco(volver); }
+  });
+  const enganchar = () => botones().forEach((b) => b.addEventListener('click', () => inp.click()));
+
+  if (!r.b) {
+    if (sub) sub.textContent = '';
+    body.appendChild(pstEl('div', 'cump-empty', 'No se pudo consultar el banco.'));
+    return;
+  }
+  if (!r.dias) {
+    if (sub) sub.textContent = 'Todavía no hay ningún archivo del banco cargado';
+    const v = pstEl('section', 'liq-verif');
+    v.innerHTML = `<div class="liq-verif-t"><b>Todavía no hay ningún archivo del banco</b>
+      <small>Sube los zip del correo «Archivo Recaudo» tal como llegan; puedes elegir varios a la vez.</small></div>
+      <button type="button" class="btn" data-cargar>📥 Cargar los zip del banco</button>`;
+    body.appendChild(v);
+    enganchar();
+    return;
+  }
+  const dd = (f) => fechaLegible(f).slice(0, 5);
+  const dias = r.dias, hoy = r.hoy;
+  const ok = dias.filter((d) => d.est === 'ok'), faltan = dias.filter((d) => d.est === 'falta');
+  const ult = ok.length ? ok[ok.length - 1].f : null;
+  const reales = (r.b.archivos || []).filter((a) => !/^PRUEBA/.test(a.archivo));
+  const enRango = reales.filter((a) => a.hasta >= r.desde), antes = reales.filter((a) => a.hasta < r.desde);
+  const suma = (xs, k) => xs.reduce((s, a) => s + Number(a[k] || 0), 0);
+  if (sub) {
+    sub.textContent = r.arranque ? `Desde el arranque de la cartera (${fechaLegible(r.arranque)}) hasta hoy · el banco es la prueba del pago`
+      : `Desde el primer archivo cargado (${fechaLegible(r.desde)}) hasta hoy`;
+  }
+
+  const kpis = pstEl('div', 'pst-kpis');
+  const tUlt = pstTile('Último día cargado', ult ? fechaLegible(ult) : '—',
+    ult ? (carDias(ult, hoy) <= 1 ? 'al día' : `hace ${carDias(ult, hoy)} días`) : 'ninguno desde el arranque');
+  const tFal = pstTile('Faltan', pstNum(faltan.length), faltan.length ? 'días hábiles sin archivo' : 'no falta ninguno');
+  tFal.classList.add(faltan.length ? 'car-t-debe' : 'car-t-ok');
+  kpis.append(tUlt,
+    pstTile('Días con archivo', pstNum(ok.length), `de ${dias.length} desde el ${dd(r.desde)}`),
+    tFal,
+    pstTile('Consignaciones', pstNum(suma(enRango, 'filas')), liqPlata(suma(enRango, 'valor'))));
+  body.appendChild(kpis);
+
+  const aviso = pstEl('section', 'liq-verif' + (faltan.length ? ' liq-banco-falta' : ' liq-banco-bien'));
+  aviso.setAttribute('role', faltan.length ? 'alert' : 'status');
+  aviso.innerHTML = faltan.length ? `
+    <div class="liq-verif-t"><b>⚠️ ${faltan.length === 1 ? 'Falta 1 archivo' : `Faltan ${faltan.length} archivos`} del banco</b>
+      <span>${faltan.map((d) => `<b>${LIQ_DOW[d.dow]} ${dd(d.f)}</b>`).join(' · ')}</span>
+      <small>Búscalos en el correo «Archivo Recaudo» del banco y súbelos tal como llegan (puedes elegir varios zip a la vez).
+        Mientras falten, la cartera no ve lo que se consignó esos días: alguien que sí pagó puede salir debiendo.</small></div>
+    <button type="button" class="btn" data-cargar>📥 Cargar los zip del banco</button>` : `
+    <div class="liq-verif-t"><b>✅ Están todos los días hábiles hasta ayer</b>
+      <small>Los domingos y festivos sin archivo son normales: el banco solo lo manda si alguien consignó.</small></div>
+    <button type="button" class="btn" data-cargar>📥 Cargar los zip del banco</button>`;
+  body.appendChild(aviso);
+
+  const chip = (cls, txt) => `<span class="liq-pago-chip ${cls}">${txt}</span>`;
+  const fila = (d) => {
+    const dia = `<b>${LIQ_DOW[d.dow]} ${esc(fechaLegible(d.f))}</b>`;
+    if (d.est === 'ok') {
+      const p = d.propios;
+      const est = chip('ok', '✅ Cargado') + (p.length ? '' : `<br><small>viene en el archivo del ${esc(dd(d.dentro[0].hasta))}</small>`);
+      return `<tr class="liq-bd-ok"><td>${dia}</td><td>${est}</td>
+        <td>${p.length ? pstNum(suma(p, 'filas')) : '—'}</td><td>${p.length ? liqPlata(suma(p, 'valor')) : '—'}</td>
+        <td>${p.length ? p.map((a) => `<small>${esc(a.archivo)}</small>`).join('<br>') : '—'}</td>
+        <td>${p.length ? esc(liqCuando(p.map((a) => a.cargado_en).sort().pop())) : '—'}</td></tr>`;
+    }
+    const est = d.est === 'falta' ? chip('debe', '❌ Falta') + '<br><small class="mal">búscalo en el correo del banco</small>'
+      : d.est === 'hoy' ? chip('parcial', '⏳ Hoy') + '<br><small>todavía no llega</small>'
+        : chip('neutro', d.festivo ? '⚪ Festivo' : '⚪ Domingo')
+          + `<br><small>${d.festivo ? esc(d.festivo) + ' · ' : ''}sin archivo: normal si nadie consignó</small>`;
+    return `<tr class="liq-bd-${d.est}"><td>${dia}</td><td>${est}</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>`;
+  };
+  const card = pstEl('section', 'pst-card liq-lista-card');
+  card.innerHTML = `<div class="pst-card-h"><div><h4>Día por día</h4>
+      <div class="pst-nota">Lo más nuevo arriba · cada correo «Archivo Recaudo» trae el zip de un día · subir el mismo zip dos veces no duplica nada</div></div></div>
+    <div class="liq-tabla-wrap"><table class="liq-rev liq-dia-tabla liq-banco-tabla"><thead><tr><th>Día</th><th>Estado</th>
+      <th>Consignaciones</th><th>Valor</th><th>Archivo</th><th>Cargado el</th></tr></thead>
+      <tbody>${dias.slice().reverse().map(fila).join('')}</tbody></table></div>
+    ${antes.length ? `<details class="liq-banco-antes"><summary>${antes.length} archivo(s) de antes del arranque · no cuentan para la cartera</summary>
+      <div class="liq-tabla-wrap"><table class="liq-rev liq-dia-tabla"><thead><tr><th>Días</th><th>Consignaciones</th><th>Valor</th><th>Archivo</th><th>Cargado el</th></tr></thead>
+        <tbody>${antes.map((a) => `<tr><td>${a.desde === a.hasta ? esc(fechaLegible(a.desde)) : `${esc(dd(a.desde))} al ${esc(fechaLegible(a.hasta))}`}</td>
+          <td>${pstNum(a.filas)}</td><td>${liqPlata(a.valor)}</td><td><small>${esc(a.archivo)}</small></td><td>${esc(liqCuando(a.cargado_en))}</td></tr>`).join('')}</tbody></table></div>
+    </details>` : ''}`;
+  body.appendChild(card);
+  enganchar();
 }
 
 // ---------- 🧾 Colillas de consignación (sql/149) ----------
@@ -19377,6 +20040,7 @@ function renderMora() {
   const nota = pstEl('div', 'pst-nota mora-nota');
   nota.innerHTML = `🏦 Banco cargado hasta el <b>${hasta ? esc(fechaLegible(hasta)) : '—'}</b>: lo liquidado después todavía no puede estar
     en mora (puede que ya hayan pagado). · <button type="button" class="lnk" id="mora-cargar">📥 Cargar los zip del banco</button>
+    · <button type="button" class="lnk" id="mora-dias">Ver qué días hay ›</button>
     <input type="file" id="mora-file" accept="${LIQ_BANCO_ACEPTA}" multiple hidden>
     · Las liquidaciones sin cédula no se le cobran a nadie: <button type="button" class="lnk" id="mora-rev">🔎 Qué corregir en la hoja</button>`;
   body.appendChild(nota);
@@ -19389,6 +20053,7 @@ function renderMora() {
     if (r && r.nuevas && currentView === 'mora') { _liqCarCache.clear(); cargarMora(); }
   });
   nota.querySelector('#mora-rev').addEventListener('click', liqVerRevisar);
+  nota.querySelector('#mora-dias').addEventListener('click', () => liqVerBanco('mora'));
 
   const card = pstEl('section', 'pst-card pst-ancha mora-card');
   card.innerHTML = `<div class="pst-card-h"><div><h4>Quiénes están en mora</h4>
@@ -19544,8 +20209,7 @@ async function liqContarCartera() {
   const el = $('liq-car-txt');
   if (!el) return;
   try {
-    const { data, error } = await sb.rpc('cartera_conductores');
-    if (error) throw error;
+    const data = await liqCarteraConductores(true);
     if (!data || !data.ok) { el.textContent = (data && data.error) || 'no se pudo consultar'; return; }
     const deben = (data.filas || []).filter((x) => Number(x.debe) > 0);
     el.textContent = `${deben.length} conductor(es) deben ${liqPlata(deben.reduce((s, x) => s + Number(x.debe), 0))}`
@@ -19720,9 +20384,15 @@ function carBancoLinea() {
   const div = pstEl('div', 'pst-nota car-banco');
   div.innerHTML = `🏦 <b>Recaudo del banco:</b> <span class="car-banco-txt">consultando…</span>
     · <button type="button" class="lnk" id="car-banco-cargar">📥 Cargar los zip del banco</button>
+    · <button type="button" class="lnk" id="car-banco-ver">Ver qué días hay ›</button>
     <input type="file" id="car-banco-file" accept="${LIQ_BANCO_ACEPTA}" multiple hidden>`;
   const txt = div.querySelector('.car-banco-txt');
-  liqEstadoBanco().then((b) => { txt.textContent = liqBancoTxt(b); });
+  const pintar = () => liqBancoResumen().then((r) => {
+    txt.textContent = liqBancoTxt(r.b, r.dias);
+    txt.classList.toggle('car-banco-falta', (r.dias || []).some((d) => d.est === 'falta'));
+  });
+  pintar();
+  div.querySelector('#car-banco-ver').addEventListener('click', () => liqVerBanco('cartera'));
   const inp = div.querySelector('#car-banco-file'), btn = div.querySelector('#car-banco-cargar');
   btn.addEventListener('click', () => inp.click());
   inp.addEventListener('change', async () => {
@@ -19733,7 +20403,7 @@ function carBancoLinea() {
     try {
       const r = await liqCargarExtractos(files);
       if (r && r.nuevas) await cargarCartera();
-      else txt.textContent = liqBancoTxt(_liqBanco);
+      else await pintar();
     } finally { btn.disabled = false; btn.textContent = '📥 Cargar los zip del banco'; }
   });
   return div;
@@ -25429,10 +26099,11 @@ async function exportarPermisos(btn) {
 // calcula la base: días hábiles sin domingos ni festivos, y el sábado solo para quien lo trabaja.
 // ===================================================================================
 let VAC_OK = false, VAC_GH = false, VAC_GER = false, VAC_NOM = false, VAC_AFI = false, VAC_MIOS = 0;
+let VAC_ACU_AFI = 0;   // 227: acuerdos de vacaciones fraccionadas que esperan al afiliado que entró
 // Quién aprueba por el área (sql/169): el afiliado con su cuenta; jefe y coordinador, Gestión Humana en su nombre.
 const VAC_AREA = { AFILIADO: 'Afiliado', COORDINADOR: 'Coordinador de ruta', JEFE: 'Jefe inmediato' };
 const VAC_AREA_DE = { AFILIADO: 'del afiliado', COORDINADOR: 'del coordinador de ruta', JEFE: 'del jefe inmediato' };
-const _vac = { rows: [], vista: 'decidir', q: '', abierto: null, persona: null, recien: new Set() };
+const _vac = { rows: [], vista: 'decidir', q: '', abierto: null, persona: null, recien: new Set(), acu: [] };
 const VAC_VISTAS = [
   { key: 'decidir', label: 'Por hacer' },
   { key: 'PENDIENTE', label: 'Pendientes' },
@@ -25461,7 +26132,9 @@ async function refrescarVacaciones(rebuild = true) {
     VAC_NOM = !!(data && data.es_nomina);
     VAC_AFI = !!(data && data.es_afiliado);
     VAC_MIOS = Number((data && data.mios) || 0);
-  } catch { VAC_OK = false; VAC_GH = false; VAC_GER = false; VAC_NOM = false; VAC_AFI = false; VAC_MIOS = 0; }
+    VAC_ACU_AFI = Number((data && data.acuerdos_afiliado) || 0);
+  } catch { VAC_OK = false; VAC_GH = false; VAC_GER = false; VAC_NOM = false; VAC_AFI = false; VAC_MIOS = 0; VAC_ACU_AFI = 0; }
+  await refrescarAcuerdosVac();   // ✍️ acuerdos de vacaciones fraccionadas (sql/225): solo Gestión Humana
   if (rebuild) buildSidebar();
 }
 
@@ -25493,6 +26166,7 @@ function vacModal() {
       <input type="search" class="asp-q" placeholder="🔎 Nombre, cédula, código o radicado" aria-label="Buscar">
       <span class="spacer"></span>
       ${VAC_GH ? '<button type="button" class="btn btn-sm btn-primary" data-nueva>➕ Registrar</button>' : ''}
+      ${VAC_GH && VAA_OK ? '<button type="button" class="btn btn-sm" data-acuerdos title="Vacaciones por bloques que el conductor acepta y firma (sql/225)">✍️ Acuerdos fraccionados</button>' : ''}
       ${VAC_AFI ? '' : '<button type="button" class="btn btn-sm" data-link title="Copia el link para pedir y el de consultar cómo va">🔗 Links para el empleado</button>'}
       <button type="button" class="btn btn-sm" data-excel>⬇️ Excel</button>
       <button type="button" class="btn btn-sm" data-recargar title="Recargar" aria-label="Recargar">🔄</button>
@@ -25501,11 +26175,14 @@ function vacModal() {
   </div>`;
   m.addEventListener('click', (e) => {
     if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
+    const ad = e.target.closest('[data-acu-dec]');
+    if (ad) { vacAcuDecidir(ad); return; }
     const ap = e.target.closest('[data-ap]');
     if (ap) { vacCheck(ap); return; }
     const v = e.target.closest('[data-vista]');
     if (v) { _vac.vista = v.dataset.vista; _vac.recien.clear(); renderVacaciones(); return; }
     if (e.target.closest('[data-nueva]')) { vacRegistrarAbrir(); return; }
+    if (e.target.closest('[data-acuerdos]')) { openAcuerdos(); return; }
     if (e.target.closest('[data-link]')) { vacCopiarLink(); return; }
     const x = e.target.closest('[data-excel]'); if (x) { exportarVacaciones(x); return; }
     if (e.target.closest('[data-recargar]')) { cargarVacaciones(); return; }
@@ -25529,9 +26206,11 @@ async function cargarVacaciones() {
   try {
     // El afiliado no lee la tabla: solo las de los conductores de sus carros, sin correos (sql/169).
     if (VAC_AFI) {
-      const { data, error } = await sb.rpc('vacaciones_afiliado');
+      // 227: también los acuerdos de vacaciones fraccionadas que el afiliado aprueba antes que el conductor.
+      const [{ data, error }, acu] = await Promise.all([sb.rpc('vacaciones_afiliado'), sb.rpc('vac_acuerdo_afiliado')]);
       if (error) throw error;
       _vac.rows = (data && data.ok && data.filas) || [];
+      _vac.acu = (!acu.error && acu.data && acu.data.ok && acu.data.filas) || [];
     } else {
       const { data, error } = await sb.from('vacaciones').select('*').order('radicado', { ascending: false }).limit(3000);
       if (error) throw error;
@@ -25571,13 +26250,14 @@ function renderVacaciones() {
     rows = rows.filter((r) => [r.nombre, r.cedula, String(r.radicado), r.codigo, r.cargo, r.area, r.vehiculo]
       .some((v) => String(v || '').toLowerCase().includes(q)));
   }
+  const acu = VAC_AFI ? vacAcuAfiHtml() : '';
   if (!rows.length) {
-    body.innerHTML = `<div class="rst-empty">${_vac.vista === 'decidir'
+    body.innerHTML = `${acu}<div class="rst-empty">${_vac.vista === 'decidir'
       ? 'No tienes solicitudes pendientes. 👏' : 'No hay solicitudes en esta vista.'}</div>`;
     return;
   }
 
-  body.innerHTML = `${VAC_GH || VAC_GER || VAC_NOM || VAC_AFI ? `<div class="ap-ayuda">✔ ${VAC_AFI
+  body.innerHTML = `${acu}${VAC_GH || VAC_GER || VAC_NOM || VAC_AFI ? `<div class="ap-ayuda">✔ ${VAC_AFI
     ? 'Marca la casilla para aprobar las vacaciones de tu conductor; si te equivocas, desmárcala. Para negar, abre la solicitud (pide el motivo).'
     : 'Marca la casilla de tu área para aprobar; si te equivocas, desmárcala. Van en orden: primero el área (afiliado, jefe o coordinador), luego Gestión Humana, Gerencia y Nómina. Para negar, abre la solicitud (pide el motivo).'}</div>` : ''}
     <div class="pst-tabla-wrap perm-tabla"><table class="pst-tabla vac-tabla">
@@ -25602,6 +26282,58 @@ function renderVacaciones() {
   body.querySelectorAll('[data-vac]').forEach((f) => f.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); openVacacion(Number(f.dataset.vac)); }
   }));
+}
+
+// ✍️ 227: los acuerdos de vacaciones fraccionadas de los conductores de SUS buses. El afiliado aprueba las fechas
+// antes de que el conductor vea el acuerdo; si no le sirven, dice por qué y Gestión Humana las cambia.
+function vacAcuAfiHtml() {
+  const l = _vac.acu || [];
+  if (!l.length) return '';
+  const por = l.filter((a) => a.estado === 'POR_AFILIADO');
+  const otros = l.filter((a) => a.estado !== 'POR_AFILIADO').slice(0, 40);
+  const bloques = (a) => (a.bloques || []).map((b) => `<li><b>Bloque ${esc(b.n)}:</b> del ${esc(vacFecha(b.inicio))} al ${esc(vacFecha(b.fin))}
+      · ${esc(vacDias(b.dias))} hábiles · vuelve a trabajar el ${esc(vacFecha(b.regreso))}</li>`).join('');
+  const estado = (a) => (a.estado === 'BORRADOR' ? `⛔ No lo aprobaste${a.afil_nota ? ` («${a.afil_nota}»)` : ''}: Gestión Humana lo está cambiando`
+    : a.estado === 'PENDIENTE' ? '✅ Aprobado · esperando la firma del conductor'
+      : a.estado === 'ACEPTADO' ? '✅ Aprobado · el conductor lo firmó'
+        : a.estado === 'NO_ACEPTADO' ? '✅ Aprobado · el conductor no estuvo de acuerdo' : a.estado);
+  return `<section class="vac-acu-afi">
+      <h4 class="pqr-h">✍️ Vacaciones por bloques de tus conductores${por.length ? ` <span class="nav-badge">${por.length}</span>` : ''}</h4>
+      <div class="ap-ayuda">Gestión Humana propone las fechas en que sale a vacaciones cada conductor de tus buses. Apruébalas para que el
+        conductor pueda leer y firmar el acuerdo; si no te sirven, escribe por qué y Gestión Humana las cambia.</div>
+      ${por.length ? por.map((a) => `<div class="vac-acu-card">
+          <div><b>${esc(a.nombre || '')}</b> · bus ${esc(a.vehiculo || '')} · ${esc(a.temporada || '')}${a.periodo ? ` <span class="pst-nota">· período ${esc(a.periodo)}</span>` : ''}</div>
+          <ul class="vac-acu-bl">${bloques(a)}</ul>
+          <div class="vac-acu-acc">
+            <button type="button" class="btn btn-sm btn-primary" data-acu-dec="APROBADO" data-acu-id="${a.id}">✅ Aprobar las fechas</button>
+            <input type="text" data-acu-nota="${a.id}" maxlength="300" placeholder="Si no las apruebas, escribe por qué" aria-label="Motivo">
+            <button type="button" class="btn btn-sm" data-acu-dec="NEGADO" data-acu-id="${a.id}">⛔ No aprobar</button>
+          </div></div>`).join('') : '<div class="pst-nota" style="margin:4px 0 8px">No tienes acuerdos por aprobar. 👏</div>'}
+      ${otros.length ? `<details class="vac-acu-hist"><summary>Ya decididos (${otros.length})</summary><ul>${otros.map((a) => `<li><b>${esc(a.nombre || '')}</b>
+          · bus ${esc(a.vehiculo || '')} · ${esc(a.temporada || '')} — ${esc(estado(a))}${a.estado === 'PENDIENTE' && a.afil_estado === 'APROBADO'
+    ? ` <button type="button" class="btn btn-sm" data-acu-dec="PENDIENTE" data-acu-id="${a.id}">↩️ Quitar mi aprobación</button>` : ''}</li>`).join('')}</ul></details>` : ''}
+    </section>`;
+}
+
+async function vacAcuDecidir(btn) {
+  const id = Number(btn.dataset.acuId), estado = btn.dataset.acuDec;
+  const a = (_vac.acu || []).find((x) => x.id === id);
+  if (!a) return;
+  const inp = vacModal().querySelector(`[data-acu-nota="${id}"]`);
+  const nota = ((inp || {}).value || '').trim();
+  if (estado === 'NEGADO' && nota.length < 5) { toast('Escribe por qué no apruebas esas fechas.', 'err'); if (inp) inp.focus(); return; }
+  if (!confirm({ APROBADO: `¿Aprobar las fechas de vacaciones de ${a.nombre}? Desde ese momento el conductor ve el acuerdo y lo puede firmar.`,
+    NEGADO: '¿No aprobar estas fechas? Gestión Humana lee tu motivo y las cambia.',
+    PENDIENTE: '¿Quitar tu aprobación? El conductor deja de ver el acuerdo hasta que lo vuelvas a aprobar.' }[estado])) return;
+  btn.disabled = true;
+  try {
+    const { data, error } = await sb.rpc('vac_acuerdo_afiliado_decidir', { p_id: id, p_estado: estado, p_nota: nota || null });
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+    toast({ APROBADO: 'Aprobado: el conductor ya puede leer y firmar el acuerdo.', NEGADO: 'Listo: Gestión Humana verá tu motivo.',
+      PENDIENTE: 'Quitaste tu aprobación: el conductor ya no ve el acuerdo.' }[estado], 'ok');
+    await cargarVacaciones();
+  } catch (ex) { toast('No se pudo: ' + (ex.message || ex), 'err'); btn.disabled = false; }
 }
 
 // La casilla de cada área en la lista (sql/164): quien firma esa casilla la marca para aprobar y
@@ -25717,6 +26449,8 @@ function vacFichaHtml(r) {
           <span class="chip ${PERM_CHIP[r.estado] || 'chip-gray'}">${esc(VAC_ESTADO[r.estado] || r.estado)}</span>
           <span class="chip chip-indigo">Solicitada por: ${esc(VAC_POR[r.solicitada_por] || r.solicitada_por)}</span>
           <span class="chip chip-gray">${r.origen === 'APP' ? 'Registrada en la app' : 'Radicada por el link'}</span>
+          ${r.acuerdo_id && VAC_GH ? `<button type="button" class="chip chip-indigo vac-acu" data-acuerdo="${r.acuerdo_id}" title="Abrir la constancia del acuerdo que firmó el conductor">✍️ Acuerdo fraccionado # ${r.acuerdo_id} · bloque ${esc(r.acuerdo_bloque ?? '')} · 📄 constancia</button>`
+    : r.acuerdo_id ? `<span class="chip chip-indigo">✍️ Acuerdo fraccionado # ${r.acuerdo_id} · bloque ${esc(r.acuerdo_bloque ?? '')}</span>` : ''}
           ${r.nom_en ? '<span class="chip chip-green">📥 Recibida en nómina</span>' : ''}
         </div>
       </div>
@@ -25777,6 +26511,8 @@ function vacFichaHtml(r) {
 
 function vacConectarFicha(body, r) {
   const msg = body.querySelector('[data-msg]');
+  const acu = body.querySelector('[data-acuerdo]');
+  if (acu) acu.addEventListener('click', () => vaaImprimir(Number(acu.dataset.acuerdo)));
   const nota = () => ((body.querySelector('[data-nota]') || {}).value || '').trim() || null;
   const listo = async (txt) => {
     toast(txt, 'ok');
@@ -26131,6 +26867,1043 @@ async function exportarVacaciones(btn) {
   } catch (e) {
     toast('No se pudo exportar: ' + (e.message || e), 'err');
   } finally { btn.disabled = false; btn.textContent = prev; }
+}
+
+// ===================================================================================
+// ✍️ ACUERDOS DE VACACIONES FRACCIONADAS (sql/225)
+// Gestión Humana arma los bloques de cada conductor (1 a 3: inicio + días hábiles; la base calcula el último día y
+// el reintegro), los publica, y el conductor los lee y responde —acepta y firma, o dice que no con motivo— en
+// acuerdo-vacaciones.html, desde el menú del preoperacional. Lo respondido no se edita: se reprograma. Del acuerdo
+// aceptado GH crea con un botón las solicitudes FO-GH-82 (una por bloque), que siguen el flujo de 🏖️ Vacaciones.
+// Es una PÁGINA de la app (como 🎯 Indicadores); las ventanas son solo para la ficha, el cargue y el texto.
+// ===================================================================================
+let VAA_OK = false, VAA_N = 0;
+const _vaa = { rows: [], sol: {}, pest: 'PENDIENTE', q: '', temporada: '', sel: new Set(), ficha: null, persona: null,
+  imp: null, calcT: {} };
+// 227: el de un conductor del bus de un afiliado pasa primero por el afiliado (POR_AFILIADO) y después al conductor.
+const VAA_PEST = [['BORRADOR', '📝 Borradores'], ['POR_AFILIADO', '🚌 Con el afiliado'], ['PENDIENTE', '⏳ Por responder'], ['ACEPTADO', '✅ Aceptados'],
+  ['NO_ACEPTADO', '✋ No aceptados'], ['ANULADO', '🗑️ Anulados'], ['todos', 'Todos']];
+const VAA_ESTADO = { BORRADOR: 'Borrador', POR_AFILIADO: 'Con el afiliado', PENDIENTE: 'Por responder', ACEPTADO: 'Aceptado', NO_ACEPTADO: 'No aceptado', ANULADO: 'Anulado' };
+const VAA_CHIP = { BORRADOR: 'chip-gray', POR_AFILIADO: 'chip-blue', PENDIENTE: 'chip-amber', ACEPTADO: 'chip-green', NO_ACEPTADO: 'chip-red', ANULADO: 'chip-gray' };
+const VAA_EDITABLE = ['BORRADOR', 'POR_AFILIADO', 'PENDIENTE'];
+const VAA_ALERTAS = {
+  SIN_6_CONTINUOS: 'Ningún bloque llega a 6 días hábiles seguidos: el CST (art. 190) pide al menos 6 días hábiles continuos al año.',
+  MAS_15: 'Los bloques suman más de 15 días hábiles.',
+  INICIO_PASADO: 'Algún bloque empieza hoy o antes.',
+};
+const VAA_EVENTO = { CREADO: '🆕 Creado', MODIFICADO: '✏️ Cambiado', PUBLICADO: '📤 Publicado al conductor',
+  VISTO: '👀 El conductor lo abrió', ACEPTADO: '✅ Aceptado y firmado por el conductor', NO_ACEPTADO: '✋ El conductor no lo aceptó',
+  ANULADO: '🗑️ Anulado', SOLICITUDES: '🏖️ Solicitudes FO-GH-82 creadas',
+  AL_AFILIADO: '🚌 Enviado al afiliado del bus para que apruebe las fechas', AFILIADO_APROBADO: '🚌 El afiliado aprobó las fechas',
+  AFILIADO_NEGADO: '🚌 El afiliado no aprobó las fechas', AFILIADO_QUITADO: '🚌 Se quitó la aprobación del afiliado' };
+const VAA_COLS = 'id,cedula,nombre,cargo,codigo,vehiculo,temporada,periodo,sabado_habil,bloques,nota,estado,publicado_en,'
+  + 'publicado_por,visto_en,vistas,respuesta_en,motivo_no,huella,anulado_en,anulado_por,anulado_motivo,reemplaza_a,creado_en,creado_por,'
+  + 'req_afiliado,afiliado,afil_estado,afil_nota,afil_por,afil_en,afil_en_nombre,afil_fecha,afil_doc';
+
+async function refrescarAcuerdosVac() {
+  if (!VAC_GH) { VAA_OK = false; VAA_N = 0; return; }
+  try {
+    const { data, error } = await sb.rpc('vac_acuerdo_estado');
+    VAA_OK = !error && !!(data && data.ok);
+    // El aviso del menú es lo que le toca hacer a Gestión Humana: reprogramar los "no" (del conductor o del
+    // afiliado) y crear las solicitudes.
+    VAA_N = VAA_OK ? Number(data.no_aceptados || 0) + Number(data.sin_solicitud || 0) + Number(data.afiliado_no || 0) : 0;
+  } catch { VAA_OK = false; VAA_N = 0; }
+}
+
+function vaaLinkUrl() { return new URL('acuerdo-vacaciones.html', location.href).href; }
+// Fecha y hora en Colombia (las marcas de tiempo llegan en UTC).
+function vaaHora(ts) {
+  if (!ts) return '—';
+  try {
+    return new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', hour12: true }).format(new Date(ts));
+  } catch { return String(ts); }
+}
+const vaaF = (iso) => (iso ? fechaLegible(String(iso).slice(0, 10)) : '—');
+const vaaDdMm = (iso) => (iso ? `${String(iso).slice(8, 10)}/${String(iso).slice(5, 7)}` : '—');
+function vaaBloquesCorto(bl) {
+  return (bl || []).map((b) => `<span class="vaa-bqc" title="Bloque ${esc(b.n)}: ${esc(vaaF(b.inicio))} al ${esc(vaaF(b.fin))}, regresa el ${esc(vaaF(b.regreso))}">`
+    + `${esc(vaaDdMm(b.inicio))}–${esc(vaaDdMm(b.fin))} <b>${b.dias ?? '?'}d</b></span>`).join(' ');
+}
+const vaaTotal = (bl) => (bl || []).reduce((s, b) => s + (Number(b.dias) || 0), 0);
+const vaaIncompleto = (bl) => !(bl || []).length || (bl || []).some((b) => !b.inicio || !b.fin || !b.regreso || !(Number(b.dias) > 0));
+
+// ---------------- la página ----------------
+function vaaVista() {
+  let m = $('vaa-view');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'vaa-view'; m.className = 'malla-view ghi-vista vaa-vista'; m.hidden = true;
+  m.innerHTML = `<div class="toolbar cump-toolbar ghi-top">
+      <h2>✍️ Acuerdos de vacaciones fraccionadas</h2>
+      <span class="ghi-top-sub">Gestión Humana arma los bloques · el conductor los firma desde el menú del preoperacional</span>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-primary" data-vaa-nuevo>➕ Nuevo acuerdo</button>
+      <button type="button" class="btn" data-vaa-importar title="Cargar los bloques de muchos conductores desde un Excel">📥 Cargar Excel</button>
+      <button type="button" class="btn" data-vaa-texto title="El texto que lee y firma el conductor">📝 Texto del acuerdo</button>
+      <button type="button" class="btn" data-vaa-excel>⬇️ Excel</button>
+      <button type="button" class="btn" data-vaa-link title="Copiar el link para el conductor">🔗 Link</button>
+      <button type="button" class="btn" data-vaa-recargar title="Volver a traer los datos">🔄</button>
+      <button type="button" class="btn" data-vaa-volver>← Volver</button></div>
+    <nav class="ghi-pest" role="tablist" aria-label="Estados"></nav>
+    <div class="ghi-body vaa-body"><div class="loading">Cargando…</div></div>`;
+  m.addEventListener('click', vaaClick);
+  m.addEventListener('input', (e) => {
+    if (e.target.matches('[data-vaa-q]')) { _vaa.q = e.target.value; vaaPintarTabla(); }
+  });
+  m.addEventListener('change', (e) => {
+    if (e.target.matches('[data-vaa-temp]')) { _vaa.temporada = e.target.value; vaaPintar(); }
+    if (e.target.matches('[data-vaa-chk]')) {
+      const id = Number(e.target.dataset.vaaChk);
+      if (e.target.checked) _vaa.sel.add(id); else _vaa.sel.delete(id);
+      vaaPintarAcciones();
+    }
+    if (e.target.matches('[data-vaa-todos]')) {
+      vaaFiltradas().filter((r) => r.estado === 'BORRADOR').forEach((r) => { if (e.target.checked) _vaa.sel.add(r.id); else _vaa.sel.delete(r.id); });
+      vaaPintarTabla();
+    }
+  });
+  const ancla = $('perfilstats-view');
+  (ancla && ancla.parentElement ? ancla.parentElement : document.body).appendChild(m);
+  return m;
+}
+
+async function openAcuerdos(pest) {
+  if (!VAA_OK) { toast('Los acuerdos de vacaciones son de Gestión Humana.', 'err'); return; }
+  closeMenu();
+  const mv = $('vac-modal'); if (mv) mv.hidden = true;
+  if (pest) _vaa.pest = pest;
+  if (mapaFlotante) cerrarMapaFlotante();
+  cerrarRecorridoBus();
+  cerrarPanelesFlotantes();
+  if (mapTimer) { clearInterval(mapTimer); mapTimer = null; }
+  if (_rutasTimer) { clearInterval(_rutasTimer); _rutasTimer = null; }
+  $('app').classList.remove('view-map');
+  currentView = 'acuerdos-vac';
+  ocultarVistas('vaa-view');
+  vaaVista().hidden = false;
+  document.querySelectorAll('#sidebar button').forEach((b) => b.classList.remove('active'));
+  const nb = $('nav-vaa'); if (nb) nb.classList.add('active');
+  await vaaCargar();
+}
+
+async function vaaCargar() {
+  const body = vaaVista().querySelector('.vaa-body');
+  if (!_vaa.rows.length) body.innerHTML = '<div class="loading">Cargando…</div>';
+  try {
+    const [a, s] = await Promise.all([
+      sb.from('vac_acuerdos').select(VAA_COLS).order('id', { ascending: false }).limit(3000),
+      sb.from('vacaciones').select('id,radicado,acuerdo_id,acuerdo_bloque,estado').not('acuerdo_id', 'is', null).limit(3000)]);
+    if (a.error) throw a.error;
+    if (s.error) throw s.error;
+    _vaa.rows = a.data || [];
+    _vaa.sol = {};
+    (s.data || []).forEach((v) => { (_vaa.sol[v.acuerdo_id] = _vaa.sol[v.acuerdo_id] || []).push(v); });
+    Object.values(_vaa.sol).forEach((l) => l.sort((x, y) => (x.acuerdo_bloque || 0) - (y.acuerdo_bloque || 0)));
+    const ids = new Set(_vaa.rows.map((r) => r.id));
+    [..._vaa.sel].forEach((id) => { if (!ids.has(id)) _vaa.sel.delete(id); });
+    vaaPintar();
+    refrescarAcuerdosVac().then(() => buildSidebar());
+  } catch (e) {
+    body.innerHTML = `<div class="cump-empty">No se pudo cargar: ${esc(e.message || e)}</div>`;
+  }
+}
+
+// Las solicitudes vivas que salieron de un acuerdo.
+const vaaSolVivas = (id) => (_vaa.sol[id] || []).filter((v) => v.estado !== 'ANULADO' && v.estado !== 'NEGADO');
+
+function vaaFiltradas(conPest = false) {
+  const q = _vaa.q.trim().toLowerCase();
+  return _vaa.rows.filter((r) => (!_vaa.temporada || r.temporada === _vaa.temporada)
+    && (!conPest || _vaa.pest === 'todos' || r.estado === _vaa.pest)
+    && (!q || [r.nombre, r.cedula, r.codigo, r.vehiculo, r.temporada, String(r.id)].some((v) => String(v || '').toLowerCase().includes(q))));
+}
+
+function vaaPintar() {
+  const m = vaaVista();
+  const base = vaaFiltradas(false);
+  const n = (k) => (k === 'todos' ? base.length : base.filter((r) => r.estado === k).length);
+  m.querySelector('.ghi-pest').innerHTML = VAA_PEST.map(([k, t]) =>
+    `<button type="button" role="tab" class="ghi-tab${_vaa.pest === k ? ' on' : ''}" aria-selected="${_vaa.pest === k}" data-vaa-pest="${k}">${t} <b>${n(k) || ''}</b></button>`).join('');
+  const temps = [...new Set(_vaa.rows.map((r) => r.temporada))].sort();
+  const body = m.querySelector('.vaa-body');
+  if (!_vaa.rows.length) {
+    body.innerHTML = `<div class="vaa-vacio"><div style="font-size:40px">✍️</div>
+      <b>Todavía no hay acuerdos.</b>
+      <p>Arma el de un conductor con <b>➕ Nuevo acuerdo</b>, o los de muchos con <b>📥 Cargar Excel</b>. Quedan en borrador hasta que los publiques;
+      desde ahí el conductor los ve en el menú del preoperacional («✍️ Acuerdo de vacaciones»), los lee y los firma.</p>
+      <p>Antes de publicar el primero, revisa el texto en <b>📝 Texto del acuerdo</b>: debe estar validado por Gestión Humana.</p></div>`;
+    return;
+  }
+  body.innerHTML = `<div class="vaa-filtros">
+      <input type="search" data-vaa-q placeholder="🔎 Nombre, cédula, código, bus o #" value="${esc(_vaa.q)}" aria-label="Buscar">
+      <select data-vaa-temp aria-label="Temporada"><option value="">Todas las temporadas</option>${temps.map((t) =>
+    `<option value="${esc(t)}"${t === _vaa.temporada ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
+      <span class="spacer"></span><span data-vaa-acciones></span></div>
+    <div data-vaa-tabla></div>`;
+  vaaPintarTabla();
+}
+
+function vaaPintarAcciones() {
+  const box = vaaVista().querySelector('[data-vaa-acciones]'); if (!box) return;
+  const borr = vaaFiltradas(true).filter((r) => r.estado === 'BORRADOR');
+  const sel = borr.filter((r) => _vaa.sel.has(r.id));
+  box.innerHTML = _vaa.pest === 'BORRADOR' && borr.length
+    ? `<button type="button" class="btn btn-sm btn-primary" data-vaa-publicar${sel.length ? '' : ' disabled'}>📤 Publicar ${sel.length ? sel.length + ' ' : ''}</button>
+       <span class="pst-nota">Solo se publican los completos. Los de conductores de afiliados van primero al afiliado del bus.</span>` : '';
+}
+
+function vaaPintarTabla() {
+  const box = vaaVista().querySelector('[data-vaa-tabla]'); if (!box) return;
+  const rows = vaaFiltradas(true);
+  vaaPintarAcciones();
+  if (!rows.length) { box.innerHTML = '<div class="cump-empty">No hay acuerdos en esta vista.</div>'; return; }
+  const borr = _vaa.pest === 'BORRADOR';
+  const ayuda = {
+    BORRADOR: 'Todavía no los ve el conductor. Ábrelos para completar los bloques, o marca los completos y publícalos. Los de conductores de afiliados van primero al afiliado del bus; si el afiliado no aprueba, vuelven aquí con su motivo.',
+    POR_AFILIADO: 'El conductor todavía no los ve: primero el afiliado del bus aprueba las fechas desde su cuenta («🏖️ Vacaciones de mis conductores»). Si no entra a la app, abre el acuerdo y márcalo en su nombre con la fecha y el soporte.',
+    PENDIENTE: 'Ya los puede ver el conductor. «Visto» dice si ya lo abrió. Mientras no responda, todavía se pueden cambiar (si cambian las fechas de uno de afiliado, vuelve al afiliado).',
+    ACEPTADO: 'Firmados. Crea las solicitudes FO-GH-82 desde la ficha; la constancia se imprime o se guarda como PDF.',
+    NO_ACEPTADO: 'El conductor no estuvo de acuerdo: lee el motivo y reprograma (nace uno nuevo en borrador).',
+  }[_vaa.pest];
+  box.innerHTML = `${ayuda ? `<div class="ap-ayuda" style="margin:0 0 8px">${esc(ayuda)}</div>` : ''}
+    <div class="pst-tabla-wrap vaa-tabla-wrap"><table class="pst-tabla vaa-tabla">
+    <thead><tr>${borr ? '<th><input type="checkbox" data-vaa-todos aria-label="Marcar todos"></th>' : ''}<th>#</th><th>Conductor</th><th>Temporada</th>
+      <th>Bloques</th><th>Días</th><th>Estado</th><th>Visto</th><th>Respuesta</th><th>FO-GH-82</th></tr></thead>
+    <tbody>${rows.map((r) => {
+    const sol = vaaSolVivas(r.id);
+    const inc = vaaIncompleto(r.bloques);
+    return `<tr class="pst-clic" data-vaa-id="${r.id}" tabindex="0" title="Abrir el acuerdo">
+      ${borr ? `<td data-no-abrir><input type="checkbox" data-vaa-chk="${r.id}"${_vaa.sel.has(r.id) ? ' checked' : ''} aria-label="Marcar"></td>` : ''}
+      <td>${r.id}</td>
+      <td><b>${esc(r.nombre || '')}</b><div class="pst-nota">C.C. ${esc(r.cedula)}${r.vehiculo ? ' · bus ' + esc(r.vehiculo) : ''}</div></td>
+      <td>${esc(r.temporada || '')}${r.periodo ? `<div class="pst-nota">Período ${esc(r.periodo)}</div>` : ''}</td>
+      <td>${vaaBloquesCorto(r.bloques)}${inc ? ' <span class="chip chip-red" title="Falta información de algún bloque">incompleto</span>' : ''}</td>
+      <td>${vaaTotal(r.bloques)}</td>
+      <td><span class="chip ${VAA_CHIP[r.estado] || 'chip-gray'}">${esc(VAA_ESTADO[r.estado] || r.estado)}</span>${vaaAfiCelda(r)}${r.reemplaza_a ? `<div class="pst-nota">reprograma el # ${r.reemplaza_a}</div>` : ''}</td>
+      <td>${r.estado === 'PENDIENTE' ? (r.visto_en ? `👀 ${esc(vaaHora(r.visto_en))}` : '<span class="pst-nota">Aún no</span>') : (r.vistas ? `${r.vistas} vez/veces` : '')}</td>
+      <td>${r.respuesta_en ? esc(vaaHora(r.respuesta_en)) : ''}${r.motivo_no ? `<div class="pst-nota" title="${esc(r.motivo_no)}">«${esc(r.motivo_no.slice(0, 60))}${r.motivo_no.length > 60 ? '…' : ''}»</div>` : ''}</td>
+      <td>${sol.length ? sol.map((v) => `#${v.radicado}`).join(' ') : (r.estado === 'ACEPTADO' ? '<span class="chip chip-amber">por crear</span>' : '')}</td>
+    </tr>`;
+  }).join('')}</tbody></table></div>`;
+  box.querySelectorAll('[data-vaa-id]').forEach((f) => f.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); vaaFicha(Number(f.dataset.vaaId)); }
+  }));
+}
+
+async function vaaClick(e) {
+  const t = e.target;
+  const p = t.closest('[data-vaa-pest]');
+  if (p) { _vaa.pest = p.dataset.vaaPest; vaaPintar(); return; }
+  if (t.closest('[data-vaa-volver]')) { vaaVista().hidden = true; selectTable(current); return; }
+  if (t.closest('[data-vaa-recargar]')) { vaaCargar(); return; }
+  if (t.closest('[data-vaa-nuevo]')) { vaaFicha(null); return; }
+  if (t.closest('[data-vaa-importar]')) { vaaImportarAbrir(); return; }
+  if (t.closest('[data-vaa-texto]')) { vaaTextoAbrir(); return; }
+  if (t.closest('[data-vaa-excel]')) { vaaExportar(t.closest('[data-vaa-excel]')); return; }
+  if (t.closest('[data-vaa-link]')) {
+    const url = vaaLinkUrl();
+    navigator.clipboard?.writeText(url).then(() => toast('Link copiado. Los conductores también lo encuentran en el menú del preoperacional.', 'ok'),
+      () => prompt('Copia este link:', url));
+    return;
+  }
+  const pub = t.closest('[data-vaa-publicar]');
+  if (pub) { vaaPublicar(pub); return; }
+  if (t.closest('[data-no-abrir]')) return;
+  const f = t.closest('[data-vaa-id]');
+  if (f) vaaFicha(Number(f.dataset.vaaId));
+}
+
+async function vaaPublicar(btn) {
+  const ids = [..._vaa.sel].filter((id) => (_vaa.rows.find((r) => r.id === id) || {}).estado === 'BORRADOR');
+  if (!ids.length) return;
+  if (!confirm(`¿Publicar ${ids.length} acuerdo(s)? Los de conductores de la empresa los ve el conductor de una vez en el menú del preoperacional; `
+    + 'los de conductores de afiliados van primero al afiliado del bus para que apruebe las fechas.')) return;
+  btn.disabled = true;
+  try {
+    const { data, error } = await sb.rpc('vac_acuerdo_publicar', { p_ids: ids });
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+    _vaa.sel.clear();
+    const inc = (data.incompletos || []).length, afi = Number(data.al_afiliado || 0);
+    toast(`Publicados: ${data.publicados}${afi ? ` (${afi} van primero al afiliado del bus)` : ''}.${inc ? ` ${inc} no se publicaron porque les falta información (# ${data.incompletos.join(', # ')}).` : ''}`, inc ? 'err' : 'ok');
+    await vaaCargar();
+  } catch (ex) { toast('No se pudo publicar: ' + (ex.message || ex), 'err'); btn.disabled = false; }
+}
+
+// ---------------- la ficha (ventana) ----------------
+function vaaModal() {
+  let m = $('vaa-modal');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'vaa-modal'; m.className = 'modal'; m.hidden = true;
+  m.innerHTML = `<div class="modal-card vaa-card">
+    <div class="modal-head"><h3 data-vaa-tit>✍️ Acuerdo de vacaciones</h3><span class="spacer"></span>
+      <button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
+    <div class="vaa-ficha"></div>
+    <div class="modal-foot vaa-foot"></div>
+  </div>`;
+  m.addEventListener('click', (e) => {
+    if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
+    vaaFichaClick(e);
+  });
+  m.addEventListener('input', (e) => {
+    const bq = e.target.closest('[data-bq]');
+    if (bq && e.target.matches('[data-ini], [data-dias]')) vaaCalcBloque(bq);
+  });
+  m.addEventListener('change', (e) => {
+    if (e.target.matches('[data-per]')) m.querySelector('[data-per-otro]').hidden = e.target.value !== '__otro';
+    if (e.target.matches('[data-sol-per]')) m.querySelector('[data-sol-per-otro]').hidden = e.target.value !== '__otro';
+    if (e.target.matches('[data-afi-archivo]')) m.querySelector('[data-afi-archivo-n]').textContent = e.target.files[0] ? e.target.files[0].name : '';
+  });
+  m.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-ced]')) vaaBuscarPersona(); });
+  document.body.appendChild(m);
+  return m;
+}
+
+async function vaaFicha(id) {
+  const m = vaaModal();
+  const r = id ? _vaa.rows.find((x) => x.id === id) : null;
+  _vaa.ficha = r; _vaa.persona = null;
+  m.querySelector('[data-vaa-tit]').textContent = r ? `✍️ Acuerdo # ${r.id}` : '➕ Nuevo acuerdo de vacaciones';
+  m.hidden = false;
+  const box = m.querySelector('.vaa-ficha');
+  if (!r) {
+    box.innerHTML = `<div class="vac-reg-buscar">
+        <label>Cédula del conductor <input type="text" data-ced inputmode="numeric" placeholder="Sin puntos" autocomplete="off"></label>
+        <button type="button" class="btn btn-sm" data-buscar>🔎 Buscar</button></div>
+      <div data-persona></div><div data-form></div><div class="pst-nota" data-msg></div>`;
+    vaaPie(null);
+    box.querySelector('[data-ced]').focus();
+    return;
+  }
+  box.innerHTML = vaaCabeza(r) + vaaAfiliadoHtml(r)
+    + '<div data-form><div class="loading">Cargando…</div></div><div data-hist></div><div class="pst-nota" data-msg></div>';
+  vaaPie(r);
+  if (VAA_EDITABLE.includes(r.estado)) {
+    await vaaTraerPersona(r.cedula);
+    box.querySelector('[data-form]').innerHTML = vaaFormHtml(r);
+    box.querySelectorAll('[data-bq]').forEach(vaaCalcBloque);
+  } else {
+    // Para crear las solicitudes hacen falta sus períodos.
+    if (r.estado === 'ACEPTADO' && !vaaSolVivas(r.id).length) await vaaTraerPersona(r.cedula);
+    box.querySelector('[data-form]').innerHTML = vaaLecturaHtml(r);
+  }
+  vaaHistorial(r.id);
+}
+
+function vaaCabeza(r) {
+  return `<header class="pf-top">
+      <div class="pf-av ${r.estado === 'ACEPTADO' ? 'cond' : 'adm'}">✍️</div>
+      <div class="pf-idt">
+        <h2>${esc(r.nombre || '')}</h2>
+        <div class="pf-sub">C.C. ${esc(r.cedula)}${r.cargo ? ' · ' + esc(r.cargo) : ''}${r.codigo ? ' · código ' + esc(r.codigo) : ''}${r.vehiculo ? ' · bus ' + esc(r.vehiculo) : ''}</div>
+        <div class="pf-chips">
+          <span class="chip ${VAA_CHIP[r.estado] || 'chip-gray'}">${esc(VAA_ESTADO[r.estado] || r.estado)}</span>
+          <span class="chip chip-indigo">${esc(r.temporada || '')}</span>
+          ${r.reemplaza_a ? `<span class="chip chip-gray">Reprograma el # ${r.reemplaza_a}</span>` : ''}
+          ${r.req_afiliado ? `<span class="chip chip-gray" title="Conductor del bus de un afiliado: el afiliado aprueba las fechas antes que el conductor">🚌 ${esc(r.afiliado || 'Afiliado')}</span>` : ''}
+          ${r.publicado_en ? `<span class="chip chip-gray">Publicado ${esc(vaaHora(r.publicado_en))}</span>` : ''}
+          ${r.estado === 'PENDIENTE' ? (r.visto_en ? `<span class="chip chip-blue">👀 Lo abrió ${esc(vaaHora(r.visto_en))}</span>` : '<span class="chip chip-amber">Aún no lo abre</span>') : ''}
+        </div>
+      </div>
+    </header>`;
+}
+
+// ---------------- 🚌 la aprobación del afiliado (sql/227) ----------------
+const vaaEsDeAfiliado = (p) => !!p && p.tipo === 'CONDUCTOR' && p.flota_propia === false;
+
+// Lo que se ve en la columna Estado de la tabla.
+function vaaAfiCelda(r) {
+  if (!r.req_afiliado) return '';
+  if (r.estado === 'POR_AFILIADO') {
+    return `<div class="pst-nota">🚌 Esperando a ${esc(r.afiliado || 'el afiliado')}${r.vehiculo ? '' : ' · ⚠️ sin bus en el Perfil'}</div>`;
+  }
+  if (r.afil_estado === 'NEGADO') {
+    const m = r.afil_nota || '';
+    return `<div><span class="chip chip-red" title="${esc(m)}">🚌 El afiliado no aprobó</span></div>${m ? `<div class="pst-nota">«${esc(m.slice(0, 60))}${m.length > 60 ? '…' : ''}»</div>` : ''}`;
+  }
+  if (r.afil_estado === 'APROBADO') return `<div class="pst-nota">🚌 ✅ Afiliado${r.afil_en_nombre ? ' (en su nombre)' : ''}</div>`;
+  return '';
+}
+
+function vaaAfiliadoHtml(r) {
+  if (!r || !r.req_afiliado) return '';
+  const est = r.afil_estado === 'APROBADO' ? '✅ Aprobó las fechas' : r.afil_estado === 'NEGADO' ? '⛔ No aprobó las fechas'
+    : r.estado === 'POR_AFILIADO' ? '⏳ Esperando que apruebe las fechas' : r.estado === 'BORRADOR' ? 'Se le envía al publicar' : '—';
+  const quien = r.afil_en_nombre ? `Gestión Humana en su nombre${r.afil_por ? ' (' + r.afil_por + ')' : ''}` : 'Desde su cuenta';
+  const decide = r.estado === 'POR_AFILIADO';
+  const quita = r.estado === 'PENDIENTE' && r.afil_estado === 'APROBADO' && !r.respuesta_en;
+  return `<div class="vaa-afi">
+      <h4 class="pqr-h">🚌 Aprobación del afiliado <small style="font-weight:400;color:var(--muted)">· el conductor ve el acuerdo cuando el afiliado aprueba las fechas</small></h4>
+      <div class="vaa-afi-g">
+        <div><span>Afiliado</span><b>${esc(r.afiliado || '—')}</b>${r.vehiculo ? ` · bus ${esc(r.vehiculo)}` : ''}</div>
+        <div><span>Estado</span><b>${esc(est)}</b></div>
+        ${r.afil_estado ? `<div><span>Quién y cuándo</span>${esc(quien)} · ${esc(vaaHora(r.afil_en))}${r.afil_fecha ? ` · autorizó el ${esc(vaaF(r.afil_fecha))}` : ''}</div>` : ''}
+        ${r.afil_nota ? `<div><span>${r.afil_estado === 'NEGADO' ? 'Motivo' : 'Nota'}</span>«${esc(r.afil_nota)}»</div>` : ''}
+      </div>
+      ${r.afil_doc ? '<button type="button" class="btn btn-sm" data-afi-soporte>📎 Ver soporte de la autorización</button>' : ''}
+      ${decide && !r.vehiculo ? '<div class="vaa-faltan">⚠️ El conductor no tiene bus en el Perfil: ningún afiliado lo ve en su cuenta. Márcalo en su nombre con la autorización que te dé.</div>' : ''}
+      ${decide ? `<div class="vaa-afi-acc"><b>En nombre del afiliado</b> <span class="pst-nota">(si no entra a la app)</span>
+          <label>Autorizó el <input type="date" data-afi-fecha max="${esc(hoyServidor())}" value="${esc(hoyServidor())}"></label>
+          <label class="btn btn-sm" style="cursor:pointer">📎 Soporte<input type="file" data-afi-archivo accept=".pdf,image/jpeg,image/png,image/webp" hidden></label>
+          <span class="pst-nota" data-afi-archivo-n></span>
+          <input type="text" class="vaa-afi-nota" data-afi-nota maxlength="300" placeholder="Nota (si no aprobó, el motivo)">
+          <button type="button" class="btn btn-sm" data-afi-dec="APROBADO">✅ Aprobó</button>
+          <button type="button" class="btn btn-sm" data-afi-dec="NEGADO">⛔ No aprobó</button></div>` : ''}
+      ${quita ? `<div class="vaa-afi-acc"><button type="button" class="btn btn-sm" data-afi-dec="PENDIENTE">↩️ Quitar la aprobación</button>
+          <span class="pst-nota">El conductor deja de verlo hasta que se vuelva a aprobar.</span></div>` : ''}
+    </div>`;
+}
+
+async function vaaAfiliadoDecidir(r, estado, btn) {
+  const m = vaaModal(), msg = m.querySelector('[data-msg]');
+  const nota = ((m.querySelector('[data-afi-nota]') || {}).value || '').trim();
+  if (estado === 'NEGADO' && nota.length < 5) {
+    msg.textContent = 'Escribe en la nota el motivo que dio el afiliado.';
+    m.querySelector('[data-afi-nota]')?.focus();
+    return;
+  }
+  if (!confirm({ APROBADO: '¿Registrar que el afiliado APROBÓ estas fechas? Desde ese momento el conductor ve el acuerdo y lo puede firmar.',
+    NEGADO: '¿Registrar que el afiliado NO aprobó estas fechas? El acuerdo vuelve a borrador para que las cambies.',
+    PENDIENTE: '¿Quitar la aprobación del afiliado? El conductor deja de ver el acuerdo hasta que se vuelva a aprobar.' }[estado])) return;
+  btn.disabled = true; msg.textContent = 'Guardando…';
+  try {
+    const args = { p_id: r.id, p_estado: estado, p_nota: nota || null };
+    if (estado !== 'PENDIENTE') {
+      args.p_fecha = (m.querySelector('[data-afi-fecha]') || {}).value || null;
+      const f = ((m.querySelector('[data-afi-archivo]') || {}).files || [])[0];
+      if (f) {
+        const ext = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[f.type];
+        if (!ext) throw new Error('el soporte debe ser PDF o imagen');
+        const path = `a/${r.id}/afiliado-${Date.now()}.${ext}`;
+        const up = await sb.storage.from('vacaciones').upload(path, f, { contentType: f.type, upsert: false });
+        if (up.error) throw up.error;
+        args.p_doc_path = path; args.p_doc_nombre = f.name;
+      }
+    }
+    const { data, error } = await sb.rpc('vac_acuerdo_afiliado_decidir', args);
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+    toast({ APROBADO: 'Listo: el conductor ya puede ver y firmar el acuerdo.', NEGADO: 'Registrado: el acuerdo volvió a borrador para cambiar las fechas.',
+      PENDIENTE: 'Aprobación quitada: el conductor ya no ve el acuerdo.' }[estado], 'ok');
+    await vaaCargar();
+    vaaFicha(r.id);
+  } catch (ex) { msg.textContent = 'No se pudo: ' + (ex.message || ex); btn.disabled = false; }
+}
+
+async function vaaTraerPersona(cedula) {
+  try {
+    const { data, error } = await sb.rpc('vacaciones_persona', { p_cedula: cedula });
+    if (error) throw error;
+    _vaa.persona = data && data.ok ? data : null;
+  } catch { _vaa.persona = null; }
+  return _vaa.persona;
+}
+
+async function vaaBuscarPersona() {
+  const m = vaaModal(), box = m.querySelector('.vaa-ficha'), msg = box.querySelector('[data-msg]');
+  const ced = (box.querySelector('[data-ced]').value || '').replace(/\D/g, '');
+  if (!ced) { msg.textContent = 'Escribe la cédula.'; return; }
+  msg.textContent = 'Buscando…';
+  const p = await vaaTraerPersona(ced);
+  if (!p) { msg.textContent = 'Esa cédula no está en el Perfil.'; box.querySelector('[data-form]').innerHTML = ''; vaaPie(null); return; }
+  const otros = _vaa.rows.filter((r) => r.cedula === p.cedula && r.estado !== 'ANULADO');
+  msg.textContent = p.estado !== 'ACTIVO' ? 'Esta persona aparece INACTIVA: no se le puede armar un acuerdo.' : '';
+  box.querySelector('[data-persona]').innerHTML = `<div class="vac-persona"><b>${esc(p.nombre)}</b> · ${esc(p.cargo || '')}
+      <div class="pst-nota">Código ${esc(p.codigo || '—')} · Bus ${esc(p.vehiculo || '—')} · Ingreso ${esc(vaaF(p.fecha_ingreso))}
+      · ${p.sabado_habil ? 'el sábado cuenta como hábil' : 'el sábado NO cuenta'}</div>
+      ${p.tipo !== 'CONDUCTOR' ? '<div class="pst-nota">⚠️ No es conductor: el acuerdo se ve desde el menú del preoperacional, que es de conductores.</div>' : ''}
+      ${vaaEsDeAfiliado(p) ? `<div class="pst-nota">🚌 Conductor del bus de un afiliado${p.afiliado ? ` (${esc(p.afiliado)})` : ''}: al publicarlo, primero el afiliado aprueba las fechas y después lo ve el conductor.${
+    p.vehiculo ? '' : ' ⚠️ No tiene bus en el Perfil: ningún afiliado lo verá; lo marcas en su nombre.'}</div>` : ''}
+      ${otros.length ? `<div class="pst-nota">Ya tiene: ${otros.map((r) => `# ${r.id} ${esc(r.temporada)} (${esc(VAA_ESTADO[r.estado])})`).join(' · ')}</div>` : ''}</div>`;
+  box.querySelector('[data-form]').innerHTML = p.estado === 'ACTIVO' ? vaaFormHtml(null) : '';
+  box.querySelectorAll('[data-bq]').forEach(vaaCalcBloque);
+  vaaPie(null, p.estado === 'ACTIVO');
+}
+
+function vaaPeriodoSelect(actual, attr) {
+  const ps = (_vaa.persona && _vaa.persona.periodos) || [];
+  const enLista = !actual || ps.some((p) => p.texto === actual);
+  const sug = actual || ([...ps].reverse().find((p) => p.cumplido && !p.solicitado) || {}).texto || '';
+  return `<select data-${attr}>
+      <option value="">${attr === 'per' ? 'Sin definir todavía' : 'Elige el período…'}</option>
+      ${ps.map((p) => `<option value="${esc(p.texto)}"${p.texto === sug ? ' selected' : ''}>${esc(p.texto)}${p.cumplido ? '' : ' (en curso)'}${p.solicitado ? ' · ya tiene solicitud' : ''}</option>`).join('')}
+      <option value="__otro"${enLista ? '' : ' selected'}>Otro período…</option></select>
+    <input type="text" data-${attr}-otro maxlength="60" placeholder="dd/mm/aaaa al dd/mm/aaaa" value="${enLista ? '' : esc(actual)}"${enLista ? ' hidden' : ''}>`;
+}
+
+function vaaFormHtml(r) {
+  const temps = [...new Set(_vaa.rows.map((x) => x.temporada))].sort();
+  const bl = (r && r.bloques && r.bloques.length) ? r.bloques : [{ n: 1 }];
+  return `<datalist id="vaa-temps">${temps.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>
+    <div class="vac-reg-grid" style="margin-top:12px">
+      <label>Temporada <input type="text" data-temp list="vaa-temps" maxlength="80" placeholder="Ej.: Diciembre 2026 – enero 2027" value="${esc(r ? r.temporada : (_vaa.temporada || ''))}"></label>
+      <label>Período de vacaciones ${vaaPeriodoSelect(r ? r.periodo : '', 'per')}</label>
+    </div>
+    <h4 class="pqr-h" style="margin-top:14px">Bloques <small style="font-weight:400;color:var(--muted)">· de 1 a 3 · el último día y el reintegro los calcula el sistema (sin domingos ni festivos${_vaa.persona && !_vaa.persona.sabado_habil ? ' ni sábados' : ''})</small></h4>
+    <div class="vaa-bloques" data-bloques>${bl.map((b, i) => vaaBloqueHtml(b, i)).join('')}</div>
+    <button type="button" class="btn btn-sm" data-agregar${bl.length >= 3 ? ' hidden' : ''}>＋ Agregar bloque</button>
+    <div data-avisos></div>
+    <label class="vaa-nota">Nota interna (el conductor no la ve) <input type="text" data-nota maxlength="400" value="${esc(r ? r.nota || '' : '')}"></label>`;
+}
+
+function vaaBloqueHtml(b, i) {
+  return `<div class="vaa-bq" data-bq>
+      <b class="vaa-bq-n">Bloque ${i + 1}</b>
+      <label>Inicio <input type="date" data-ini value="${esc(b.inicio || '')}"></label>
+      <label>Días hábiles <input type="number" data-dias min="1" max="15" inputmode="numeric" value="${esc(b.dias ?? '')}"></label>
+      <button type="button" class="icon-btn" data-quitar title="Quitar este bloque" aria-label="Quitar bloque">✕</button>
+      <div class="vaa-calc" data-calc></div></div>`;
+}
+
+function vaaLeerBloques() {
+  const box = vaaModal().querySelector('[data-bloques]');
+  return [...box.querySelectorAll('[data-bq]')].map((b) => ({
+    inicio: b.querySelector('[data-ini]').value || null,
+    dias: b.querySelector('[data-dias]').value === '' ? null : Math.floor(Number(b.querySelector('[data-dias]').value)) })).filter((b) => b.inicio || b.dias);
+}
+
+function vaaRenumerar() {
+  const box = vaaModal().querySelector('[data-bloques]');
+  const l = [...box.querySelectorAll('[data-bq]')];
+  l.forEach((b, i) => { b.querySelector('.vaa-bq-n').textContent = `Bloque ${i + 1}`; });
+  vaaModal().querySelector('[data-agregar]').hidden = l.length >= 3;
+}
+
+// El último día y el reintegro de un bloque, con la misma función que usa la base al guardar.
+function vaaCalcBloque(bq) {
+  const k = [...bq.parentElement.children].indexOf(bq);
+  clearTimeout(_vaa.calcT[k]);
+  const out = bq.querySelector('[data-calc]');
+  const ini = bq.querySelector('[data-ini]').value, dias = Math.floor(Number(bq.querySelector('[data-dias]').value) || 0);
+  vaaAvisos();
+  if (!ini || !dias) { out.textContent = !ini && !dias ? '' : 'Falta ' + (!ini ? 'la fecha de inicio' : 'el número de días') + '.'; out.className = 'vaa-calc'; return; }
+  if (dias > 15) { out.textContent = 'Máximo 15 días por bloque.'; out.className = 'vaa-calc mal'; return; }
+  out.textContent = 'Calculando…'; out.className = 'vaa-calc';
+  _vaa.calcT[k] = setTimeout(async () => {
+    try {
+      const sab = _vaa.persona ? !!_vaa.persona.sabado_habil : true;
+      const { data } = await sb.rpc('vacaciones_fechas', { p_inicio: ini, p_dias: dias, p_sabado: sab });
+      if (!data?.ok) throw new Error();
+      bq.dataset.fin = data.fin; bq.dataset.regreso = data.regreso;
+      const fest = (data.festivos_det || (data.festivos || []).map((f) => ({ fecha: f }))).map((f) => vaaF(f.fecha) + (f.nombre ? ` (${f.nombre})` : ''));
+      out.className = 'vaa-calc ok';
+      out.innerHTML = `Último día: <b>${esc(vaaF(data.fin))}</b> · entra a trabajar el <b>${esc(vaaF(data.regreso))}</b>`
+        + (fest.length ? ` · no cuenta: ${esc(fest.join(', '))}` : '');
+      vaaAvisos();
+    } catch { out.textContent = 'No se pudo calcular.'; out.className = 'vaa-calc mal'; }
+  }, 300);
+}
+
+// Lo que falta y las alertas, mientras se escribe (la base lo vuelve a revisar al guardar).
+function vaaAvisos() {
+  const m = vaaModal(), box = m.querySelector('[data-avisos]'); if (!box) return;
+  const l = [...m.querySelectorAll('[data-bq]')].map((b, i) => ({ n: i + 1, ini: b.querySelector('[data-ini]').value,
+    dias: Math.floor(Number(b.querySelector('[data-dias]').value) || 0), fin: b.dataset.fin }));
+  const falta = [], al = [];
+  l.forEach((b) => {
+    if (!b.ini) falta.push(`Bloque ${b.n}: falta la fecha de inicio.`);
+    if (!(b.dias >= 1 && b.dias <= 15)) falta.push(`Bloque ${b.n}: los días van de 1 a 15.`);
+  });
+  const ord = l.filter((b) => b.ini && b.fin).sort((a, b) => (a.ini < b.ini ? -1 : 1));
+  for (let i = 1; i < ord.length; i++) if (ord[i].ini <= ord[i - 1].fin) falta.push(`Dos bloques se cruzan (el que empieza el ${vaaF(ord[i].ini)}).`);
+  const tot = l.reduce((s, b) => s + b.dias, 0);
+  if (tot > 15) al.push(VAA_ALERTAS.MAS_15);
+  if (!falta.length && l.length && Math.max(...l.map((b) => b.dias)) < 6) al.push(VAA_ALERTAS.SIN_6_CONTINUOS);
+  if (l.some((b) => b.ini && b.ini <= hoyServidor())) al.push(VAA_ALERTAS.INICIO_PASADO);
+  box.innerHTML = (falta.length ? `<div class="vaa-faltan"><b>Para publicarlo falta:</b> ${falta.map(esc).join(' ')}</div>` : '')
+    + (al.length ? `<div class="vaa-alertas">${al.map((a) => `⚠️ ${esc(a)}`).join('<br>')}</div>` : '')
+    + (!falta.length && l.length ? `<div class="pst-nota" style="margin-top:6px">Total: ${tot} día(s) hábil(es) en ${l.length} bloque(s).</div>` : '');
+}
+
+function vaaLecturaHtml(r) {
+  const sol = vaaSolVivas(r.id);
+  const nuevo = _vaa.rows.find((x) => x.reemplaza_a === r.id);
+  return `<div class="pf-secs" style="margin-top:12px">
+      ${sinBloque('🏖️ Lo que se propuso', [['Temporada', esc(r.temporada || '')], ['Período', esc(r.periodo || '')],
+    ...(r.bloques || []).map((b) => [`Bloque ${b.n}`, `${esc(vaaF(b.inicio))} al ${esc(vaaF(b.fin))} · ${b.dias} día(s) hábil(es) · regresa el ${esc(vaaF(b.regreso))}`]),
+    ['Nota interna', esc(r.nota || '')]])}
+      ${sinBloque('✍️ La respuesta del conductor', [['Respuesta', r.respuesta_en ? (r.motivo_no ? '✋ No estuvo de acuerdo' : '✅ Aceptó y firmó') : 'No respondió'],
+    ['Fecha y hora (servidor)', esc(vaaHora(r.respuesta_en))], ['Motivo', esc(r.motivo_no || '')],
+    ['Código de verificación', r.huella ? `<code>${esc(r.huella.slice(0, 12).toUpperCase())}</code>` : ''],
+    ['Lo abrió por primera vez', esc(r.visto_en ? vaaHora(r.visto_en) : '')]])}
+    </div>
+    ${r.estado === 'ANULADO' ? `<div class="cert-bloqueo">Anulado ${esc(vaaHora(r.anulado_en))} por ${esc(r.anulado_por || '')}: ${esc(r.anulado_motivo || '')}
+      ${nuevo ? ` · <a href="#" data-ir="${nuevo.id}">ver el acuerdo nuevo # ${nuevo.id}</a>` : ''}</div>` : ''}
+    ${r.estado === 'ACEPTADO' ? (sol.length
+    ? `<div class="vaa-sol">🏖️ Solicitudes FO-GH-82: ${sol.map((v) => `<b>#${v.radicado}</b> (bloque ${v.acuerdo_bloque}, ${esc(VAC_ESTADO[v.estado] || v.estado)})`).join(' · ')}
+        <button type="button" class="btn btn-sm" data-ver-vac>Abrir 🏖️ Vacaciones</button></div>`
+    : `<div class="vaa-sol"><b>🏖️ Crear las solicitudes FO-GH-82</b> — una por bloque, solicitadas por la empresa; siguen el flujo de siempre.
+        <div class="vac-reg-buscar" style="margin-top:6px"><label>Período ${vaaPeriodoSelect(r.periodo, 'sol-per')}</label>
+        <button type="button" class="btn btn-sm btn-primary" data-crear-sol>🏖️ Crear ${(r.bloques || []).length} solicitud(es)</button></div></div>`) : ''}`;
+}
+
+function vaaPie(r, buscado) {
+  const foot = vaaModal().querySelector('.vaa-foot');
+  const edit = !r || VAA_EDITABLE.includes(r.estado);
+  const resp = r && r.respuesta_en;
+  const vivo = r && r.estado !== 'ANULADO';
+  const motivo = r && vivo && r.estado !== 'BORRADOR'
+    ? '<input type="text" class="vaa-motivo" data-motivo maxlength="300" placeholder="Motivo (para anular o reprogramar)">' : '';
+  foot.innerHTML = `${motivo}
+    ${r && vivo ? `<button type="button" class="btn" data-anular>🗑️ ${r.estado === 'BORRADOR' ? 'Descartar' : 'Anular'}</button>` : ''}
+    ${r && (r.estado === 'ACEPTADO' || r.estado === 'NO_ACEPTADO') ? '<button type="button" class="btn" data-reprogramar>🔁 Reprogramar</button>' : ''}
+    ${resp ? '<button type="button" class="btn" data-verificar title="Recalcula la huella y la compara">🔍 Verificar</button><button type="button" class="btn" data-constancia>📄 Constancia</button>' : ''}
+    <span class="spacer"></span>
+    ${edit && (r || buscado) ? `${!r || r.estado === 'BORRADOR' ? '<button type="button" class="btn" data-guardar="0">💾 Guardar borrador</button>' : ''}
+      <button type="button" class="btn btn-primary" data-guardar="1">${r && r.estado !== 'BORRADOR' ? '💾 Guardar cambios' : '📤 Guardar y publicar'}</button>` : ''}
+    ${!r || !edit ? '<button type="button" class="btn" data-x>Cerrar</button>' : ''}`;
+}
+
+async function vaaFichaClick(e) {
+  const m = vaaModal(), t = e.target, r = _vaa.ficha;
+  const msg = m.querySelector('[data-msg]');
+  const motivo = () => ((m.querySelector('[data-motivo]') || {}).value || '').trim();
+  if (t.closest('[data-buscar]')) { vaaBuscarPersona(); return; }
+  const ir = t.closest('[data-ir]'); if (ir) { e.preventDefault(); vaaFicha(Number(ir.dataset.ir)); return; }
+  if (t.closest('[data-agregar]')) {
+    const box = m.querySelector('[data-bloques]');
+    if (box.children.length >= 3) return;
+    box.insertAdjacentHTML('beforeend', vaaBloqueHtml({}, box.children.length));
+    vaaRenumerar(); vaaAvisos();
+    box.lastElementChild.querySelector('[data-ini]').focus();
+    return;
+  }
+  const q = t.closest('[data-quitar]');
+  if (q) {
+    const box = m.querySelector('[data-bloques]');
+    if (box.children.length <= 1) { q.closest('[data-bq]').querySelectorAll('input').forEach((i) => { i.value = ''; }); vaaCalcBloque(box.firstElementChild); return; }
+    q.closest('[data-bq]').remove(); vaaRenumerar(); vaaAvisos();
+    return;
+  }
+  const g = t.closest('[data-guardar]');
+  if (g) {
+    const publicar = g.dataset.guardar === '1';
+    const sel = m.querySelector('[data-per]').value;
+    const periodo = sel === '__otro' ? m.querySelector('[data-per-otro]').value.trim() : sel;
+    const temporada = m.querySelector('[data-temp]').value.trim();
+    if (!temporada) { msg.textContent = 'Escribe la temporada.'; m.querySelector('[data-temp]').focus(); return; }
+    const deAfiliado = r ? !!r.req_afiliado : vaaEsDeAfiliado(_vaa.persona);
+    if (publicar && (!r || r.estado === 'BORRADOR') && !confirm(deAfiliado
+      ? '¿Publicarlo? Primero va al afiliado del bus para que apruebe las fechas; cuando las apruebe, el conductor lo ve en el menú del preoperacional y lo puede firmar.'
+      : '¿Publicarlo? Desde ese momento el conductor lo ve en el menú del preoperacional y lo puede firmar.')) return;
+    // 227: si el afiliado ya aprobó y cambian las fechas, vuelve a él (y el conductor deja de verlo mientras tanto).
+    const clave = (l) => JSON.stringify((l || []).map((b) => [b.inicio || null, b.dias ?? null]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))));
+    const cambia = r && (clave(vaaLeerBloques()) !== clave(r.bloques) || temporada !== r.temporada || (periodo || null) !== (r.periodo || null));
+    if (r && r.estado === 'PENDIENTE' && r.req_afiliado && cambia
+      && !confirm('Cambiaste lo que se le propone al conductor: el acuerdo vuelve al afiliado para que apruebe otra vez, y el conductor deja de verlo mientras tanto. ¿Seguir?')) return;
+    g.disabled = true; msg.textContent = 'Guardando…';
+    try {
+      const { data, error } = await sb.rpc('vac_acuerdo_guardar', { p_id: r ? r.id : null, p_cedula: r ? null : _vaa.persona?.cedula,
+        p_temporada: temporada, p_periodo: periodo || null, p_bloques: vaaLeerBloques(),
+        p_nota: m.querySelector('[data-nota]').value.trim() || null, p_publicar: publicar });
+      if (error) throw error;
+      if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+      const antes = r ? r.estado : null;
+      toast(data.estado === 'POR_AFILIADO' ? (antes === 'PENDIENTE' ? 'Guardado. Como cambiaron las fechas, volvió al afiliado: el conductor lo verá cuando las apruebe.'
+        : antes === 'POR_AFILIADO' ? 'Cambios guardados: sigue esperando la aprobación del afiliado.'
+          : 'Enviado al afiliado del bus: cuando apruebe las fechas, el conductor lo ve.')
+        : data.estado === 'PENDIENTE' ? (antes === 'PENDIENTE' ? 'Cambios guardados: el conductor ve el acuerdo actualizado.' : 'Publicado: el conductor ya lo puede ver y firmar.')
+          : (data.completo ? 'Borrador guardado. Está completo: ya se puede publicar.' : 'Borrador guardado. Todavía le falta información para publicarlo.'), 'ok');
+      await vaaCargar();
+      vaaFicha(data.id);
+    } catch (ex) { msg.textContent = 'No se pudo: ' + (ex.message || ex); g.disabled = false; }
+    return;
+  }
+  if (!r) return;
+  const afd = t.closest('[data-afi-dec]');
+  if (afd) { await vaaAfiliadoDecidir(r, afd.dataset.afiDec, afd); return; }
+  if (t.closest('[data-afi-soporte]') && r.afil_doc) {
+    try {
+      const { data, error } = await sb.storage.from('vacaciones').createSignedUrl(r.afil_doc.path, 300);
+      if (error) throw error;
+      window.open(data.signedUrl, '_blank', 'noopener');
+    } catch (ex) { msg.textContent = 'No se pudo abrir el soporte: ' + (ex.message || ex); }
+    return;
+  }
+  if (t.closest('[data-anular]')) {
+    const mo = r.estado === 'BORRADOR' ? 'Borrador descartado' : motivo();
+    if (mo.length < 5) { msg.textContent = 'Escribe el motivo (abajo) para anularlo.'; m.querySelector('[data-motivo]')?.focus(); return; }
+    if (!confirm(r.estado === 'BORRADOR' ? '¿Descartar este borrador? Queda en Anulados.' : '¿Anular este acuerdo? No se borra: queda en Anulados con su evidencia.')) return;
+    await vaaAccion('vac_acuerdo_anular', { p_id: r.id, p_motivo: mo }, 'Acuerdo anulado.');
+    return;
+  }
+  if (t.closest('[data-reprogramar]')) {
+    const mo = motivo();
+    if (mo.length < 5) { msg.textContent = 'Escribe el motivo (abajo) para reprogramarlo.'; m.querySelector('[data-motivo]')?.focus(); return; }
+    if (!confirm('¿Reprogramar? Este acuerdo queda anulado (con su evidencia) y se crea uno nuevo en borrador con los mismos bloques para que los cambies y lo vuelvas a publicar.')) return;
+    const d = await vaaAccion('vac_acuerdo_reprogramar', { p_id: r.id, p_motivo: mo }, 'Listo: cambia las fechas del nuevo y publícalo.');
+    if (d && d.id) vaaFicha(d.id);
+    return;
+  }
+  if (t.closest('[data-crear-sol]')) {
+    const sel = m.querySelector('[data-sol-per]').value;
+    const per = sel === '__otro' ? m.querySelector('[data-sol-per-otro]').value.trim() : sel;
+    if (!per) { msg.textContent = 'Elige el período de vacaciones.'; return; }
+    if (!confirm(`¿Crear ${(r.bloques || []).length} solicitud(es) FO-GH-82 del período ${per}? Entran a 🏖️ Vacaciones y siguen el flujo de aprobación.`)) return;
+    const d = await vaaAccion('vac_acuerdo_crear_solicitudes', { p_id: r.id, p_periodo: per }, null);
+    if (d) { toast(`Solicitudes creadas: radicado # ${(d.radicados || []).join(', # ')}.`, 'ok'); vaaFicha(r.id); }
+    return;
+  }
+  if (t.closest('[data-ver-vac]')) { m.hidden = true; openVacaciones(); return; }
+  if (t.closest('[data-verificar]')) {
+    try {
+      const { data, error } = await sb.rpc('vac_acuerdo_verificar', { p_id: r.id });
+      if (error) throw error;
+      if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+      msg.innerHTML = data.integro
+        ? `✅ <b>Evidencia íntegra.</b> La huella coincide con lo guardado (código ${esc(data.codigo)}): nadie ha cambiado el texto, las fechas, la decisión ni la firma.`
+        : '⛔ <b>La huella NO coincide.</b> Algo de lo firmado cambió después en la base. Avísale a administración.';
+    } catch (ex) { msg.textContent = 'No se pudo verificar: ' + (ex.message || ex); }
+    return;
+  }
+  if (t.closest('[data-constancia]')) { vaaImprimir(r.id); }
+}
+
+async function vaaAccion(fn, args, ok) {
+  const msg = vaaModal().querySelector('[data-msg]');
+  msg.textContent = 'Guardando…';
+  try {
+    const { data, error } = await sb.rpc(fn, args);
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+    if (ok) toast(ok, 'ok');
+    await vaaCargar();
+    if (fn === 'vac_acuerdo_anular') vaaModal().hidden = true;
+    return data;
+  } catch (ex) { msg.textContent = 'No se pudo: ' + (ex.message || ex); return null; }
+}
+
+async function vaaHistorial(id) {
+  const box = vaaModal().querySelector('[data-hist]'); if (!box) return;
+  try {
+    const { data, error } = await sb.from('vac_acuerdo_eventos').select('evento,detalle,por,en').eq('acuerdo_id', id).order('en').limit(200);
+    if (error) throw error;
+    box.innerHTML = `<details class="vaa-hist"><summary>📜 Historial (${(data || []).length})</summary><ul>${(data || []).map((ev) =>
+      `<li><b>${esc(vaaHora(ev.en))}</b> · ${esc(VAA_EVENTO[ev.evento] || ev.evento)} · ${esc(ev.por === 'CONDUCTOR' ? 'el conductor' : ev.por || '')}${
+        ev.detalle && ev.detalle.motivo ? ` · «${esc(ev.detalle.motivo)}»` : ''}${ev.detalle && ev.detalle.radicados ? ` · # ${esc(ev.detalle.radicados.join(', # '))}` : ''}</li>`).join('')}</ul></details>`;
+  } catch { box.innerHTML = ''; }
+}
+
+// ---------------- la constancia (imprimir / guardar como PDF) ----------------
+async function vaaImprimir(id) {
+  const w = window.open('', '_blank');
+  if (!w) { toast('Permite las ventanas emergentes para ver la constancia.', 'err'); return; }
+  w.document.write('<p style="font-family:sans-serif">Armando la constancia…</p>');
+  try {
+    const [a, f, ev, logo] = await Promise.all([
+      sb.from('vac_acuerdos').select('*').eq('id', id).single(),
+      sb.from('vac_acuerdo_firmas').select('firma').eq('acuerdo_id', id).maybeSingle(),
+      sb.from('vac_acuerdo_eventos').select('evento,por,en').eq('acuerdo_id', id).order('en').limit(200),
+      certLogoDataUri()]);
+    if (a.error) throw a.error;
+    const r = a.data, t = r.texto || {};
+    const firma = f.data && f.data.firma;
+    const acepto = !!firma;
+    const bloques = (t.bloques || r.bloques || []);
+    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Acuerdo de vacaciones ${r.id} · ${esc(r.cedula)}</title>
+      <style>${VAA_CONSTANCIA_CSS}</style></head><body>
+      <table class="ca-enc"><tr><td class="ca-logo">${logo ? `<img src="${logo}" alt="">` : ''}</td>
+        <td class="ca-tit">${esc(t.titulo || 'ACUERDO PARA EL DISFRUTE FRACCIONADO DEL PERÍODO VACACIONAL')}</td>
+        <td class="ca-cod">Acuerdo # ${r.id}<br>${esc(r.temporada || '')}<br><b>${acepto ? 'ACEPTADO' : 'NO ACEPTADO'}</b></td></tr></table>
+      <p>${esc(t.intro || '')}</p>
+      <table class="ca-t"><thead><tr><th>Bloque</th><th>Fecha de inicio</th><th>Fecha de finalización</th><th>Días de disfrute</th><th>Fecha de reintegro</th></tr></thead>
+        <tbody>${bloques.map((b) => `<tr><td>${esc(b.n)}</td><td>${esc(vaaF(b.inicio))}</td><td>${esc(vaaF(b.fin))}</td><td>${esc(b.dias)} día(s) hábil(es)</td><td>${esc(vaaF(b.regreso))}</td></tr>`).join('')}</tbody></table>
+      ${t.periodo ? `<p class="ca-per">Período de vacaciones: <b>${esc(t.periodo)}</b></p>` : ''}
+      ${(t.despues || []).map((p) => `<p>${esc(p)}</p>`).join('')}
+      <div class="ca-decl"><span class="ca-box">${acepto ? '✔' : ''}</span> ${esc(t.casilla || '')}</div>
+      <div class="ca-resp">${acepto
+    ? '<b>Acepto el acuerdo:</b> SÍ — confirmado y firmado digitalmente por el conductor.'
+    : `<b>Acepto el acuerdo:</b> NO. <b>Motivo del conductor:</b> ${esc(r.motivo_no || '')}`}</div>
+      <table class="ca-firma"><tr>
+        <td>${firma ? `<img src="${firma}" alt="Firma">` : '<div class="ca-sin">Sin firma (no aceptó)</div>'}<div class="ca-linea"></div>
+          <b>${esc(r.nombre || '')}</b><br>C.C. ${esc(r.cedula)}${r.codigo ? ' · código ' + esc(r.codigo) : ''}</td>
+        <td class="ca-reg"><b>Registro de la evidencia</b><br>
+          Fecha y hora (servidor, hora de Colombia): <b>${esc(vaaHora(r.respuesta_en))}</b><br>
+          Publicado al conductor: ${esc(vaaHora(r.publicado_en))}${r.publicado_por ? ' por ' + esc(r.publicado_por) : ''}<br>
+          ${r.req_afiliado ? `Aprobación del afiliado${r.afiliado ? ' (' + esc(r.afiliado) + ')' : ''}: ${r.afil_estado === 'APROBADO'
+    ? `aprobó las fechas ${esc(vaaHora(r.afil_en))}${r.afil_en_nombre ? ` · registrado por Gestión Humana en su nombre${r.afil_fecha ? ', autorizó el ' + esc(vaaF(r.afil_fecha)) : ''}` : ' · desde su cuenta'}`
+    : 'sin aprobación registrada'}<br>` : ''}
+          Lo abrió por primera vez: ${esc(vaaHora(r.visto_en))} · veces que lo abrió: ${esc(r.vistas || 0)}<br>
+          Identificación: cédula + fecha de nacimiento · IP: ${esc(r.ip || '—')}<br>
+          Navegador: ${esc((r.agente || '—').slice(0, 140))}<br>
+          Código de verificación: <b>${esc((r.huella || '').slice(0, 12).toUpperCase())}</b><br>
+          <span class="ca-h">Huella SHA-256: ${esc(r.huella || '')}</span></td></tr></table>
+      ${r.estado === 'ANULADO' ? `<div class="ca-anul">Este acuerdo fue anulado el ${esc(vaaHora(r.anulado_en))}: ${esc(r.anulado_motivo || '')}. La evidencia de la respuesta se conserva.</div>` : ''}
+      <div class="ca-ev"><b>Historial:</b> ${(ev.data || []).map((x) => `${esc(vaaHora(x.en))} ${esc((VAA_EVENTO[x.evento] || x.evento).replace(/^\S+\s/, ''))}`).join(' · ')}</div>
+      <div class="ca-pie">Constancia generada desde el ERP de Autobuses El Poblado Laureles S.A. (${esc(vaaHora(new Date().toISOString()))}).
+        El texto es el que el conductor vio al responder; la huella permite comprobar que nada cambió después (🔍 Verificar en el ERP).</div>
+      <script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>`;
+    w.document.open(); w.document.write(html); w.document.close();
+  } catch (ex) {
+    w.document.body.innerHTML = `<p style="font-family:sans-serif;color:#b91c1c">No se pudo armar la constancia: ${esc(ex.message || ex)}</p>`;
+  }
+}
+const VAA_CONSTANCIA_CSS = `
+  @page { size: letter; margin: 1.2cm 1.6cm; }
+  body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 10.5pt; line-height: 1.45; }
+  p { text-align: justify; margin: 8px 0; }
+  .ca-enc { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+  .ca-enc td { border: 1px solid #000; padding: 6px 8px; vertical-align: middle; }
+  .ca-logo { width: 140px; text-align: center; } .ca-logo img { height: 50px; }
+  .ca-tit { text-align: center; font-weight: 700; font-size: 12.5pt; }
+  .ca-cod { width: 150px; font-size: 9pt; text-align: center; }
+  .ca-t { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 9.5pt; }
+  .ca-t th, .ca-t td { border: 1px solid #000; padding: 4px 6px; text-align: center; }
+  .ca-t th { background: #f0f0f0; }
+  .ca-per { font-size: 9.5pt; }
+  .ca-decl { border: 1px solid #000; padding: 6px 8px; margin: 10px 0 6px; font-weight: 700; display: flex; gap: 8px; align-items: flex-start; }
+  .ca-box { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid #000; flex: none; font-size: 11pt; }
+  .ca-resp { margin: 6px 0 10px; }
+  .ca-firma { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  .ca-firma td { vertical-align: bottom; padding: 4px 8px; width: 50%; font-size: 9.5pt; }
+  .ca-firma img { max-height: 90px; max-width: 100%; display: block; }
+  .ca-sin { height: 60px; display: flex; align-items: flex-end; color: #555; font-style: italic; }
+  .ca-linea { border-top: 1px solid #000; margin: 2px 0 4px; }
+  .ca-reg { border: 1px solid #000; font-size: 8.5pt !important; line-height: 1.5; vertical-align: top !important; }
+  .ca-h { font-family: Consolas, monospace; font-size: 7pt; word-break: break-all; }
+  .ca-anul { margin-top: 8px; border: 1px solid #b91c1c; color: #b91c1c; padding: 5px 8px; font-size: 9pt; }
+  .ca-ev { margin-top: 10px; font-size: 8pt; color: #333; }
+  .ca-pie { margin-top: 8px; font-size: 7.5pt; color: #555; border-top: 1px solid #ccc; padding-top: 4px; }
+`;
+
+// ---------------- 📥 cargue desde Excel ----------------
+function vaaImpModal() {
+  let m = $('vaai-modal');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'vaai-modal'; m.className = 'modal'; m.hidden = true;
+  m.innerHTML = `<div class="modal-card vaa-card">
+    <div class="modal-head"><h3>📥 Cargar acuerdos desde Excel</h3><span class="spacer"></span>
+      <button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
+    <div class="vaa-ficha">
+      <p class="pst-nota" style="margin-top:0">Una fila por conductor: <b>CEDULA</b>, <b>PERIODO</b> (opcional) y, por cada bloque, <b>INICIO BLOQUE n</b>
+        (fecha) y <b>DIAS BLOQUE n</b> (días hábiles). Quedan en <b>borrador</b>: el último día y el reintegro los calcula el sistema.
+        Si el conductor ya tiene un borrador o uno por responder de esa temporada, se cambia; si ya lo aceptó, no se toca.</p>
+      <div class="vac-reg-buscar">
+        <label>Temporada <input type="text" data-itemp list="vaa-temps-i" maxlength="80" placeholder="Ej.: Diciembre 2026 – enero 2027"></label>
+        <label>Archivo <input type="file" data-iarch accept=".xlsx,.xls,.csv"></label>
+        <button type="button" class="btn btn-sm" data-iplantilla>⬇️ Plantilla</button></div>
+      <datalist id="vaa-temps-i"></datalist>
+      <div data-iprev></div><div class="pst-nota" data-imsg></div>
+    </div>
+    <div class="modal-foot"><label class="pst-nota" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-ipub> Publicar de una vez los que queden completos</label>
+      <span class="spacer"></span><button type="button" class="btn" data-x>Cancelar</button>
+      <button type="button" class="btn btn-primary" data-icargar disabled>Cargar</button></div>
+  </div>`;
+  m.addEventListener('click', (e) => {
+    if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
+    if (e.target.closest('[data-iplantilla]')) vaaPlantilla();
+    if (e.target.closest('[data-icargar]')) vaaImportar();
+  });
+  m.querySelector('[data-iarch]').addEventListener('change', (e) => { if (e.target.files[0]) vaaLeerArchivo(e.target.files[0]); });
+  document.body.appendChild(m);
+  return m;
+}
+
+function vaaImportarAbrir() {
+  const m = vaaImpModal();
+  _vaa.imp = null;
+  m.querySelector('#vaa-temps-i').innerHTML = [...new Set(_vaa.rows.map((x) => x.temporada))].sort().map((t) => `<option value="${esc(t)}">`).join('');
+  m.querySelector('[data-itemp]').value = _vaa.temporada || '';
+  m.querySelector('[data-iarch]').value = '';
+  m.querySelector('[data-iprev]').innerHTML = '';
+  m.querySelector('[data-imsg]').textContent = '';
+  m.querySelector('[data-icargar]').disabled = true;
+  m.hidden = false;
+}
+
+async function vaaPlantilla() {
+  try {
+    const XLSX = await import('https://esm.sh/xlsx@0.18.5');
+    const ws = XLSX.utils.aoa_to_sheet([['CEDULA', 'PERIODO (opcional)', 'INICIO BLOQUE 1', 'DIAS BLOQUE 1', 'INICIO BLOQUE 2',
+      'DIAS BLOQUE 2', 'INICIO BLOQUE 3', 'DIAS BLOQUE 3']]);
+    ws['!cols'] = [{ wch: 14 }, { wch: 26 }, { wch: 16 }, { wch: 13 }, { wch: 16 }, { wch: 13 }, { wch: 16 }, { wch: 13 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Acuerdos');
+    XLSX.writeFile(wb, 'plantilla_acuerdos_vacaciones.xlsx');
+  } catch (ex) { toast('No se pudo armar la plantilla: ' + (ex.message || ex), 'err'); }
+}
+
+// Una fecha de Excel (número de serie, dd/mm/aaaa o aaaa-mm-dd) a aaaa-mm-dd.
+function vaaFechaXls(v) {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number' && v > 20000 && v < 80000) {
+    const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 864e5);
+    return d.toISOString().slice(0, 10);
+  }
+  const s = String(v).trim();
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(s);
+  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  return 'MAL:' + s;
+}
+
+async function vaaLeerArchivo(file) {
+  const m = vaaImpModal(), prev = m.querySelector('[data-iprev]'), msg = m.querySelector('[data-imsg]');
+  msg.textContent = 'Leyendo…'; prev.innerHTML = ''; _vaa.imp = null; m.querySelector('[data-icargar]').disabled = true;
+  try {
+    const XLSX = await import('https://esm.sh/xlsx@0.18.5');
+    const wb = XLSX.read(await file.arrayBuffer(), { cellDates: false });
+    const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
+    const norm = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const hi = aoa.findIndex((row) => row.some((c) => norm(c) === 'CEDULA'));
+    if (hi < 0) throw new Error('no encontré la columna CEDULA (usa la plantilla)');
+    const cab = aoa[hi].map(norm);
+    const cC = cab.indexOf('CEDULA'), cP = cab.findIndex((h) => h.startsWith('PERIODO'));
+    const cols = [1, 2, 3].map((n) => ({ i: cab.findIndex((h) => h === `INICIOBLOQUE${n}` || h === `INICIO${n}`),
+      d: cab.findIndex((h) => h === `DIASBLOQUE${n}` || h === `DIAS${n}`) }));
+    if (cols[0].i < 0 || cols[0].d < 0) throw new Error('faltan las columnas INICIO BLOQUE 1 y DIAS BLOQUE 1 (usa la plantilla)');
+    const filas = [];
+    aoa.slice(hi + 1).forEach((row, k) => {
+      const ced = String(row[cC] ?? '').replace(/\D/g, '');
+      if (!ced) return;
+      const bloques = cols.filter((c) => c.i >= 0).map((c) => ({ inicio: vaaFechaXls(row[c.i]), dias: row[c.d] === '' || c.d < 0 ? null : Number(row[c.d]) }))
+        .filter((b) => b.inicio || b.dias != null);
+      const prob = [];
+      bloques.forEach((b, j) => {
+        if (!b.inicio) prob.push(`bloque ${j + 1} sin inicio`);
+        else if (String(b.inicio).startsWith('MAL:')) prob.push(`bloque ${j + 1}: fecha «${b.inicio.slice(4)}» no se entiende`);
+        if (!(b.dias >= 1 && b.dias <= 15)) prob.push(`bloque ${j + 1}: días de 1 a 15`);
+      });
+      if (!bloques.length) prob.push('sin bloques');
+      filas.push({ fila: hi + k + 2, cedula: ced, periodo: cP >= 0 ? String(row[cP] || '').trim() || null : null,
+        bloques: bloques.map((b) => ({ inicio: String(b.inicio || '').startsWith('MAL:') ? null : b.inicio, dias: b.dias })), prob });
+    });
+    if (!filas.length) throw new Error('el archivo no trae filas con cédula');
+    if (filas.length > 1500) throw new Error('son más de 1.500 filas');
+    _vaa.imp = filas;
+    const nom = Object.fromEntries(_vaa.rows.map((r) => [r.cedula.replace(/\D/g, ''), r.nombre]));
+    const malas = filas.filter((f) => f.prob.length).length;
+    prev.innerHTML = `<div class="pst-nota" style="margin:10px 0 6px">${filas.length} fila(s)${malas ? ` · <b>${malas} con algo por revisar</b> (se cargan como borrador incompleto)` : ''}.</div>
+      <div class="pst-tabla-wrap vaa-tabla-wrap" style="max-height:40vh"><table class="pst-tabla vaa-tabla"><thead><tr><th>Fila</th><th>Cédula</th><th>Período</th><th>Bloques</th><th>Revisar</th></tr></thead>
+      <tbody>${filas.map((f) => `<tr><td>${f.fila}</td><td>${esc(f.cedula)}${nom[f.cedula] ? `<div class="pst-nota">${esc(nom[f.cedula])}</div>` : ''}</td><td>${esc(f.periodo || '')}</td>
+        <td>${f.bloques.map((b) => `${esc(b.inicio ? vaaF(b.inicio) : '¿?')} · ${esc(b.dias ?? '¿?')}d`).join('<br>')}</td>
+        <td>${f.prob.length ? `<span style="color:#b91c1c">${esc(f.prob.join('; '))}</span>` : '✓'}</td></tr>`).join('')}</tbody></table></div>`;
+    msg.textContent = '';
+    m.querySelector('[data-icargar]').disabled = false;
+    m.querySelector('[data-icargar]').textContent = `Cargar ${filas.length} como borrador`;
+  } catch (ex) { msg.textContent = 'No se pudo leer: ' + (ex.message || ex); }
+}
+
+async function vaaImportar() {
+  const m = vaaImpModal(), msg = m.querySelector('[data-imsg]'), b = m.querySelector('[data-icargar]');
+  const temp = m.querySelector('[data-itemp]').value.trim();
+  if (!temp) { msg.textContent = 'Escribe la temporada.'; m.querySelector('[data-itemp]').focus(); return; }
+  if (!_vaa.imp || !_vaa.imp.length) return;
+  const pub = m.querySelector('[data-ipub]').checked;
+  if (pub && !confirm('¿Publicar de una vez los completos? Desde ese momento cada conductor los ve y los puede firmar.')) return;
+  b.disabled = true; msg.textContent = 'Cargando…';
+  try {
+    const filas = _vaa.imp.map((f) => ({ fila: f.fila, cedula: f.cedula, periodo: f.periodo, bloques: f.bloques }));
+    const { data, error } = await sb.rpc('vac_acuerdo_importar', { p_temporada: temp, p_filas: filas, p_publicar: false });
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+    let publicados = 0;
+    if (pub) {
+      const ids = (data.filas || []).filter((x) => x.ok && x.completo && x.estado === 'BORRADOR').map((x) => x.id);
+      if (ids.length) {
+        const r2 = await sb.rpc('vac_acuerdo_publicar', { p_ids: ids });
+        publicados = (r2.data && r2.data.publicados) || 0;
+      }
+    }
+    const errs = (data.filas || []).filter((x) => !x.ok);
+    const inc = (data.filas || []).filter((x) => x.ok && !x.completo).length;
+    m.querySelector('[data-iprev]').innerHTML = `<div class="vaa-sol"><b>${data.creados_o_cambiados}</b> guardado(s)${inc ? ` · ${inc} incompleto(s)` : ''}${pub ? ` · ${publicados} publicado(s)` : ''}${errs.length ? ` · <b style="color:#b91c1c">${errs.length} con error</b>` : ''}.</div>
+      ${errs.length ? `<ul class="vaa-errs">${errs.map((x) => `<li>Fila ${esc(x.fila ?? '')} · ${esc(x.cedula)}: ${esc(x.error)}</li>`).join('')}</ul>` : ''}`;
+    msg.textContent = '';
+    b.textContent = 'Listo'; _vaa.imp = null;
+    _vaa.temporada = temp; _vaa.pest = pub ? 'PENDIENTE' : 'BORRADOR';
+    await vaaCargar();
+  } catch (ex) { msg.textContent = 'No se pudo cargar: ' + (ex.message || ex); b.disabled = false; }
+}
+
+// ---------------- 📝 el texto del acuerdo ----------------
+async function vaaTextoAbrir() {
+  let m = $('vaat-modal');
+  if (!m) {
+    m = document.createElement('div');
+    m.id = 'vaat-modal'; m.className = 'modal'; m.hidden = true;
+    m.innerHTML = `<div class="modal-card vaa-card">
+      <div class="modal-head"><h3>📝 Texto del acuerdo</h3><span class="spacer"></span>
+        <button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
+      <div class="vaa-ficha vaa-texto">
+        <div class="ap-ayuda" style="margin:0 0 10px">Debe estar <b>validado por Gestión Humana</b> antes de publicar acuerdos. {nombre}, {cedula}, {temporada} y {periodo} se
+          reemplazan con los datos de cada conductor. Entre la introducción y los párrafos finales va la tabla de los bloques. Lo que ya está firmado guarda
+          su propia copia: cambiar el texto solo afecta a los que aún no responden.</div>
+        <label>Título <input type="text" data-tt maxlength="200"></label>
+        <label>Introducción (antes de la tabla) <textarea data-ti rows="5" maxlength="3000"></textarea></label>
+        <label>Párrafos finales (después de la tabla; sepáralos con una línea en blanco) <textarea data-td rows="6"></textarea></label>
+        <label>Declaración que el conductor marca antes de firmar <textarea data-tc rows="2" maxlength="600"></textarea></label>
+        <label>Texto del botón <input type="text" data-tb maxlength="60"></label>
+        <div class="pst-nota" data-tmsg></div>
+      </div>
+      <div class="modal-foot"><span class="pst-nota" data-tquien></span><span class="spacer"></span><button type="button" class="btn" data-x>Cancelar</button>
+        <button type="button" class="btn btn-primary" data-tguardar>Guardar texto</button></div></div>`;
+    m.addEventListener('click', async (e) => {
+      if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
+      if (!e.target.closest('[data-tguardar]')) return;
+      const msg = m.querySelector('[data-tmsg]'), b = e.target.closest('[data-tguardar]');
+      b.disabled = true; msg.textContent = 'Guardando…';
+      try {
+        const { data, error } = await sb.rpc('vac_acuerdo_texto_guardar', { p_titulo: m.querySelector('[data-tt]').value,
+          p_intro: m.querySelector('[data-ti]').value,
+          p_despues: m.querySelector('[data-td]').value.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean),
+          p_casilla: m.querySelector('[data-tc]').value, p_boton: m.querySelector('[data-tb]').value });
+        if (error) throw error;
+        if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+        toast('Texto guardado. Los acuerdos que aún no se responden ya muestran el texto nuevo.', 'ok');
+        m.hidden = true;
+      } catch (ex) { msg.textContent = 'No se pudo: ' + (ex.message || ex); } finally { b.disabled = false; }
+    });
+    document.body.appendChild(m);
+  }
+  m.hidden = false;
+  m.querySelector('[data-tmsg]').textContent = 'Cargando…';
+  try {
+    const { data, error } = await sb.from('vac_acuerdo_texto').select('*').eq('id', 1).single();
+    if (error) throw error;
+    m.querySelector('[data-tt]').value = data.titulo || '';
+    m.querySelector('[data-ti]').value = data.intro || '';
+    m.querySelector('[data-td]').value = (data.despues || []).join('\n\n');
+    m.querySelector('[data-tc]').value = data.casilla || '';
+    m.querySelector('[data-tb]').value = data.boton || '';
+    m.querySelector('[data-tquien]').textContent = data.actualizado_por ? `Última vez: ${vaaHora(data.actualizado_en)} · ${data.actualizado_por}` : '';
+    m.querySelector('[data-tmsg]').textContent = '';
+  } catch (ex) { m.querySelector('[data-tmsg]').textContent = 'No se pudo cargar: ' + (ex.message || ex); }
+}
+
+// ---------------- ⬇️ Excel ----------------
+async function vaaExportar(btn) {
+  const rows = vaaFiltradas(true);
+  if (!rows.length) { toast('No hay acuerdos para exportar en esta vista.', 'err'); return; }
+  const prev = btn.textContent; btn.disabled = true; btn.textContent = '⏳';
+  try {
+    const XLSX = await import('https://esm.sh/xlsx@0.18.5');
+    const cab = ['#', 'Cédula', 'Conductor', 'Cargo', 'Código', 'Bus', 'Temporada', 'Período'];
+    [1, 2, 3].forEach((n) => cab.push(`Bloque ${n} inicio`, `Bloque ${n} días`, `Bloque ${n} último día`, `Bloque ${n} reintegro`));
+    cab.push('Total días', 'Estado', 'Publicado', 'Lo abrió', 'Veces', 'Respondió', 'Motivo (no aceptó)', 'Código de verificación',
+      'Solicitudes FO-GH-82', 'Reprograma el #', 'Anulado: motivo', 'Afiliado', 'Aprobación del afiliado', 'Afiliado: cuándo', 'Afiliado: nota o motivo',
+      'Nota interna');
+    const aoa = [cab, ...rows.map((r) => {
+      const fila = [r.id, r.cedula, r.nombre, r.cargo, r.codigo, r.vehiculo, r.temporada, r.periodo];
+      [0, 1, 2].forEach((i) => { const b = (r.bloques || [])[i] || {}; fila.push(celdaFechaXlsx(b.inicio), b.dias ?? '', celdaFechaXlsx(b.fin), celdaFechaXlsx(b.regreso)); });
+      fila.push(vaaTotal(r.bloques), VAA_ESTADO[r.estado] || r.estado, vaaHora(r.publicado_en), r.visto_en ? vaaHora(r.visto_en) : '', r.vistas || 0,
+        r.respuesta_en ? vaaHora(r.respuesta_en) : '', r.motivo_no || '', r.huella ? r.huella.slice(0, 12).toUpperCase() : '',
+        vaaSolVivas(r.id).map((v) => '#' + v.radicado).join(' '), r.reemplaza_a || '', r.anulado_motivo || '',
+        r.req_afiliado ? (r.afiliado || 'Sí') : 'No aplica',
+        !r.req_afiliado ? '' : r.afil_estado === 'APROBADO' ? `Aprobó${r.afil_en_nombre ? ' (GH en su nombre)' : ''}` : r.afil_estado === 'NEGADO' ? 'No aprobó'
+          : r.estado === 'POR_AFILIADO' ? 'Esperando' : '',
+        r.afil_en ? vaaHora(r.afil_en) : '', r.afil_nota || '', r.nota || '');
+      return fila;
+    })];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Acuerdos');
+    XLSX.writeFile(wb, `acuerdos_vacaciones_${hoyServidor()}.xlsx`);
+  } catch (ex) { toast('No se pudo exportar: ' + (ex.message || ex), 'err'); } finally { btn.disabled = false; btn.textContent = prev; }
 }
 
 // ===================================================================================
@@ -30538,7 +32311,7 @@ async function renderUsuarios() {
           <option value="despachador">Despachador</option>
           <option value="auditor">Auditor / Control</option>
           <option value="afiliado">Afiliado (dueño)</option>
-          ${isAdmin() ? '<option value="gestion_humana">Gestión Humana</option><option value="admin">Administrador</option>' : ''}
+          ${isAdmin() ? '<option value="gestion_humana">Gestión Humana</option><option value="vigilante">Vigilante (portería)</option><option value="admin">Administrador</option>' : ''}
         </select></label>
         <label>Nombre <b class="usr-req">*</b> <input id="usr-nombre" type="text" placeholder="Nombre y apellido" autocomplete="off" required /></label>
         <label>Correo <b class="usr-req">*</b> <input id="usr-email" type="email" placeholder="correo@dominio.com" autocomplete="off" required /></label>
@@ -30628,7 +32401,7 @@ async function crearUsuarioForm() {
   } catch (e) { toast('Error: ' + (e.message || e), 'err'); }
   finally { btn.disabled = false; }
 }
-const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'] };
+const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'], vigilante: ['Vigilante', 'inc'] };
 async function cargarUsuarios() {
   const cont = $('usr-lista'); if (!cont) return;
   const { data, error } = await sb.rpc('usuarios_listar');
@@ -34225,9 +35998,9 @@ $('inf-imp-btn')?.addEventListener('click', openInfImport);
 // Sin pasar el evento: el primer argumento de sincronizarPqrsf son sus opciones.
 $('pqr-sync-btn')?.addEventListener('click', () => sincronizarPqrsf());
 $('perfil-new-btn').addEventListener('click', async () => {
-  const rolIn = (prompt('Rol del acceso (despachador / auditor / admin / gestion_humana):', 'despachador') || '').trim().toLowerCase();
+  const rolIn = (prompt('Rol del acceso (despachador / auditor / admin / gestion_humana / vigilante):', 'despachador') || '').trim().toLowerCase();
   if (!rolIn) return;
-  if (!['despachador', 'auditor', 'admin', 'gestion_humana'].includes(rolIn)) { toast('Rol inválido. Usa despachador, auditor, admin o gestion_humana.', 'err'); return; }
+  if (!['despachador', 'auditor', 'admin', 'gestion_humana', 'vigilante'].includes(rolIn)) { toast('Rol inválido. Usa despachador, auditor, admin, gestion_humana o vigilante.', 'err'); return; }
   const email = (prompt(`Correo del ${rolIn}:`) || '').trim();
   if (!email) return;
   const nombre = (prompt(`Nombre del ${rolIn}:`) || '').trim();
@@ -34272,6 +36045,472 @@ $('perfil-kick-btn').addEventListener('click', async () => {
   if (rp.data?.ok) toast(`Cuenta bloqueada: sesión cerrada y clave nueva → ${pass}`, 'ok');
   else toast('Sesión cerrada, pero no se pudo cambiar la clave: ' + (rp.data?.error || '?'), 'err');
 });
+
+// ============================================================ 🚪 PORTERÍA (sql/176 + sql/177)
+// El VIGILANTE del patio registra qué conductor sale en qué carro y con eso queda ABIERTO el Resumen
+// del día (fecha, ruta, móvil y conductor); después el despachador del punto solo lo cierra.
+// Decisiones del usuario (09/11/2026): lo hace el vigilante con su cuenta; el conductor por CÉDULA o
+// de la LISTA, con FOTO tomada en el momento (cámara en vivo, sin galería); registra carros de todas
+// las rutas y la ruta la propone la app (la del último Resumen del carro, acierta el 92 %).
+// A la pantalla no llega ninguna cédula: la lista trae el id del perfil y la búsqueda solo el nombre.
+const _port = { datos: null, bus: null, rutaSug: null, cond: null, modo: 'cedula', foto: null, fotoUrl: null, enviando: false };
+const portNorm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+
+async function openPorteria() {
+  if (!puedePorteria()) return;
+  if (mapaFlotante) cerrarMapaFlotante();
+  currentView = 'porteria';
+  cerrarRecorridoBus();
+  cerrarPanelesFlotantes();
+  if (mapTimer) { clearInterval(mapTimer); mapTimer = null; }
+  if (_rutasTimer) { clearInterval(_rutasTimer); _rutasTimer = null; }
+  document.getElementById('app').classList.remove('view-map');
+  ocultarVistas('porteria-view');
+  $('porteria-view').hidden = false;
+  closeMenu();
+  if (!$('porteria-view').querySelector('.port')) portPintarBase();
+  await portCargar();
+}
+
+function portPintarBase() {
+  const v = $('porteria-view');
+  v.innerHTML = `<div class="port">
+    <div class="port-head">
+      <div>
+        <h2>🚪 Portería</h2>
+        <p class="port-sub">Registra el carro y el conductor que salen del patio. Con esto queda <b>abierto el Resumen</b> del día; el despachador lo cierra con los viajes.</p>
+      </div>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-sm" data-port-recargar title="Actualizar">🔄</button>
+      ${isAdmin() ? '<button type="button" class="btn btn-sm" data-port-control>📋 Control</button>' : ''}
+    </div>
+    <div class="port-grid">
+      <form class="port-form" autocomplete="off" novalidate>
+        <section class="port-paso" data-paso="bus">
+          <span class="port-n">1</span>
+          <div class="port-cuerpo">
+            <h3>🚌 El carro</h3>
+            <div data-bus-busca>
+              <div class="port-fila">
+                <input type="search" inputmode="numeric" data-bus-buscar placeholder="Número del carro (ej. 5609)" aria-label="Número del carro">
+                <button type="button" class="btn" data-bus-qr title="Escanear el QR del carro">📷 QR</button>
+              </div>
+              <div class="port-opciones" data-bus-opciones></div>
+            </div>
+            <div class="port-elegido" data-bus-elegido hidden></div>
+          </div>
+        </section>
+        <section class="port-paso" data-paso="ruta">
+          <span class="port-n">2</span>
+          <div class="port-cuerpo">
+            <h3>🛣️ La ruta</h3>
+            <select data-ruta aria-label="Ruta"><option value="">Elige la ruta…</option></select>
+            <p class="port-nota" data-ruta-nota>Al elegir el carro se propone la ruta de su último Resumen.</p>
+          </div>
+        </section>
+        <section class="port-paso" data-paso="cond">
+          <span class="port-n">3</span>
+          <div class="port-cuerpo">
+            <h3>👤 El conductor</h3>
+            <div data-cond-busca>
+              <div class="port-tabs" role="tablist">
+                <button type="button" role="tab" data-modo="cedula" class="on">Por cédula</button>
+                <button type="button" role="tab" data-modo="lista">Buscar en la lista</button>
+              </div>
+              <div data-modo-cedula>
+                <div class="port-fila">
+                  <input type="text" inputmode="numeric" data-ced placeholder="Cédula del conductor" aria-label="Cédula del conductor">
+                  <button type="button" class="btn btn-primary" data-ced-buscar>Buscar</button>
+                </div>
+              </div>
+              <div data-modo-lista hidden>
+                <input type="search" data-cond-buscar placeholder="Nombre o apellido del conductor" aria-label="Nombre del conductor">
+                <div class="port-opciones" data-cond-opciones></div>
+              </div>
+            </div>
+            <div class="port-elegido" data-cond-elegido hidden></div>
+          </div>
+        </section>
+        <section class="port-paso" data-paso="foto">
+          <span class="port-n">4</span>
+          <div class="port-cuerpo">
+            <h3>📷 Foto del conductor</h3>
+            <p class="port-nota">Se toma aquí mismo con la cámara, a la cara del conductor. No se pueden subir fotos guardadas.</p>
+            <div class="port-foto">
+              <img data-foto-img alt="Foto del conductor" hidden>
+              <button type="button" class="btn" data-foto>📷 Tomar la foto</button>
+            </div>
+          </div>
+        </section>
+        <div class="port-msg" data-port-msg hidden></div>
+        <button type="submit" class="btn btn-primary port-enviar" data-enviar disabled>Registrar salida</button>
+      </form>
+      <aside class="port-hoy">
+        <h3>Registrados hoy <small data-hoy-n></small></h3>
+        <ul data-hoy><li class="port-vacio">Cargando…</li></ul>
+      </aside>
+    </div>
+  </div>`;
+  const q = (sel) => v.querySelector(sel);
+  v.addEventListener('click', (e) => {
+    const t = e.target;
+    if (t.closest('[data-port-recargar]')) { portCargar(); return; }
+    if (t.closest('[data-port-control]')) { openPorteriaControl(); return; }
+    const b = t.closest('[data-bus-id]'); if (b) { portElegirBus(Number(b.dataset.busId)); return; }
+    if (t.closest('[data-bus-cambiar]')) { portElegirBus(null); q('[data-bus-buscar]').focus(); return; }
+    if (t.closest('[data-bus-qr]')) { portQr(); return; }
+    const m = t.closest('[data-modo]'); if (m) { portModo(m.dataset.modo); return; }
+    if (t.closest('[data-ced-buscar]')) { portBuscarCedula(); return; }
+    const c = t.closest('[data-cond-k]'); if (c) { portElegirLista(Number(c.dataset.condK)); return; }
+    if (t.closest('[data-cond-cambiar]')) { portElegirCond(null); return; }
+    if (t.closest('[data-foto]')) { portTomarFoto(); return; }
+    const a = t.closest('[data-anular]'); if (a) { portAnular(Number(a.dataset.anular)); return; }
+  });
+  q('[data-bus-buscar]').addEventListener('input', portPintarBuses);
+  q('[data-cond-buscar]').addEventListener('input', portPintarConductores);
+  q('[data-ced]').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); portBuscarCedula(); } });
+  q('[data-ced]').addEventListener('input', () => { if (_port.cond) portElegirCond(null); });
+  q('[data-ruta]').addEventListener('change', portRutaNota);
+  q('.port-form').addEventListener('submit', (e) => { e.preventDefault(); portEnviar(); });
+}
+
+async function portCargar() {
+  const v = $('porteria-view');
+  try {
+    const { data, error } = await sb.rpc('porteria_datos');
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+    _port.datos = data;
+  } catch (e) { portMsg(`No se pudo cargar: ${e.message || e}`, 'err'); return; }
+  const sel = v.querySelector('[data-ruta]'), actual = sel.value;
+  sel.innerHTML = '<option value="">Elige la ruta…</option>' + (_port.datos.rutas || []).map((r) => `<option value="${r.id}">${esc(r.nombre)}</option>`).join('');
+  if (actual) sel.value = actual;
+  if (_port.bus) {                    // el carro elegido puede haber cambiado (alguien le abrió el Resumen)
+    const b = (_port.datos.buses || []).find((x) => x.id === _port.bus.id);
+    _port.bus = b || null;
+    portPintarBus();
+  }
+  portPintarBuses(); portPintarConductores(); portPintarHoy(); portEstado();
+}
+
+// ---- 1) el carro
+function portPintarBuses() {
+  const v = $('porteria-view'), caja = v.querySelector('[data-bus-opciones]');
+  const t = portNorm(v.querySelector('[data-bus-buscar]').value);
+  if (!t || !_port.datos) { caja.innerHTML = ''; return; }
+  const l = (_port.datos.buses || []).filter((b) => b.numero.includes(t) || portNorm(b.placa).includes(t))
+    .sort((a, b) => (b.numero.startsWith(t) - a.numero.startsWith(t)) || a.numero.localeCompare(b.numero)).slice(0, 8);
+  caja.innerHTML = l.length ? l.map((b) => `<button type="button" class="port-op${b.abierto ? ' ya' : ''}" data-bus-id="${b.id}">
+      <b>${esc(b.numero)}</b> <small>${esc(b.placa || '')}</small>${b.abierto ? ' <span class="port-tag">ya abierto</span>' : ''}</button>`).join('')
+    : '<p class="port-nota">No hay un carro activo con ese número.</p>';
+}
+function portElegirBus(id) {
+  _port.bus = id == null ? null : (_port.datos?.buses || []).find((b) => b.id === id) || null;
+  _port.rutaSug = _port.bus?.ruta_id || null;
+  const sel = $('porteria-view').querySelector('[data-ruta]');
+  if (_port.bus) sel.value = _port.rutaSug ? String(_port.rutaSug) : '';
+  portPintarBus(); portRutaNota(); portEstado();
+}
+function portPintarBus() {
+  const v = $('porteria-view'), b = _port.bus, el = v.querySelector('[data-bus-elegido]');
+  v.querySelector('[data-bus-busca]').hidden = !!b;
+  el.hidden = !b;
+  if (!b) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="port-elegido-fila"><span class="port-chip">🚌 ${esc(b.numero)}</span><span>${esc(b.placa || '')}</span>
+      <span class="spacer"></span><button type="button" class="btn btn-sm" data-bus-cambiar>Cambiar</button></div>`
+    + (b.abierto ? `<div class="port-alerta">⚠️ Este carro ya tiene el Resumen abierto hoy: ruta <b>${esc(b.abierto.ruta || '—')}</b>,
+        ${esc(b.abierto.conductor || 'sin conductor')}, lo abrió ${esc(b.abierto.por)} a las ${esc(b.abierto.hora)}.
+        No se puede abrir otro. Si cambió el conductor, avísale al despachador.</div>` : '');
+}
+async function portQr() {
+  const text = await openQrScanner('Apunta la cámara al QR del carro…');
+  if (!text) return;
+  const bruto = String(text).trim();
+  let cand = [bruto];
+  try { const j = JSON.parse(bruto); if (j && typeof j === 'object') { const c = [j.movil, j.numero, j.numero_interno, j.placa, j.plate, j.bus].filter((x) => x != null).map(String); if (c.length) cand = c; } } catch { /* texto */ }
+  const buses = _port.datos?.buses || [];
+  let m = null;
+  for (const c of cand) {
+    const t = normPlaca(c); if (!t) continue;
+    m = buses.find((b) => normPlaca(b.placa) === t) || buses.find((b) => normPlaca(b.numero) === t)
+      || buses.find((b) => normPlaca(b.placa).length >= 5 && t.includes(normPlaca(b.placa)));
+    if (m) break;
+  }
+  if (!m) { toast(`QR no reconocido: "${bruto.slice(0, 40)}". Escribe el número del carro.`, 'err'); return; }
+  portElegirBus(m.id);
+}
+
+// ---- 2) la ruta
+function portRutaNota() {
+  const v = $('porteria-view'), nota = v.querySelector('[data-ruta-nota]'), val = Number(v.querySelector('[data-ruta]').value) || null;
+  if (!_port.bus) nota.textContent = 'Al elegir el carro se propone la ruta de su último Resumen.';
+  else if (!_port.rutaSug) nota.textContent = val ? 'Ruta elegida a mano (el carro no tenía ruta reciente).' : 'Este carro no tiene ruta reciente: elígela.';
+  else if (val === _port.rutaSug) nota.textContent = 'Es la ruta de su último Resumen. Cámbiala si hoy va en otra.';
+  else nota.innerHTML = '<b>Cambiaste la ruta</b> que proponía la app.';
+  portEstado();
+}
+
+// ---- 3) el conductor
+function portModo(m) {
+  _port.modo = m;
+  const v = $('porteria-view');
+  v.querySelectorAll('[data-modo]').forEach((b) => b.classList.toggle('on', b.dataset.modo === m));
+  v.querySelector('[data-modo-cedula]').hidden = m !== 'cedula';
+  v.querySelector('[data-modo-lista]').hidden = m !== 'lista';
+  (m === 'cedula' ? v.querySelector('[data-ced]') : v.querySelector('[data-cond-buscar]')).focus();
+}
+async function portBuscarCedula() {
+  const v = $('porteria-view'), inp = v.querySelector('[data-ced]'), ced = inp.value.replace(/\D/g, '');
+  if (ced.length < 5) { portMsg('Escribe la cédula completa.', 'err'); inp.focus(); return; }
+  const btn = v.querySelector('[data-ced-buscar]'); btn.disabled = true; btn.textContent = 'Buscando…';
+  try {
+    const { data, error } = await sb.rpc('porteria_conductor', { p_cedula: ced });
+    if (error) throw error;
+    if (!data?.ok) { portMsg(data?.error || 'No se encontró.', 'err'); return; }
+    portMsg('');
+    portElegirCond({ como: 'CEDULA', cedula: ced, nombre: data.nombre, activo: data.perfil_activo });
+  } catch (e) { portMsg(`No se pudo buscar: ${e.message || e}`, 'err'); }
+  finally { btn.disabled = false; btn.textContent = 'Buscar'; }
+}
+function portPintarConductores() {
+  const v = $('porteria-view'), caja = v.querySelector('[data-cond-opciones]');
+  const palabras = portNorm(v.querySelector('[data-cond-buscar]').value).split(' ').filter(Boolean);
+  if (!palabras.length || palabras.join('').length < 3 || !_port.datos) { caja.innerHTML = ''; return; }
+  const l = (_port.datos.conductores || []).filter((c) => { const n = portNorm(c.n); return palabras.every((p) => n.includes(p)); }).slice(0, 8);
+  caja.innerHTML = l.length ? l.map((c) => `<button type="button" class="port-op" data-cond-k="${c.k}">${esc(c.n)}</button>`).join('')
+    : '<p class="port-nota">Ningún conductor activo con ese nombre. Prueba por cédula.</p>';
+}
+function portElegirLista(k) {
+  const c = (_port.datos?.conductores || []).find((x) => x.k === k);
+  if (c) portElegirCond({ como: 'LISTA', k: c.k, nombre: c.n, activo: true });
+}
+function portElegirCond(c) {
+  _port.cond = c;
+  const v = $('porteria-view'), el = v.querySelector('[data-cond-elegido]');
+  v.querySelector('[data-cond-busca]').hidden = !!c;
+  el.hidden = !c;
+  el.innerHTML = c ? `<div class="port-elegido-fila"><span class="port-chip">👤 ${esc(c.nombre)}</span>
+      <small>${c.como === 'CEDULA' ? 'por cédula' : 'de la lista'}</small><span class="spacer"></span>
+      <button type="button" class="btn btn-sm" data-cond-cambiar>Cambiar</button></div>`
+    + (c.activo ? '' : '<div class="port-alerta">⚠️ No figura como conductor ACTIVO en Gestión Humana. Se registra igual y queda marcado para que lo revisen.</div>')
+    : '';
+  if (!c) { v.querySelector('[data-ced]').value = ''; v.querySelector('[data-cond-buscar]').value = ''; portPintarConductores(); }
+  portEstado();
+}
+
+// ---- 4) la foto: SOLO cámara en vivo (sin galería), a la cara del conductor
+function portCamara() {
+  const modal = $('foto-modal');
+  if (!modal || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.resolve(null);
+  const h = modal.querySelector('.modal-head h3'), antes = h.textContent;
+  h.textContent = '📷 Foto del conductor';
+  return new Promise((resolve) => {
+    _fotoResolve = (ok) => { h.textContent = antes; resolve(!!ok); };
+    _fotoFacing = 'environment';             // el vigilante apunta con la cámara de atrás
+    _fotoSetCaptured(false);
+    modal.hidden = false;
+    _fotoStart().then((ok) => { const s = $('foto-status'); if (ok && s) s.textContent = 'Encuadra la cara del conductor y pulsa “Capturar”.'; });
+  });
+}
+function portComprimir(canvas, max = 720, calidad = 0.72) {
+  const k = Math.min(1, max / Math.max(canvas.width, canvas.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(canvas.width * k); c.height = Math.round(canvas.height * k);
+  c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
+  return new Promise((r) => c.toBlob((b) => r(b), 'image/jpeg', calidad));
+}
+async function portTomarFoto() {
+  const ok = await portCamara();
+  if (ok === null) { portMsg('Este equipo no deja usar la cámara desde la página, y no se pueden subir fotos guardadas. Abre la app en el navegador del celular (Chrome) y da permiso de cámara.', 'err'); return; }
+  if (!ok) return;
+  const blob = await portComprimir($('foto-preview'));
+  if (!blob) { portMsg('No se pudo leer la foto. Tómala otra vez.', 'err'); return; }
+  if (_port.fotoUrl) URL.revokeObjectURL(_port.fotoUrl);
+  _port.foto = blob; _port.fotoUrl = URL.createObjectURL(blob);
+  const v = $('porteria-view'), img = v.querySelector('[data-foto-img]');
+  img.src = _port.fotoUrl; img.hidden = false;
+  v.querySelector('[data-foto]').textContent = '↺ Repetir la foto';
+  portMsg(''); portEstado();
+}
+
+// ---- el botón dice qué falta
+function portEstado() {
+  const v = $('porteria-view'); if (!v || !v.querySelector('.port')) return;
+  const ruta = Number(v.querySelector('[data-ruta]').value) || null;
+  const falta = [];
+  if (!_port.bus) falta.push('el carro'); else if (_port.bus.abierto) falta.push('otro carro (ese ya está abierto)');
+  if (!ruta) falta.push('la ruta');
+  if (!_port.cond) falta.push('el conductor');
+  if (!_port.foto) falta.push('la foto');
+  const btn = v.querySelector('[data-enviar]');
+  btn.disabled = !!falta.length || _port.enviando;
+  const lista = falta.length > 1 ? `${falta.slice(0, -1).join(', ')} y ${falta[falta.length - 1]}` : falta[0];
+  btn.textContent = _port.enviando ? 'Registrando…' : falta.length ? `Falta ${lista}` : '✅ Registrar salida y abrir el Resumen';
+  v.querySelectorAll('.port-paso').forEach((s) => {
+    const p = s.dataset.paso;
+    s.classList.toggle('listo', (p === 'bus' && !!_port.bus && !_port.bus.abierto) || (p === 'ruta' && !!ruta) || (p === 'cond' && !!_port.cond) || (p === 'foto' && !!_port.foto));
+  });
+}
+function portMsg(txt, tipo = '') {
+  const el = $('porteria-view')?.querySelector('[data-port-msg]'); if (!el) return;
+  el.hidden = !txt; el.className = `port-msg ${tipo}`; el.innerHTML = txt;
+}
+function portGps(ms = 6000) {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) { resolve(null); return; }
+    let hecho = false; const fin = (x) => { if (!hecho) { hecho = true; resolve(x); } };
+    setTimeout(() => fin(null), ms);
+    navigator.geolocation.getCurrentPosition((p) => fin({ lat: p.coords.latitude, lon: p.coords.longitude, prec: p.coords.accuracy }),
+      () => fin(null), { enableHighAccuracy: true, timeout: ms, maximumAge: 60000 });
+  });
+}
+
+async function portEnviar() {
+  const v = $('porteria-view'), ruta = Number(v.querySelector('[data-ruta]').value) || null;
+  if (_port.enviando || !_port.bus || _port.bus.abierto || !ruta || !_port.cond || !_port.foto) { portEstado(); return; }
+  if (!(await verificarSesionVigente())) return;
+  _port.enviando = true; portEstado(); portMsg('Subiendo la foto…');
+  try {
+    const gps = await portGps();
+    const uid = sessionUser?.id;
+    const path = `${uid}/${hoyServidor()}/${Date.now()}-${_port.bus.numero.replace(/[^0-9A-Za-z]/g, '')}.jpg`;
+    const up = await sb.storage.from('porteria').upload(path, _port.foto, { contentType: 'image/jpeg', upsert: false });
+    if (up.error) throw new Error('no se pudo subir la foto: ' + up.error.message);
+    portMsg('Abriendo el Resumen…');
+    const { data, error } = await sb.rpc('porteria_registrar', {
+      p_vehiculo_id: _port.bus.id, p_cedula: _port.cond.como === 'CEDULA' ? _port.cond.cedula : null,
+      p_perfil_id: _port.cond.como === 'LISTA' ? _port.cond.k : null, p_ruta_id: ruta, p_ruta_sugerida_id: _port.rutaSug,
+      p_foto_path: path, p_lat: gps?.lat ?? null, p_lon: gps?.lon ?? null, p_precision: gps?.prec ?? null,
+    });
+    if (error) throw error;
+    if (!data?.ok) { portMsg(`⚠️ ${esc(data?.error || 'No se pudo registrar.')}`, 'err'); if (data?.ya_abierto) await portCargar(); return; }
+    const aviso = data.perfil_activo ? '' : '<br>⚠️ El conductor no figura como ACTIVO en Gestión Humana: quedó marcado.';
+    portLimpiar();
+    portMsg(`✅ ${data.repetido ? 'Ya estaba registrado' : 'Listo, quedó abierto el Resumen'}: carro <b>${esc(data.movil)}</b> · ${esc(data.conductor)} · ruta <b>${esc(data.ruta)}</b>${aviso}`, 'ok');
+    await portCargar();
+    v.querySelector('[data-bus-buscar]').focus();
+  } catch (e) {
+    portMsg(`No se pudo registrar: ${esc(e.message || e)}. Revisa la conexión e inténtalo otra vez.`, 'err');
+  } finally { _port.enviando = false; portEstado(); }
+}
+function portLimpiar() {
+  const v = $('porteria-view');
+  _port.bus = null; _port.rutaSug = null; _port.foto = null;
+  if (_port.fotoUrl) { URL.revokeObjectURL(_port.fotoUrl); _port.fotoUrl = null; }
+  v.querySelector('[data-bus-buscar]').value = '';
+  v.querySelector('[data-ruta]').value = '';
+  const img = v.querySelector('[data-foto-img]'); img.hidden = true; img.removeAttribute('src');
+  v.querySelector('[data-foto]').textContent = '📷 Tomar la foto';
+  portPintarBus(); portElegirCond(null); portRutaNota();
+}
+
+// ---- lo registrado hoy
+function portPintarHoy() {
+  const v = $('porteria-view'), l = _port.datos?.hoy_registros || [];
+  const vivos = l.filter((r) => !r.anulado);
+  v.querySelector('[data-hoy-n]').textContent = vivos.length ? `· ${vivos.length}` : '';
+  v.querySelector('[data-hoy]').innerHTML = l.length ? l.map((r) => {
+    const est = r.anulado ? `<span class="port-tag gris" title="${esc(r.anulado_motivo || '')}">Anulado</span>`
+      : r.resumen_estado === 'Cerrado' ? `<span class="port-tag ok">Cerrado${r.viajes != null ? ` · ${r.viajes} viajes` : ''}</span>`
+      : r.resumen_estado ? '<span class="port-tag">Abierto</span>' : '<span class="port-tag gris">Sin Resumen</span>';
+    const anular = r.mio && !r.anulado && r.resumen_estado === 'Abierto' && r.viajes == null
+      ? `<button type="button" class="btn btn-sm" data-anular="${r.id}" title="Si se equivocó de carro o de conductor">Anular</button>` : '';
+    return `<li class="${r.anulado ? 'anulado' : ''}"><span class="port-hora">${esc(r.hora)}</span>
+      <div class="port-li"><div><b>🚌 ${esc(r.movil)}</b> · ${esc(r.conductor)}${r.perfil_activo ? '' : ' <span title="No figura como conductor ACTIVO en Gestión Humana">⚠️</span>'}</div>
+        <small>🛣️ ${esc(r.ruta || '—')}${r.mio ? '' : ` · ${esc(r.vigilante || '')}`}</small></div>${est}${anular}</li>`;
+  }).join('') : '<li class="port-vacio">Todavía no hay registros hoy.</li>';
+}
+async function portAnular(id) {
+  const motivo = (prompt('¿Por qué se anula este registro? (ej. carro equivocado, otro conductor)') || '').trim();
+  if (!motivo) return;
+  const { data, error } = await sb.rpc('porteria_anular', { p_id: id, p_motivo: motivo });
+  if (error || !data?.ok) { toast(data?.error || error?.message || 'No se pudo anular', 'err'); return; }
+  toast('Registro anulado y su Resumen borrado', 'ok');
+  await portCargar();
+}
+
+// ---- 📋 Control de portería (administración): qué se registró, con la foto
+const _portCtl = { fecha: null, regs: [] };
+function portCtlModal() {
+  let m = $('port-ctl-modal'); if (m) return m;
+  m = document.createElement('div');
+  m.id = 'port-ctl-modal'; m.className = 'modal'; m.hidden = true;
+  m.innerHTML = `<div class="modal-card vig-card">
+    <div class="modal-head"><h3>📋 Control de portería</h3><span class="spacer"></span>
+      <button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
+    <div class="asp-toolbar vig-toolbar">
+      <label class="vig-f">Día <input type="date" data-fecha></label>
+      <span class="port-ctl-res" data-res></span><span class="spacer"></span>
+      <button type="button" class="btn btn-sm" data-excel>⬇️ Excel</button>
+      <button type="button" class="btn btn-sm" data-recargar aria-label="Recargar">🔄</button>
+    </div>
+    <div class="vig-body" data-body><div class="loading">Cargando…</div></div>
+  </div>`;
+  m.addEventListener('click', async (e) => {
+    if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
+    if (e.target.closest('[data-recargar]')) { portCtlCargar(); return; }
+    if (e.target.closest('[data-excel]')) { portCtlExcel(); return; }
+    const f = e.target.closest('[data-foto-path]');
+    if (f) {
+      const { data, error } = await sb.storage.from('porteria').createSignedUrl(f.dataset.fotoPath, 600);
+      if (error || !data?.signedUrl) { toast('No se pudo abrir la foto', 'err'); return; }
+      window.open(data.signedUrl, '_blank', 'noopener');
+    }
+  });
+  m.querySelector('[data-fecha]').addEventListener('change', (e) => { _portCtl.fecha = e.target.value; portCtlCargar(); });
+  document.body.appendChild(m);
+  return m;
+}
+async function openPorteriaControl() {
+  if (!isAdmin()) return;
+  const m = portCtlModal();
+  _portCtl.fecha = _portCtl.fecha || hoyServidor();
+  m.querySelector('[data-fecha]').value = _portCtl.fecha;
+  m.hidden = false;
+  closeMenu();
+  await portCtlCargar();
+}
+async function portCtlCargar() {
+  const m = portCtlModal(), body = m.querySelector('[data-body]');
+  body.innerHTML = '<div class="loading">Cargando…</div>';
+  let d;
+  try {
+    const r = await sb.rpc('porteria_listar', { p_fecha: _portCtl.fecha });
+    if (r.error) throw r.error;
+    d = r.data; if (!d?.ok) throw new Error(d?.error || 'no se pudo');
+  } catch (e) { body.innerHTML = `<div class="cump-empty">No se pudo cargar: ${esc(e.message || e)}</div>`; return; }
+  const regs = _portCtl.regs = d.registros || [], vivos = regs.filter((r) => !r.anulado);
+  m.querySelector('[data-res]').innerHTML = `<b>${vivos.length}</b> registrados · Resumen del día: <b>${d.resumen_porteria}</b> de ${d.resumen_dia} abiertos en portería`
+    + ` · ${vivos.filter((r) => r.cambio_ruta).length} con la ruta cambiada · ${vivos.filter((r) => !r.perfil_activo).length} conductores sin perfil activo`;
+  if (!regs.length) { body.innerHTML = '<div class="cump-empty">No hay registros de portería ese día.</div>'; return; }
+  body.innerHTML = `<div class="table-wrap"><table class="data-table port-ctl"><thead><tr>
+      <th>Hora</th><th>Carro</th><th>Conductor</th><th>Ruta</th><th>Vigilante</th><th>Resumen</th><th>Foto</th><th>Dónde</th></tr></thead><tbody>
+    ${regs.map((r) => `<tr class="${r.anulado ? 'anulado' : ''}">
+      <td>${esc(r.hora)}</td><td><b>${esc(r.movil)}</b></td>
+      <td>${esc(r.conductor)} <small>(${r.identificado_por === 'CEDULA' ? 'cédula' : 'lista'})</small>${r.perfil_activo ? '' : ' <span class="port-tag">⚠️ sin perfil activo</span>'}
+        ${r.cambio_conductor && r.conductor_resumen ? `<br><small>El despachador lo cambió a: ${esc(r.conductor_resumen)}</small>` : ''}</td>
+      <td>${esc(r.ruta || '—')}${r.cambio_ruta && r.ruta_sugerida ? `<br><small>la app proponía ${esc(r.ruta_sugerida)}</small>` : ''}</td>
+      <td>${esc(r.vigilante || '')}</td>
+      <td>${r.anulado ? `<span class="port-tag gris">Anulado</span><br><small>${esc(r.anulado_motivo || '')}</small>` : esc(r.resumen_estado || 'borrado')}${r.viajes != null ? ` · ${r.viajes} viajes` : ''}</td>
+      <td><button type="button" class="btn btn-sm" data-foto-path="${esc(r.foto_path)}">📷 Ver</button></td>
+      <td>${r.lat != null ? `<a href="https://www.google.com/maps?q=${r.lat},${r.lon}" target="_blank" rel="noopener">📍 Ver</a>${r.precision_m != null ? ` <small>±${r.precision_m} m</small>` : ''}` : '<small>sin ubicación</small>'}</td>
+    </tr>`).join('')}</tbody></table></div>`;
+}
+async function portCtlExcel() {
+  const l = _portCtl.regs;
+  if (!l.length) { toast('No hay registros para descargar', 'err'); return; }
+  try {
+    const XLSX = await import('https://esm.sh/xlsx@0.18.5');
+    const cab = ['Fecha', 'Hora', 'Carro', 'Conductor', 'Identificado por', 'Activo en Gestión Humana', 'Ruta', 'Ruta que proponía la app',
+      'Vigilante', 'Resumen', 'Viajes', 'Conductor en el Resumen', 'Motivo de anulación', 'Latitud', 'Longitud'];
+    const filas = l.map((r) => [celdaFechaXlsx(_portCtl.fecha), r.hora, r.movil, r.conductor, r.identificado_por === 'CEDULA' ? 'Cédula' : 'Lista',
+      r.perfil_activo ? 'Sí' : 'No', r.ruta || '', r.ruta_sugerida || '', r.vigilante || '', r.anulado ? 'Anulado' : (r.resumen_estado || 'borrado'),
+      r.viajes ?? '', r.conductor_resumen || '', r.anulado_motivo || '', r.lat ?? '', r.lon ?? '']);
+    const ws = XLSX.utils.aoa_to_sheet([cab, ...filas]);
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Portería');
+    XLSX.writeFile(wb, `porteria_${_portCtl.fecha}.xlsx`);
+  } catch (e) { toast('No se pudo armar el Excel: ' + (e.message || e), 'err'); }
+}
 
 // ============================================================ 📷 QR OBLIGATORIO EN CADA DESPACHO (sql/178 + sql/179)
 // Ensayo en LOCAL (11/11/2026). En cada viaje que se despacha hay que, en UNA sola pasada de cámara:
