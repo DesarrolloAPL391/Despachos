@@ -94,7 +94,7 @@ const CORREO_SEGURIDAD_VIAL = /seguridadvial/;
 // La cuenta de seguridad vial en sí, sin el admin: a ella se le quitan cosas de operaciones
 function esCuentaSeguridadVial() { return isDespachador() && CORREO_SEGURIDAD_VIAL.test(miCorreo()); }
 function isSeguridadVial() { return isAdmin() || esCuentaSeguridadVial(); }
-const TABLAS_VIAL = ['siniestros', 'eventos_bus', 'preoperacionales'];
+const TABLAS_VIAL = ['siniestros', 'eventos_bus', 'preoperacionales', 'infracciones_transito', 'accidentes_transito'];
 // Siniestros y sus estadísticas: Talento humano (admin + Gestión Humana) y seguridad vial
 function puedeVerVial() { return isTalentoHumano() || isSeguridadVial(); }
 // Operaciones en "📈 Cumplimiento y análisis": seguridad vial NO lo ve (pedido del 04/11/2026).
@@ -4850,9 +4850,9 @@ function vlcExcel() {
 // llevaba a mano ("DATA GENERAL INFRACCIONES", 19 columnas). La app solo lee el Excel y manda las
 // celdas como vienen; la BASE las pasa al formato del histórico (infracciones_importar), así el
 // formato no depende de la versión de la app. Primero simula; guarda solo al confirmar.
-// Por ahora solo el admin (regla del 22/10: lo nuevo, primero para el admin). La base ya deja a
-// seguridad vial (es_seguridad_vial): para abrírselo basta cambiar esto y sumar la tabla a TABLAS_VIAL.
-function puedeVerInfracciones() { return isAdmin(); }
+// Seguridad vial (y el admin) desde el 04/12/2026: ver, importar, cambiar el conductor y bajar a Excel
+// (la base: es_seguridad_vial). «↩️ Deshacer» una importación sigue solo para el admin (infracciones_lote_borrar).
+function puedeVerInfracciones() { return isSeguridadVial(); }
 const _infH = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '')
   .toLowerCase().replace(/[\s_]+/g, ' ').trim();
 // Encabezado normalizado → clave que esperan infracciones_importar (sql/211) y accidentes_importar (sql/212).

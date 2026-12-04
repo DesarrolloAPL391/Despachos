@@ -10,7 +10,7 @@ export const TOMTOM_KEY = '465FQuidHJ1iGwmTWyGQJOkuXO1JF9MU';
 export const PAGE_SIZE = 50;
 
 // Versión visible del aplicativo (mantener igual al número de caché en sw.js)
-export const APP_VERSION = 'v392';
+export const APP_VERSION = 'v393';
 
 // Etiqueta para opciones de un FK (string = columna, función = formato libre)
 const labelVeh = (r) => `${r.numero ?? ''}${r.placa ? ' · ' + r.placa : ''}`;
@@ -26,8 +26,8 @@ export const TABLE_ORDER = [
   'despachos', 'despachos_sonar', 'resumen', 'asistencia', 'horarios', 'puestos', 'perfiles', 'tablas_despacho', 'ubicaciones', 'vehiculosgps',
   'conductores_sonar', 'parque_automotor', 'restricciones_rutas', 'itinerarios', 'perfilsociodemografico', 'perfil_vinculaciones',
   'siniestros',
-  'infracciones_transito',   // 🚓 infracciones de tránsito (sql/211) — por ahora SOLO el admin
-  'accidentes_transito',     // 💥 accidentes de tránsito (sql/212) — por ahora SOLO el admin
+  'infracciones_transito',   // 🚓 infracciones de tránsito (sql/211) — admin + seguridad vial (04/12/2026)
+  'accidentes_transito',     // 💥 accidentes de tránsito (sql/212) — admin + seguridad vial (04/12/2026)
   'pqrsf',
   'eventos_bus',
   'preoperacionales',   // inspeccion preoperacional (sql/127) — por ahora SOLO el admin la ve
