@@ -8,11 +8,12 @@
   <title>Mi consignación · Autobuses El Poblado</title>
   <link rel="icon" href="icons/icon-192.png" />
   <!--
-    LINK PÚBLICO del conductor (sql/149). No lee tablas: todo pasa por tres RPC
-    (colilla_identificar, colilla_analizar, colilla_guardar) que validan cédula + bus.
+    LINK PÚBLICO del conductor: su CARTERA (sql/154). No lee tablas: todo pasa por tres RPC
+    (cartera_identificar, cartera_analizar, cartera_guardar) que validan cédula + bus.
     Aquí sí se muestra plata (lo que debe), por eso no basta la cédula como en el preoperacional.
-    La colilla se lee con OCR en el mismo celular (js/colilla-ocr.js); el veredicto lo da el
-    servidor, cruzando con la liquidación, y la confirmación final la da el extracto del banco.
+    La deuda lo persigue en el bus que sea; la colilla no se sube "para un día": el servidor la
+    reparte del día más viejo al más nuevo y le dice qué paga. La colilla se lee con OCR en el
+    mismo celular (js/colilla-ocr.js) y la confirmación final la da el extracto del banco.
   -->
   <style>
     :root {
@@ -32,7 +33,7 @@
     .card { background: #fff; border-radius: 16px; box-shadow: 0 10px 30px rgba(237,28,36,.10);
             padding: 18px; margin-bottom: 14px; }
     h2 { font-size: 17px; margin: 0 0 4px; }
-    h3 { font-size: 15px; margin: 18px 0 8px; }
+    h3 { font-size: 15px; margin: 18px 0 6px; }
     .sub { color: var(--muted); font-size: 14px; margin: 0 0 14px; }
     label { display: block; font-weight: 600; font-size: 14px; margin: 0 0 6px; }
     input[type=text], input[type=tel], input[type=date] {
@@ -42,29 +43,50 @@
     .grande { font-size: 24px; text-align: center; letter-spacing: 2px; font-weight: 700; }
     .campo { margin-bottom: 12px; }
     .btn { width: 100%; padding: 16px; border: 0; border-radius: 14px; font-size: 17px;
-           font-weight: 800; cursor: pointer; background: var(--rojo); color: #fff; }
+           font-weight: 800; cursor: pointer; background: var(--rojo); color: #fff; font-family: inherit; }
     .btn:disabled { opacity: .5; }
     .btn-sec { background: #fff; color: var(--txt); border: 1px solid var(--borde); font-weight: 600; margin-top: 8px; }
     .err { color: var(--mal); font-size: 14px; margin-top: 8px; min-height: 18px; font-weight: 600; }
     .hint { color: var(--muted); font-size: 13px; margin-top: 8px; line-height: 1.4; }
-    .hola { display: flex; align-items: center; gap: 12px; background: var(--okbg);
-            border: 1px solid #bfe6cb; border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; }
-    .hola .ini { width: 42px; height: 42px; border-radius: 50%; background: var(--ok); color: #fff;
+    .hola { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+    .hola .ini { width: 42px; height: 42px; border-radius: 50%; background: var(--rojo); color: #fff;
                  display: grid; place-items: center; font-weight: 800; font-size: 17px; flex: 0 0 auto; }
     .hola b { display: block; font-size: 15px; }
-    .hola span { font-size: 13px; color: #15803d; }
+    .hola span { font-size: 13px; color: var(--muted); }
 
-    /* Lista de liquidaciones */
-    .liq { display: flex; align-items: center; gap: 10px; padding: 11px 0; border-top: 1px solid #f1eaea; }
+    /* El saldo, grande */
+    .saldo { border-radius: 14px; padding: 16px; margin-bottom: 14px; text-align: center; }
+    .saldo .t { font-size: 13.5px; font-weight: 700; }
+    .saldo .v { font-size: 32px; font-weight: 900; letter-spacing: -.5px; margin: 2px 0; }
+    .saldo .d { font-size: 13px; }
+    .saldo.debe { background: var(--malbg); color: #7f1d1d; border: 1px solid #f3c0c0; }
+    .saldo.favor { background: var(--infobg); color: #1e3a8a; border: 1px solid #c8ddfd; }
+    .saldo.aldia { background: var(--okbg); color: #14532d; border: 1px solid #bfe6cb; }
+
+    /* Listas de días y de pagos */
+    .liq { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid #f1eaea; }
     .liq:first-child { border-top: 0; }
-    .liq .f { min-width: 64px; font-weight: 800; font-size: 15px; }
+    .liq .f { min-width: 54px; font-weight: 800; font-size: 15px; }
     .liq .d { flex: 1; font-size: 13px; color: var(--muted); line-height: 1.35; }
     .liq .d b { color: var(--txt); font-size: 15px; }
     .chip { font-size: 12px; font-weight: 800; padding: 4px 9px; border-radius: 99px; white-space: nowrap; }
     .chip.ok { background: var(--okbg); color: #15803d; }
     .chip.pend { background: var(--warnbg); color: var(--warn); }
+    .chip.mal { background: var(--malbg); color: var(--mal); }
     .chip.info { background: var(--infobg); color: var(--info); }
-    .chip.cero { background: #f1f1f1; color: var(--muted); }
+    /* Pagar por día o todo */
+    .btn-dia { width: 100%; margin: 0 0 10px; padding: 12px; border: 0; border-radius: 12px; background: var(--rojo);
+               color: #fff; font-size: 15px; font-weight: 800; cursor: pointer; font-family: inherit; }
+    .liq .sig { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+    #b-pagar-todo { margin-top: 6px; }
+    .como { border: 1px solid var(--borde); border-radius: 12px; padding: 2px 12px; margin: 0 0 12px; }
+    .como .fila { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 10px 0;
+                  border-top: 1px solid #f1eaea; font-size: 14px; }
+    .como .fila:first-child { border-top: 0; }
+    .como .fila > span { color: var(--muted); }
+    .como .fila b { text-align: right; }
+    .copiado { color: var(--ok); font-weight: 700; font-size: 14px; text-align: center; min-height: 20px; margin-top: 8px; }
+    .copiado.no { color: var(--mal); }
 
     /* Lectura */
     .foto-prev { width: 100%; max-height: 320px; object-fit: contain; border-radius: 12px;
@@ -78,27 +100,16 @@
     .dato.ok { background: var(--okbg); border-color: #bfe6cb; color: #15803d; }
     .dato.mal { background: var(--warnbg); border-color: #f5d7a8; color: var(--warn); }
     .marca { font-size: 12px; color: var(--warn); font-weight: 700; margin-top: 4px; }
-    /* Cada liquidación pendiente tiene su botón: una colilla por liquidación */
-    .liq-item { border-top: 1px solid #f1eaea; padding-bottom: 10px; }
-    .liq-item:first-child { border-top: 0; }
-    .liq-item .liq { border-top: 0; padding-bottom: 6px; }
-    .btn-sub { width: 100%; padding: 11px; border: 0; border-radius: 11px; background: #1d4ed8; color: #fff;
-               font-size: 15px; font-weight: 800; cursor: pointer; font-family: inherit; }
-    .btn-sub.otra { background: #fff; color: #1d4ed8; border: 1px solid #c8ddfd; }
-    /* La liquidación que se está pagando, arriba de la colilla */
-    .liq-sel { display: flex; justify-content: space-between; align-items: center; gap: 10px;
-               background: var(--infobg); border: 1px solid #c8ddfd; border-radius: 12px; padding: 12px 14px;
-               margin-bottom: 12px; color: #1e3a8a; font-size: 13.5px; line-height: 1.4; }
-    .liq-sel b { font-size: 15px; display: block; color: #1e3a8a; }
-    .liq-sel .v { font-size: 19px; font-weight: 800; white-space: nowrap; }
 
-    /* Veredicto */
+    /* Veredicto: qué paga la colilla */
     .ver { border-radius: 14px; padding: 15px; margin-top: 14px; line-height: 1.45; }
     .ver .t { font-size: 18px; font-weight: 800; margin-bottom: 4px; }
     .ver.COMPLETO { background: var(--okbg); border: 1px solid #bfe6cb; color: #14532d; }
     .ver.PARCIAL { background: var(--warnbg); border: 1px solid #f5d7a8; color: #7c2d12; }
     .ver.DE_MAS { background: var(--infobg); border: 1px solid #c8ddfd; color: #1e3a8a; }
     .ver.ERR, .ver.DUP { background: var(--malbg); border: 1px solid #f3c0c0; color: #7f1d1d; }
+    .paga { margin: 10px 0 2px; background: #fff; border-radius: 10px; padding: 4px 12px; color: var(--txt); }
+    .paga .liq .d { color: var(--muted); }
     .banco { margin-top: 10px; font-size: 14px; padding: 10px 12px; border-radius: 10px; background: #fff; border: 1px dashed currentColor; }
     .gracias { text-align: center; }
     .tick { font-size: 52px; }
@@ -109,15 +120,15 @@
 <body>
   <header>
     <img src="icons/icon-192.png" alt="" />
-    <h1>Mi consignación</h1>
-    <p>Sube la foto de la colilla y mira si quedaste al día</p>
+    <h1>Mis consignaciones</h1>
+    <p>Lo que debes de tus liquidaciones y cómo pagarlo</p>
   </header>
 
   <main>
     <!-- PASO 1 · quién es -->
     <section class="card" id="p1">
       <h2>¿Quién eres?</h2>
-      <p class="sub">Escribe tu cédula y el número de un bus que hayas manejado este mes.</p>
+      <p class="sub">Escribe tu cédula y el número de un bus que hayas manejado.</p>
       <div class="campo"><label for="cedula">Cédula</label>
         <input id="cedula" type="tel" inputmode="numeric" class="grande" autocomplete="off" /></div>
       <div class="campo"><label for="movil">Número del bus</label>
@@ -126,18 +137,25 @@
       <button class="btn" id="b1">Entrar</button>
     </section>
 
-    <!-- PASO 2 · su cuenta -->
+    <!-- PASO 2 · su cartera -->
     <section class="card" id="p2" hidden>
-      <div class="hola"><div class="ini" id="ini"></div><div><b id="nom"></b><span>Tus liquidaciones de las últimas tres semanas</span></div></div>
-      <p class="hint" id="lista-nota"></p>
-      <div id="lista"></div>
+      <div class="hola"><div class="ini" id="ini"></div><div><b id="nom"></b><span id="desde"></span></div></div>
+      <div id="saldo"></div>
+      <h3 id="t-debe">Lo que debes</h3>
+      <p class="hint" id="t-orden">Los días se pagan en orden: primero el más viejo, en el bus que sea.</p>
+      <div id="lista-debe"></div>
+      <button class="btn" id="b-pagar-todo" hidden>Pagar todo</button>
+      <p class="hint" id="t-pagar">Toca <b>Pagar</b> y te decimos cuánto y cómo consignar. Lo que pagues se descuenta de aquí
+        cuando la empresa recibe el reporte del banco, normalmente al día hábil siguiente.</p>
+      <h3>¿Pagaste y te sigue saliendo?</h3>
+      <p class="hint">Espera al día hábil siguiente. Si todavía te sale como deuda, sube la foto de la colilla para que la empresa lo revise.</p>
+      <button class="btn btn-sec" id="b-subir">📷 Subir la foto de la colilla</button>
       <input type="file" id="archivo" accept="image/*" hidden />
-      <button class="btn btn-sec" id="b-salir" style="margin-top:12px">Es otra persona</button>
+      <button class="btn btn-sec" id="b-salir" style="margin-top:14px">Es otra persona</button>
     </section>
 
-    <!-- PASO 3 · la colilla de UNA liquidación -->
+    <!-- PASO 3 · la colilla -->
     <section class="card" id="p3" hidden>
-      <div class="liq-sel" id="liq-sel"></div>
       <h2>Tu colilla</h2>
       <img id="prev" class="foto-prev" alt="Foto de la colilla" />
       <div id="leyendo">
@@ -160,7 +178,7 @@
         <button class="btn" id="b-enviar" style="margin-top:12px" disabled>Enviar colilla</button>
       </div>
       <button class="btn btn-sec" id="b-otra-foto">Tomar otra foto</button>
-      <button class="btn btn-sec" id="b-volver3">Volver a mis liquidaciones</button>
+      <button class="btn btn-sec" id="b-volver3">Volver a mi cuenta</button>
     </section>
 
     <!-- PASO 4 · listo -->
@@ -168,11 +186,29 @@
       <div class="tick" id="g-ico">✅</div>
       <h2 id="g-tit">Colilla enviada</h2>
       <p class="sub" id="g-txt"></p>
-      <button class="btn" id="b-otra">Volver a mis liquidaciones</button>
+      <button class="btn" id="b-otra">Volver a mi cuenta</button>
     </section>
 
-    <p class="legal">La foto se lee en tu celular. La consignación queda confirmada cuando aparece en el
-      extracto del banco.<br />Autobuses El Poblado Laureles S.A.</p>
+    <!-- PASO 5 · cuánto y cómo pagar (no cobra nada: le dice qué consignar en el banco) -->
+    <section class="card" id="p5" hidden>
+      <h2 id="pg-tit">Vas a pagar</h2>
+      <p class="sub" id="pg-sub"></p>
+      <div class="saldo debe"><div class="t">Valor a consignar</div><div class="v" id="pg-valor"></div><div class="d" id="pg-dias"></div></div>
+      <div class="como">
+        <div class="fila"><span>Banco</span><b>🏦 Banco de Bogotá</b></div>
+        <div class="fila"><span>Convenio</span><b><span id="pg-conv"></span> · Autobuses El Poblado Laureles</b></div>
+        <div class="fila"><span>Referencia</span><b><span id="pg-ref"></span> (tu cédula)</b></div>
+      </div>
+      <button class="btn" id="b-copiar-valor">📋 Copiar el valor</button>
+      <button class="btn btn-sec" id="b-copiar-ref">📋 Copiar la referencia</button>
+      <div class="copiado" id="pg-copiado"></div>
+      <p class="hint">Consigna <b>exactamente este valor</b> con tu cédula como referencia. Se descuenta de lo que debes
+        cuando la empresa recibe el reporte del banco, normalmente al día hábil siguiente.</p>
+      <button class="btn btn-sec" id="b-volver5">Volver a lo que debo</button>
+    </section>
+
+    <p class="legal">Lo que consignas se descuenta cuando la empresa recibe el reporte del banco. La foto de la
+      colilla solo hace falta si pagaste y te sigue saliendo como deuda.<br />Autobuses El Poblado Laureles S.A.</p>
   </main>
 
   <script type="module">
@@ -186,11 +222,9 @@
     const plata = (v) => '$' + Number(v || 0).toLocaleString('es-CO');
     const fcorta = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? `${m[3]}/${m[2]}` : ''; };
     const flarga = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
-    const paso = (n) => { [1, 2, 3, 4].forEach((i) => { $('p' + i).hidden = i !== n; }); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    const paso = (n) => { [1, 2, 3, 4, 5].forEach((i) => { $('p' + i).hidden = i !== n; }); window.scrollTo({ top: 0, behavior: 'smooth' }); };
 
     let CED = '', MOVIL = '', NOMBRE = '';
-    // SEL: la liquidación que se está pagando. Una colilla por liquidación.
-    let DEUDAS = new Map(), SEL = null;
     let LEIDO = null, FOTO = null, VALOR_OCR = null, _t = null;
 
     // ---------- Paso 1 ----------
@@ -204,76 +238,121 @@
       if (!mov) { $('e1').textContent = 'Escribe el número del bus.'; return; }
       $('b1').disabled = true; $('b1').textContent = 'Buscando…';
       try {
-        const { data, error } = await sb.rpc('colilla_identificar', { p_cedula: ced, p_movil: mov });
+        const { data, error } = await sb.rpc('cartera_identificar', { p_cedula: ced, p_movil: mov });
         if (error) throw error;
         if (!data || !data.ok) { $('e1').textContent = (data && data.error) || 'No se pudo entrar.'; return; }
         CED = ced; MOVIL = mov; NOMBRE = data.nombre || '';
-        pintarCuenta(data.deudas || []);
+        pintarCuenta(data);
         paso(2);
         prepararLector().catch(() => {});   // se va cargando el lector mientras busca la colilla
       } catch (e) { $('e1').textContent = 'Sin conexión. Intenta otra vez.'; }
       finally { $('b1').disabled = false; $('b1').textContent = 'Entrar'; }
     }
 
-    // ---------- Paso 2: sus liquidaciones, cada una con su colilla ----------
-    function estadoChip(d) {
-      if (Number(d.dinero) <= 0) return '<span class="chip cero">Sin valor</span>';
-      if (Number(d.pendiente) <= 0) {
-        if (Number(d.colilla) > 0) {
-          return d.colilla_banco ? '<span class="chip ok">✅ Colilla confirmada</span>' : '<span class="chip info">🧾 Colilla enviada</span>';
-        }
-        return '<span class="chip ok">✅ Pagada · banco</span>';
-      }
-      const pag = Number(d.colilla) + Number(d.banco);
-      return `<span class="chip pend">${pag > 0 ? 'Faltan ' : 'Pendiente '}${plata(d.pendiente)}</span>`;
+    // ---------- Paso 2: su cartera ----------
+    // 04/12/2026 (decisión del usuario): el conductor ve SOLO lo que debe y lo que tiene que pagar. No se le muestra
+    // lo que reportó el banco (pagos) ni los días ya pagados; la base los sigue mandando y aquí se ignoran.
+    // Pagar por día o todo (decisión del usuario 04/12/2026): la app NO cobra; le dice cuánto y cómo consignar en el
+    // banco (convenio de recaudo + su cédula como referencia). El banco solo reporta cédula y valor, así que los días se
+    // pagan en orden, del más viejo al más nuevo (como reparte la cartera): «Pagar este día» sale solo en el más viejo.
+    const CONVENIO = '13302';   // Banco de Bogotá: «REPORTE RECAUDO: 13302 - Autobuses el Poblado Laureles Sa»
+    let DEBEN = [], DEBE = 0, VALOR_DIA = 0, VARIOS = false, PAGO = null;
+    function filaDia(d, despues) {
+      const pend = Number(d.pendiente), pag = Number(d.pagado);
+      const chip = `<span class="chip ${pag > 0 ? 'pend' : 'mal'}">${pag > 0 ? 'Faltan ' : 'Debes '}${plata(pend)}</span>`;
+      return `<div class="liq"><div class="f">${esc(fcorta(d.fecha))}</div>
+        <div class="d"><b>${plata(d.dinero)}</b><br>Bus ${esc(d.movil)}${d.ruta ? ' · ' + esc(d.ruta) : ''}
+          ${despues ? '<span class="sig">Se paga después del anterior</span>' : ''}</div>${chip}</div>`;
     }
-    function pintarCuenta(deudas) {
+    function pintarCuenta(c) {
       $('ini').textContent = (NOMBRE.trim()[0] || '?').toUpperCase();
       $('nom').textContent = NOMBRE;
-      DEUDAS = new Map(deudas.map((d) => [d.key, d]));
-      const ds = deudas.slice().reverse();
-      $('lista').innerHTML = ds.length ? ds.map((d) => {
-        const debe = Number(d.dinero) > 0 && Number(d.pendiente) > 0;
-        const parcial = debe && Number(d.colilla) > 0;
-        return `<div class="liq-item"><div class="liq">
-            <div class="f">${esc(fcorta(d.fecha))}</div>
-            <div class="d"><b>${plata(d.dinero)}</b><br>Bus ${esc(d.movil)} · ${esc(d.ruta || '')}</div>
-            ${estadoChip(d)}</div>
-          ${debe ? `<button class="btn-sub${parcial ? ' otra' : ''}" data-key="${esc(d.key)}">📷 ${parcial
-            ? 'Subir la colilla de lo que falta' : `Subir la colilla del ${esc(fcorta(d.fecha))}`}</button>` : ''}
-        </div>`;
-      }).join('')
-        : '<p class="hint">No tienes liquidaciones en las últimas tres semanas.</p>';
-      $('lista').querySelectorAll('[data-key]').forEach((b) => b.addEventListener('click', () => {
-        SEL = DEUDAS.get(b.dataset.key);
-        $('archivo').click();
-      }));
-      const pend = deudas.filter((d) => Number(d.dinero) > 0 && Number(d.pendiente) > 0).length;
-      $('lista-nota').textContent = pend
-        ? 'Cada liquidación lleva su colilla: toca la del día que consignaste y toma la foto.'
-        : 'No tienes liquidaciones pendientes.';
+      $('desde').textContent = `Tu cuenta desde el ${flarga(c.desde)}`;
+      const debe = Number(c.debe), favor = Number(c.a_favor);
+      const cargos = c.cargos || [];
+      // vienen del más nuevo al más viejo: se voltean para mostrarlos en el orden en que se pagan
+      const deben = cargos.filter((d) => Number(d.pendiente) > 0).reverse();
+      const viejo = deben.length ? deben[0].fecha : null;
+      $('saldo').innerHTML = debe > 0
+        ? `<div class="saldo debe"><div class="t">Debes</div><div class="v">${plata(debe)}</div>
+             <div class="d">${deben.length} día(s) · desde el ${esc(flarga(viejo))}</div></div>`
+        : favor > 0
+          ? `<div class="saldo favor"><div class="t">Tienes a favor</div><div class="v">${plata(favor)}</div>
+               <div class="d">Paga solo lo próximo que se te liquide</div></div>`
+          : '<div class="saldo aldia"><div class="t">Estás al día</div><div class="v">✅</div><div class="d">No debes nada</div></div>';
+      $('t-debe').hidden = !deben.length;
+      // El día más viejo (si ese día manejó dos buses, van juntos) lleva su botón; «Pagar todo» si debe más de un día
+      const delDia = deben.filter((d) => d.fecha === viejo);
+      DEBEN = deben; DEBE = debe;
+      VALOR_DIA = Math.min(debe, delDia.reduce((s, d) => s + Number(d.pendiente), 0));
+      VARIOS = new Set(deben.map((d) => d.fecha)).size > 1;
+      let html = '';
+      deben.forEach((d, i) => {
+        html += filaDia(d, d.fecha !== viejo);
+        const ultimoDelDia = d.fecha === viejo && (i === deben.length - 1 || deben[i + 1].fecha !== viejo);
+        if (ultimoDelDia && debe > 0) {
+          html += `<button type="button" class="btn-dia" id="b-pagar-dia">${VARIOS
+            ? `Pagar este día (${esc(fcorta(viejo))}): ${plata(VALOR_DIA)}` : `Pagar: ${plata(VALOR_DIA)}`}</button>`;
+        }
+      });
+      $('lista-debe').innerHTML = html;
+      $('t-orden').hidden = !VARIOS;
+      $('t-pagar').hidden = !(debe > 0 && deben.length);
+      $('b-pagar-todo').hidden = !(debe > 0 && VARIOS);
+      $('b-pagar-todo').textContent = `Pagar todo: ${plata(debe)}`;
     }
 
+    // ---------- Paso 5: cuánto y cómo consignar ----------
+    function abrirPago(tipo) {
+      const fechas = [...new Set(DEBEN.map((d) => d.fecha))];
+      const dia = tipo === 'dia' && fechas.length > 1;
+      const valor = dia ? VALOR_DIA : DEBE;
+      const buses = [...new Set(DEBEN.filter((d) => !dia || d.fecha === fechas[0]).map((d) => d.movil))];
+      $('pg-tit').textContent = dia || fechas.length === 1 ? `Vas a pagar el día ${flarga(fechas[0])}` : 'Vas a pagar todo lo que debes';
+      $('pg-sub').textContent = dia
+        ? `Es el día más viejo que debes. Después te quedan ${fechas.length - 1} día(s) por pagar.`
+        : 'Con este pago quedas al día con lo que se te ha liquidado hasta hoy.';
+      $('pg-valor').textContent = plata(valor);
+      $('pg-dias').textContent = (dia || fechas.length === 1 ? '' : `${fechas.length} días: del ${fcorta(fechas[0])} al ${fcorta(fechas[fechas.length - 1])} · `)
+        + (buses.length > 1 ? 'Buses ' + buses.join(' y ') : 'Bus ' + buses[0]);
+      $('pg-conv').textContent = CONVENIO;
+      $('pg-ref').textContent = CED;
+      $('pg-copiado').textContent = '';
+      PAGO = { valor: Math.round(valor) };
+      paso(5);
+    }
+    async function copiar(txt, aviso) {
+      let ok = false;
+      try { await navigator.clipboard.writeText(txt); ok = true; } catch (e) {
+        const t = document.createElement('textarea');
+        t.value = txt; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;top:0;opacity:0';
+        document.body.appendChild(t); t.select();
+        try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+        t.remove();
+      }
+      $('pg-copiado').textContent = ok ? '✓ ' + aviso : 'No se pudo copiar: anótalo.';
+      $('pg-copiado').classList.toggle('no', !ok);
+    }
+    $('lista-debe').addEventListener('click', (e) => { if (e.target.closest('#b-pagar-dia')) abrirPago('dia'); });
+    $('b-pagar-todo').addEventListener('click', () => abrirPago('todo'));
+    $('b-volver5').addEventListener('click', () => paso(2));
+    $('b-copiar-valor').addEventListener('click', () => copiar(String(PAGO.valor), 'Valor copiado: ' + plata(PAGO.valor)));
+    $('b-copiar-ref').addEventListener('click', () => copiar(CED, 'Referencia copiada'));
+
     $('b-salir').addEventListener('click', () => { CED = MOVIL = NOMBRE = ''; $('cedula').value = $('movil').value = ''; paso(1); });
+    $('b-subir').addEventListener('click', () => $('archivo').click());
 
     // ---------- Paso 3: la foto y su lectura ----------
     $('b-otra-foto').addEventListener('click', () => $('archivo').click());
-    $('b-volver3').addEventListener('click', volverALista);
+    $('b-volver3').addEventListener('click', volverACuenta);
     $('archivo').addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
       e.target.value = '';
-      if (file && SEL) await procesarFoto(file);
+      if (file) await procesarFoto(file);
     });
-
-    function pintarSel() {
-      $('liq-sel').innerHTML = `<div><b>Liquidación del ${esc(flarga(SEL.fecha))}</b>Bus ${esc(SEL.movil)} · ${esc(SEL.ruta || '')}
-        ${Number(SEL.colilla) > 0 ? '<br>Ya enviaste una colilla: esta es por lo que falta' : ''}</div>
-        <div class="v">${plata(SEL.pendiente)}</div>`;
-    }
 
     async function procesarFoto(file) {
       paso(3);
-      pintarSel();
       $('prev').src = URL.createObjectURL(file);
       $('leyendo').hidden = false; $('resultado').hidden = true;
       $('e3').textContent = ''; $('veredicto').innerHTML = ''; $('b-enviar').disabled = true;
@@ -301,7 +380,7 @@
       const conCed = (LEIDO.numeros || []).includes(CED);
       $('d-ref').className = 'dato ' + (conCed ? 'ok' : 'mal');
       $('d-ref').textContent = conCed ? '✓ La referencia es tu cédula'
-        : '⚠️ No vimos tu cédula en la colilla: sin ella el banco no sabe que la plata es tuya';
+        : '⚠️ No vimos tu cédula en la colilla: por eso es importante que la subas aquí';
       $('d-comp').textContent = 'Comprobante: ' + (LEIDO.comprobante || '—');
       $('d-banco').textContent = 'Banco: ' + (LEIDO.banco || '—');
       $('fecha-marca').hidden = !LEIDO.fechaDudosa;
@@ -318,15 +397,14 @@
     });
     $('fecha').addEventListener('change', () => { $('fecha-marca').hidden = true; analizar(); });
 
-    // El servidor compara la colilla contra ESA liquidación (nunca se decide en el celular).
+    // El servidor reparte la colilla en la cartera (nunca se decide en el celular).
     async function analizar() {
       const valor = aPesos($('valor').value), fecha = $('fecha').value;
       $('b-enviar').disabled = true;
       if (!valor || !fecha) { $('veredicto').innerHTML = ''; return; }
       try {
-        const { data, error } = await sb.rpc('colilla_analizar', {
-          p_cedula: CED, p_movil: MOVIL, p_key: SEL.key, p_fecha: fecha, p_valor: valor,
-          p_comprobante: LEIDO.comprobante || null });
+        const { data, error } = await sb.rpc('cartera_analizar', {
+          p_cedula: CED, p_movil: MOVIL, p_fecha: fecha, p_valor: valor, p_comprobante: LEIDO.comprobante || null });
         if (error) throw error;
         if (!data || !data.ok) {
           $('veredicto').innerHTML = `<div class="ver ERR"><div class="t">❌ No se puede enviar</div>${esc((data && data.error) || 'No se pudo revisar.')}</div>`;
@@ -338,18 +416,32 @@
       } catch (e) { $('e3').textContent = 'Sin conexión. Intenta otra vez.'; }
     }
 
+    function listaPaga(cubre) {
+      if (!cubre || !cubre.length) return '';
+      return `<div class="paga">${cubre.map((x) => `<div class="liq"><div class="f">${esc(fcorta(x.fecha))}</div>
+          <div class="d"><b>${plata(x.aplicado)}</b> de ${plata(x.dinero)}<br>Bus ${esc(x.movil)}${x.ruta ? ' · ' + esc(x.ruta) : ''}</div>
+          ${Number(x.pendiente) > 0 ? `<span class="chip pend">Faltan ${plata(x.pendiente)}</span>` : '<span class="chip ok">✅ Pagado</span>'}
+        </div>`).join('')}</div>`;
+    }
+
     function pintarVeredicto(d) {
-      const del = `la liquidación del ${esc(flarga(SEL.fecha))}`;
       let cls = d.veredicto, t = '', txt = '';
-      if (d.duplicada) { cls = 'DUP'; t = '❌ Esta colilla ya la enviaste'; txt = `La enviaste el ${esc(d.duplicada.enviada)} para otra liquidación. Cada liquidación lleva su propia colilla.`; }
-      else if (d.veredicto === 'COMPLETO') { t = '✅ Consignaste completo'; txt = `La colilla por ${plata(d.valor)} cubre ${del}.`; }
-      else if (d.veredicto === 'PARCIAL') { t = `⚠️ Te faltan ${plata(d.faltante)}`; txt = `La colilla dice ${plata(d.valor)} y ${del} es de ${plata(d.debia)}.`; }
-      else { t = `ℹ️ Consignaste ${plata(d.sobrante)} de más`; txt = `La colilla por ${plata(d.valor)} cubre ${del} (${plata(d.debia)}) y sobran ${plata(d.sobrante)}.`; }
-      const banco = d.banco_confirma
-        ? `🏦 <b>El banco ya la registra</b> (extracto del ${esc(flarga(d.banco_fecha))}).`
-        : `🏦 Se confirmará cuando se cargue el extracto del banco del ${esc(flarga(d.fecha))}.`;
+      const n = (d.cubre || []).length;
+      const paga = n ? `Esta consignación de ${plata(d.valor)} paga ${n === 1 ? 'este día' : `estos ${n} días`}:` : '';
+      if (d.duplicada) {
+        cls = 'DUP'; t = '❌ Esta colilla ya está enviada';
+        txt = d.duplicada.otra_persona ? 'La envió otra persona. Si es tuya, pide ayuda en la oficina.'
+          : `La enviaste el ${esc(d.duplicada.enviada)}. No se puede contar dos veces.`;
+      } else if (d.veredicto === 'COMPLETO') { t = '✅ Quedas al día'; txt = paga; }
+      else if (d.veredicto === 'PARCIAL') { t = `⚠️ Todavía debes ${plata(d.debe)}`; txt = paga; }
+      else {
+        t = `ℹ️ Te quedan ${plata(d.a_favor)} a favor`;
+        txt = (n ? paga : `No debías nada: los ${plata(d.valor)} quedan a favor.`)
+          + (n ? `<br>Lo que sobra paga solo lo próximo que se te liquide.` : ' Pagan solos lo próximo que se te liquide.');
+      }
+      const banco = '🏦 La empresa la confirma con el reporte del banco.';
       $('veredicto').innerHTML = `<div class="ver ${cls}"><div class="t">${t}</div>${txt}
-        ${d.duplicada ? '' : `<div class="banco">${banco}</div>`}</div>`;
+        ${d.duplicada ? '' : listaPaga(d.cubre) + `<div class="banco">${banco}</div>`}</div>`;
     }
 
     // ---------- Enviar ----------
@@ -357,33 +449,56 @@
       const valor = aPesos($('valor').value);
       $('b-enviar').disabled = true; $('b-enviar').textContent = 'Enviando…';
       try {
-        const { data, error } = await sb.rpc('colilla_guardar', { p_cedula: CED, p_movil: MOVIL, p_datos: {
-          key: SEL.key, fecha: $('fecha').value, valor,
+        const { data, error } = await sb.rpc('cartera_guardar', { p_cedula: CED, p_movil: MOVIL, p_datos: {
+          fecha: $('fecha').value, valor,
           valor_a_mano: !VALOR_OCR || valor !== VALOR_OCR,
           referencia: LEIDO.referencia || '', comprobante: LEIDO.comprobante || '', banco: LEIDO.banco || '',
           ocr_texto: LEIDO.texto || '', ocr_confianza: LEIDO.confianza || 0, foto: FOTO } });
         if (error) throw error;
         if (!data || !data.ok) { $('e3').textContent = (data && data.error) || 'No se pudo enviar.'; return; }
-        const okTodo = data.veredicto === 'COMPLETO' || data.veredicto === 'DE_MAS';
-        $('g-ico').textContent = okTodo ? '✅' : '⚠️';
-        $('g-tit').textContent = okTodo ? 'Colilla enviada' : 'Colilla enviada, pero te falta';
-        $('g-txt').textContent = (okTodo ? `Quedaste al día con la liquidación del ${flarga(SEL.fecha)}. `
-          : `A la liquidación del ${flarga(SEL.fecha)} le faltan ${plata(data.faltante)}. `)
-          + (data.banco_confirma ? 'El banco ya confirmó la consignación.' : 'Queda por confirmar con el extracto del banco.');
+        const n = (data.cubre || []).length;
+        $('g-ico').textContent = data.veredicto === 'PARCIAL' ? '⚠️' : '✅';
+        $('g-tit').textContent = data.veredicto === 'PARCIAL' ? 'Colilla enviada, pero todavía debes' : 'Colilla enviada';
+        $('g-txt').textContent = (n ? `Pagó ${n} día(s). ` : '')
+          + (data.veredicto === 'PARCIAL' ? `Te quedan por pagar ${plata(data.debe)}. `
+            : data.veredicto === 'DE_MAS' ? `Te quedan ${plata(data.a_favor)} a favor. ` : 'Quedaste al día. ')
+          + 'La empresa la confirma con el reporte del banco.';
         paso(4);
       } catch (e) { $('e3').textContent = 'Sin conexión. Intenta otra vez.'; }
       finally { $('b-enviar').textContent = 'Enviar colilla'; }
     });
 
-    $('b-otra').addEventListener('click', volverALista);
-    async function volverALista() {
-      SEL = null;
+    $('b-otra').addEventListener('click', volverACuenta);
+    async function volverACuenta() {
       try {
-        const { data } = await sb.rpc('colilla_identificar', { p_cedula: CED, p_movil: MOVIL });
-        if (data && data.ok) pintarCuenta(data.deudas || []);
-      } catch (e) { /* se queda la lista que había */ }
+        const { data } = await sb.rpc('cartera_identificar', { p_cedula: CED, p_movil: MOVIL });
+        if (data && data.ok) pintarCuenta(data);
+      } catch (e) { /* se queda lo que había */ }
       paso(2);
     }
+  </script>
+  <!-- Viene del menú del conductor (preoperacional.html): la cédula va escrita y hay un botón para volver.
+       El número del bus lo sigue escribiendo él: aquí se ve plata y el menú solo pidió la cédula. -->
+  <script>
+    (function () {
+      try {
+        if (sessionStorage.getItem('menu_conductor') !== '1') return;
+        var c = sessionStorage.getItem('preop_ced') || '';
+        var i = document.getElementById('cedula');
+        if (i && c && !i.value) i.value = c;
+        var a = document.createElement('a');
+        a.href = 'preoperacional.html#menu';
+        a.id = 'volver-menu';
+        a.textContent = '⬅ Volver al menú del conductor';
+        a.style.cssText = 'display:inline-block;margin:0 0 12px;padding:10px 14px;background:#fff;color:#1c1c1c;'
+          + 'border:1px solid #e6dada;border-radius:12px;font-weight:700;font-size:14px;text-decoration:none;'
+          + 'box-shadow:0 4px 14px rgba(0,0,0,.08)';
+        var m = document.querySelector('main');
+        if (m) m.insertBefore(a, m.firstChild);
+        var b = document.getElementById('movil');
+        if (b && c) setTimeout(function () { b.focus(); }, 300);
+      } catch (e) { /* modo privado: la cédula se escribe a mano */ }
+    })();
   </script>
 </body>
 </html>

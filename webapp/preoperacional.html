@@ -321,6 +321,9 @@
         <button type="button" class="mop" id="m-docs">
           <span class="mi">📄</span><span><b>Documentos del bus</b><small id="m-docs-est">SOAT, técnico-mecánica, tarjeta de operación y preventiva</small></span>
         </button>
+        <button type="button" class="mop" id="m-cons">
+          <span class="mi">💵</span><span><b>Mis consignaciones</b><small>Lo que debes de tus liquidaciones y cómo pagarlo</small></span>
+        </button>
         <button type="button" class="mop" id="m-perm">
           <span class="mi">📝</span><span><b>Pedir un permiso</b><small>Cita médica, calamidad, luto y los demás permisos o licencias</small></span>
         </button>
@@ -334,7 +337,8 @@
           <span class="mi">📋</span><span><b>¿Cómo va mi solicitud?</b><small>En qué va tu permiso o tus vacaciones</small></span>
         </button>
       </div>
-      <p class="m-nota">Para permisos, vacaciones y el acuerdo de vacaciones te pedimos también tu fecha de nacimiento, porque ahí se ven tus datos personales.</p>
+      <p class="m-nota">Para permisos, vacaciones y el acuerdo de vacaciones te pedimos también tu fecha de nacimiento, y para tus consignaciones el número
+        de un bus que hayas manejado, porque ahí se ven tus datos personales y tu plata.</p>
       <button type="button" class="m-salir" id="m-salir">👤 No soy yo · es otra persona</button>
     </section>
 
@@ -645,6 +649,7 @@
       catch (e) { /* modo privado: allá escribe la cédula a mano */ }
       location.href = pagina;
     }
+    $('m-cons').addEventListener('click', () => irA('consignacion.html'));   // la cartera por conductor (sql/154, 202)
     $('m-perm').addEventListener('click', () => irA('permisos.html'));
     $('m-vac').addEventListener('click', () => irA('vacaciones.html'));
     $('m-acu').addEventListener('click', () => irA('acuerdo-vacaciones.html'));   // sql/225
