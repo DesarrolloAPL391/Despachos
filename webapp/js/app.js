@@ -720,6 +720,16 @@ function buildSidebar() {
   if (puedeCumplimientoOriental()) addNavAction(gAn, '📊', 'Cumplimiento Av. Oriental', () => openOriental('cumplimiento'), 'nav-orcump');
   if (isAdmin() || isAfiliado() || isOperacionesAnalisis() || isAuditor()) addNavAction(gAn, '🧑‍🤝‍🧑', 'Pasajeros', openPasajeros, 'nav-pasajeros');
 
+  // 🎓 Evaluación de conocimiento de rutas (sql/232): administración y las personas que el administrador designe (jefes de ruta)
+  if (puedeEvalRutas()) {
+    const avEv = EVR_N ? ` <span class="nav-badge">${EVR_N}</span>` : '';
+    const gEv = addNavGroup(nav, '🎓', 'Evaluación de rutas' + avEv, 'evr');
+    addNavAction(gEv, '📋', 'Evaluaciones' + avEv, () => openEvalRutas('lista'), 'nav-evr');
+    addNavAction(gEv, '📖', 'Información de las rutas', () => openEvalRutas('fichas'), 'nav-evr-fichas');
+    if (isAdmin()) addNavAction(gEv, '👥', 'Quién evalúa', () => openEvalRutas('quien'), 'nav-evr-quien');
+    if (currentView === 'evalrutas') $(_evr.nav)?.classList.add('active');
+  }
+
   // 🚫 Restricciones y documentos (tabla del módulo + acciones)
   const gRe = addNavGroup(nav, '🚫', 'Restricciones y documentos', 'restr');
   for (const name of vis) { if (TBL_GROUP[name] === 'restr') addTableBtn(gRe, name); }
@@ -1033,7 +1043,7 @@ function closeMenu() { setMenu(false); }
 function cerrarPanelesFlotantes() {
   const dp = $('docp-modal'); if (dp) dp.hidden = true;
   const dm = $('doc-modal'); if (dm) dm.hidden = true;
-  ['desbloq-modal', 'docblk-modal', 'dbrev-modal', 'restrstats-modal', 'perfil-act-modal', 'perfil-link-modal', 'lic-modal', 'licsub-modal', 'asp-modal', 'aspdet-modal', 'asp-link-modal'].forEach((id) => { const e = $(id); if (e) e.hidden = true; });
+  ['desbloq-modal', 'docblk-modal', 'dbrev-modal', 'restrstats-modal', 'perfil-act-modal', 'perfil-link-modal', 'lic-modal', 'licsub-modal', 'asp-modal', 'aspdet-modal', 'asp-link-modal', 'evr-prog-modal', 'evr-ger-modal'].forEach((id) => { const e = $(id); if (e) e.hidden = true; });
 }
 $('menu-toggle').addEventListener('click', () => setMenu(!$('sidebar').classList.contains('open')));
 $('scrim').addEventListener('click', closeMenu);
@@ -7553,6 +7563,7 @@ async function refrescarAlertasDocs() {
   await refrescarTaller(false);
   await refrescarPreop(false);
   await refrescarReclamaciones(false);
+  await refrescarEvalRutas(false);   // 🎓 evaluación de rutas (sql/232)
   await refrescarGpsAlertas(false);
   _carAlertPedido = Date.now(); await refrescarCarteraAlertas(false);
   buildSidebar(); // refresca el contador 🔔 del menú
@@ -39120,5 +39131,1392 @@ function corrRecargar() {
   return corrVerInicio();
 }
 
+
+// ===================================================================================
+// 🎓 EVALUACIÓN DE CONOCIMIENTO DE RUTAS (sql/232)
+// ===================================================================================
+// El formato del Sistema Integrado de Gestión en digital, para que lo organicen los jefes de ruta: programar a
+// quién evaluar, aplicarlo en el celular, la tableta o el computador, calificar y firmar en pantalla. La base suma
+// los puntos y decide el resultado (80 o más y sin error crítico). Lo usan administración y las personas que el
+// administrador designe en «👥 Quién evalúa». «📖 Información de las rutas» es lo que Planeación de Rutas tiene
+// como vigente de cada ruta: al calificar, quien evalúa lo ve al lado de cada pregunta.
+let EVR_OK = false, EVR_N = 0, EVR_CTX = null;
+const _evr = {
+  rows: [], cargado: false, pest: 'abiertas', q: '', ruta: '', cargo: '', tipo: '', desde: '', hasta: '',
+  vista: 'lista', nav: 'nav-evr', id: null, row: null, d: null, ficha: null, sucio: false, pads: {}, firmas: {},
+  fichas: {}, fq: '', fRuta: null, fD: null, cq: '', p: null, anular: false,
+};
+
+const EVR_CARGO = { CONDUCTOR: 'Conductor', GESTOR: 'Gestor de servicio', DESPACHADOR: 'Despachador' };
+const EVR_TIPO = { INGRESO: 'Ingreso', REINDUCCION: 'Reinducción', CAMBIO_RUTA: 'Cambio de ruta', SEGUIMIENTO: 'Seguimiento' };
+const EVR_VARIANTE = { PRINCIPAL: 'Principal', ALTERNA: 'Alterna', OTRA: 'Otra' };
+const EVR_SENTIDO = { IDA: 'Ida', REGRESO: 'Regreso', AMBOS: 'Ambos' };
+// Las cuatro modalidades del formato en papel, con su texto
+const EVR_MODALIDAD = { ESCRITA: 'Escrita', ORAL: 'Oral', RECORRIDO: 'Recorrido práctico', ATENCION: 'Simulación de atención al usuario' };
+const EVR_LUGAR = { SALUD: 'Salud', EDUCACION: 'Educación', COMERCIO: 'Comercio', INSTITUCIONAL: 'Institucional', OTRO: 'Otro' };
+const EVR_ERRORES = {
+  RECORRIDO: 'Desconoce el recorrido principal o los terminales',
+  DESTINO: 'Orienta al usuario hacia un destino equivocado',
+  MANIOBRA: 'Indica una maniobra no autorizada',
+  CONTROL: 'Omite un punto de control obligatorio',
+  SENTIDO: 'Confunde el sentido de circulación',
+};
+// Punto 3: quien evalúa pregunta como si fuera un usuario; el destino lo escoge antes de aplicar.
+const EVR_CASOS = [
+  { p: ['¿Esta ruta me lleva hasta ', '? Si es así, ¿dónde debo bajarme?'], g: 'Confirma si el destino está en el recorrido y señala el punto autorizado de descenso más adecuado.' },
+  { p: ['Necesito llegar a ', '. ¿En qué sentido debo tomar esta ruta?'], g: 'Indica correctamente si corresponde tomar el servicio en sentido de ida o de regreso.' },
+  { p: ['Voy para ', '. ¿Cuál es el paradero o punto autorizado donde debo descender?'], g: 'Identifica el punto autorizado de descenso que corresponde al destino y al sentido del recorrido.' },
+  { p: ['¿Esta ruta pasa por ', ' o necesito hacer una conexión?'], g: 'Informa si el lugar está dentro del recorrido y, si no lo está, indica que requiere conexión sin dar información equivocada.' },
+  { p: ['¿Cómo puedo llegar a ', ' utilizando esta ruta?'], g: 'Explica la orientación correcta, indicando el sentido del recorrido y el punto de descenso o conexión, cuando aplique.' },
+];
+// Punto 4: los seis criterios con su máximo; «f» = lo que se mira en la información vigente de la ruta
+const EVR_CRITERIOS = [
+  { t: 'Identifica la ruta y la variante evaluada.', max: 8, f: ['variantes'],
+    e: 'Reconoce correctamente el nombre o número de identificación de la ruta y diferencia su recorrido principal de las variantes existentes, cuando aplique.' },
+  { t: 'Reconoce el origen, destino, terminales y sentidos de circulación.', max: 8, f: ['origen', 'destino', 'terminales'],
+    e: 'Identifica los puntos de inicio y finalización del recorrido y diferencia correctamente los sentidos de ida y regreso.' },
+  { t: 'Describe el recorrido de la ruta.', max: 8, f: ['recorrido_ida', 'recorrido_regreso'],
+    e: 'Reconoce la secuencia del recorrido, las principales vías, barrios y sectores por donde transita.' },
+  { t: 'Identifica los puntos de despacho, control y regulación.', max: 8, f: ['puntos_control'],
+    e: 'Reconoce su ubicación y relación con el recorrido de la ruta.' },
+  { t: 'Reconoce los paraderos y puntos autorizados de ascenso y descenso.', max: 10, f: ['paraderos'],
+    e: 'Identifica los lugares autorizados y el sentido del recorrido en el que se encuentran.' },
+  { t: 'Reconoce las particularidades del recorrido.', max: 8, f: ['particularidades'],
+    e: 'Identifica los retornos, desvíos, restricciones de circulación y puntos críticos establecidos para la ruta.' },
+];
+// La información vigente de una ruta: [campo, título, ayuda, renglones]
+const EVR_FICHA_CAMPOS = [
+  ['origen', 'Origen', 'Dónde empieza el recorrido', 1],
+  ['destino', 'Destino', 'Dónde termina el recorrido', 1],
+  ['terminales', 'Terminales', 'Las terminales y dónde quedan', 2],
+  ['variantes', 'Variantes', 'El recorrido principal, las alternas y en qué se diferencian', 3],
+  ['recorrido_ida', 'Recorrido de ida', 'La secuencia: vías, barrios y sectores en orden', 5],
+  ['recorrido_regreso', 'Recorrido de regreso', 'La secuencia del regreso', 5],
+  ['puntos_control', 'Puntos de despacho, control y regulación', 'Dónde quedan y en qué parte del recorrido', 3],
+  ['paraderos', 'Paraderos y puntos autorizados de ascenso y descenso', 'Con el sentido en que está cada uno', 5],
+  ['particularidades', 'Particularidades del recorrido', 'Retornos, desvíos, restricciones de circulación y puntos críticos', 4],
+];
+// Código, versión y fecha del formato: los asigna Calidad (SIG). Mientras tanto salen en blanco, como en el papel.
+const EVR_DOC = { codigo: '', version: '', fecha: '' };
+const EVR_COLS = 'id,estado,cedula,nombre,cargo,en_personal,fecha,ruta_id,ruta,variante,variante_otra,sentido,tipo,sede,'
+  + 'evaluador_id,evaluador_nombre,nota_programa,modalidades,puntos,puntos_obs,casos,criterios,pts_orientacion,pts_conocimiento,total,'
+  + 'error_critico,errores,error_desc,resultado,observaciones,pide_gerencia,gerencia_nombre,gerencia_firmo_en,cerrada_en,cerrada_por,'
+  + 'anulada_en,anulada_por,anulada_motivo,creado_en,creado_por,actualizado_en';
+const EVR_PEST = [['abiertas', '📅 Por aplicar'], ['APROBADO', '✅ Aprobadas'], ['NO_APROBADO', '❌ No aprobadas'], ['ANULADA', '⛔ Anuladas'], ['todas', 'Todas']];
+const EVR_ROL = { admin: 'Administración', auditor: 'Monitor', despachador: 'Despachador', gestion_humana: 'Gestión Humana', operaciones: 'Operaciones' };
+
+// ---------------- acceso ----------------
+async function refrescarEvalRutas(rebuild = true) {
+  try {
+    const { data, error } = await sb.rpc('evr_contexto');
+    if (error) throw error;
+    EVR_CTX = data && data.ok ? data : null;
+  } catch { EVR_CTX = null; }
+  EVR_OK = !!EVR_CTX;
+  EVR_N = EVR_OK ? Number(EVR_CTX.pendientes || 0) : 0;
+  if (rebuild) buildSidebar();
+}
+// Administración siempre ve el menú: si la base todavía no tiene sql/232, la pantalla lo dice.
+const puedeEvalRutas = () => EVR_OK || isAdmin();
+
+// ---------------- utilidades ----------------
+function evrHora(ts) {
+  if (!ts) return '—';
+  try {
+    return new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', hour12: true }).format(new Date(ts));
+  } catch { return String(ts); }
+}
+const evrF = (iso) => (iso ? fechaLegible(String(iso).slice(0, 10)) : '—');
+const evrHoy = () => (EVR_CTX && EVR_CTX.hoy) || hoyServidor();
+const evrNum = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
+const evrNorm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const evrYo = () => (EVR_CTX && EVR_CTX.yo) || {};
+const evrRuta = (id) => ((EVR_CTX && EVR_CTX.rutas) || []).find((r) => String(r.id) === String(id));
+
+// Lo mismo que calcula la base: 5 casos de 0 a 10 + 6 criterios; con error crítico es NO APROBADO aunque sume 100.
+function evrCalc(d) {
+  let po = 0, pc = 0, fpo = false, fpc = false;
+  for (let i = 0; i < 5; i++) { const v = evrNum(((d.casos || [])[i] || {}).puntaje); if (v === null) fpo = true; else po += v; }
+  EVR_CRITERIOS.forEach((c, i) => { const v = evrNum(((d.criterios || [])[i] || {}).obtenido); if (v === null) fpc = true; else pc += v; });
+  const total = po + pc;
+  const res = d.error_critico === true ? 'NO_APROBADO'
+    : (d.error_critico !== false || fpo || fpc) ? null : (total >= 80 ? 'APROBADO' : 'NO_APROBADO');
+  return { po, pc, total, res, fpo, fpc };
+}
+
+// Lo que falta para cerrar (la base lo vuelve a revisar)
+function evrFaltan(d, firmas) {
+  const f = [];
+  if (!d.variante) f.push('la variante');
+  if (d.variante === 'OTRA' && !String(d.variante_otra || '').trim()) f.push('cuál es la otra variante');
+  if (!d.sentido) f.push('el sentido evaluado');
+  if (!(d.modalidades || []).length) f.push('la modalidad de evaluación');
+  d.casos.forEach((c, i) => {
+    if (!String(c.destino || '').trim()) f.push(`el destino del caso ${i + 1}`);
+    if (!String(c.respuesta || '').trim()) f.push(`la respuesta del caso ${i + 1}`);
+    if (evrNum(c.puntaje) === null) f.push(`el puntaje del caso ${i + 1}`);
+  });
+  d.criterios.forEach((c, i) => { if (evrNum(c.obtenido) === null) f.push(`el criterio ${i + 1} del punto 4`); });
+  if (d.error_critico !== true && d.error_critico !== false) f.push('si se presentó error crítico (sí o no)');
+  if (d.error_critico === true && !(d.errores || []).length) f.push('cuál fue el error crítico');
+  if (d.error_critico === true && !String(d.error_desc || '').trim()) f.push('la descripción del error crítico');
+  if (String(d.fecha || '') > evrHoy()) f.push('la fecha: no puede ser posterior a hoy');
+  if (!firmas.evaluado) f.push('la firma de la persona evaluada');
+  if (!firmas.evaluador) f.push('la firma de quien evalúa');
+  return f;
+}
+
+function evrADatos(r) {
+  const casos = Array.from({ length: 5 }, (_, i) => ({ destino: '', respuesta: '', puntaje: null, ...(((r.casos || [])[i]) || {}) }));
+  const criterios = Array.from({ length: 6 }, (_, i) => ({ obtenido: null, ...(((r.criterios || [])[i]) || {}) }));
+  return {
+    cedula: r.cedula || '', nombre: r.nombre || '', en_personal: !!r.en_personal, cargo: r.cargo || '', fecha: r.fecha || evrHoy(),
+    ruta_id: r.ruta_id != null ? String(r.ruta_id) : '', variante: r.variante || '', variante_otra: r.variante_otra || '',
+    sentido: r.sentido || '', tipo: r.tipo || '', sede: r.sede || '', evaluador_id: r.evaluador_id || '', nota_programa: r.nota_programa || '',
+    modalidades: [...(r.modalidades || [])], puntos: (r.puntos || []).map((p) => ({ lugar: '', tipo: '', sector: '', sentido: '', orientar: '', ...p })),
+    puntos_obs: r.puntos_obs || '', casos, criterios,
+    error_critico: r.error_critico === true ? true : r.error_critico === false ? false : null,
+    errores: [...(r.errores || [])], error_desc: r.error_desc || '', observaciones: r.observaciones || '',
+    pide_gerencia: !!r.pide_gerencia, gerencia_nombre: r.gerencia_nombre || '',
+  };
+}
+
+function evrEstadoChip(r) {
+  if (r.estado === 'ANULADA') return '<span class="chip chip-gray">⛔ Anulada</span>';
+  if (r.estado === 'CERRADA') {
+    return (r.resultado === 'APROBADO' ? '<span class="chip chip-green">✅ Aprobado</span>' : '<span class="chip chip-red">❌ No aprobado</span>')
+      + (r.error_critico ? ' <span class="chip chip-red" title="Se presentó un error crítico">error crítico</span>' : '')
+      + (r.pide_gerencia && !r.gerencia_firmo_en ? ' <span class="chip chip-amber">falta firma de Gerencia</span>' : '');
+  }
+  const hoy = evrHoy(), f = String(r.fecha || '');
+  const cuando = f < hoy ? ' <span class="chip chip-red">atrasada</span>' : f === hoy ? ' <span class="chip chip-amber">hoy</span>' : '';
+  return (r.estado === 'EN_CURSO' ? '<span class="chip chip-amber">✏️ En curso</span>' : '<span class="chip chip-blue">📅 Por aplicar</span>') + cuando;
+}
+
+// ---------------- la página ----------------
+function evrVista() {
+  let m = $('evr-view');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'evr-view'; m.className = 'malla-view ghi-vista evr-vista'; m.hidden = true;
+  m.innerHTML = `<div class="toolbar cump-toolbar ghi-top">
+      <h2>🎓 Evaluación de conocimiento de rutas</h2>
+      <span class="ghi-top-sub" data-evr-sub></span>
+      <span class="spacer"></span>
+      <span class="evr-acc" data-evr-acc></span>
+      <button type="button" class="btn" data-evr-volver>← Volver</button></div>
+    <nav class="ghi-pest" role="tablist" aria-label="Estados" data-evr-pest hidden></nav>
+    <div class="ghi-body evr-body"><div class="loading">Cargando…</div></div>`;
+  m.addEventListener('click', evrClick);
+  m.addEventListener('input', evrCampo);
+  m.addEventListener('change', evrCampo);
+  m.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.matches('[data-evr-id]')) { e.preventDefault(); evrAbrir(Number(e.target.dataset.evrId)); }
+  });
+  const ancla = $('perfilstats-view');
+  (ancla && ancla.parentElement ? ancla.parentElement : document.body).appendChild(m);
+  return m;
+}
+
+function evrSalir() {
+  if (!_evr.sucio) return true;
+  if (!confirm('Hay cambios sin guardar. ¿Salir sin guardarlos?')) return false;
+  _evr.sucio = false;
+  return true;
+}
+
+async function openEvalRutas(vista = 'lista') {
+  if (!puedeEvalRutas()) { toast('La evaluación de rutas es de administración y de las personas que el administrador designe.', 'err'); return; }
+  if (currentView === 'evalrutas' && !evrSalir()) return;
+  closeMenu();
+  if (mapaFlotante) cerrarMapaFlotante();
+  cerrarRecorridoBus();
+  cerrarPanelesFlotantes();
+  if (mapTimer) { clearInterval(mapTimer); mapTimer = null; }
+  if (_rutasTimer) { clearInterval(_rutasTimer); _rutasTimer = null; }
+  $('app').classList.remove('view-map');
+  currentView = 'evalrutas';
+  ocultarVistas('evr-view');
+  const m = evrVista();
+  m.hidden = false;
+  _evr.nav = { lista: 'nav-evr', fichas: 'nav-evr-fichas', quien: 'nav-evr-quien' }[vista] || 'nav-evr';
+  document.querySelectorAll('#sidebar button').forEach((b) => b.classList.remove('active'));
+  const nb = $(_evr.nav); if (nb) nb.classList.add('active');
+  if (!EVR_CTX) await refrescarEvalRutas(false);
+  if (!EVR_CTX) {
+    m.querySelector('[data-evr-sub]').textContent = '';
+    m.querySelector('[data-evr-volver]').textContent = '← Volver';
+    m.querySelector('[data-evr-acc]').innerHTML = '';
+    m.querySelector('[data-evr-pest]').hidden = true;
+    m.querySelector('.evr-body').innerHTML = `<div class="vaa-vacio"><div style="font-size:40px">🎓</div>
+      <b>La base todavía no tiene la evaluación de rutas.</b>
+      <p>Falta aplicar <code>sql/232_evaluacion_rutas.sql</code>. Cuando quede aplicada, aquí se programan, aplican y firman las evaluaciones.</p></div>`;
+    return;
+  }
+  if (vista === 'fichas') { await evrVerFichas(); return; }
+  if (vista === 'quien') { evrVerQuien(); return; }
+  await evrVerLista();
+}
+
+function evrCabecera(sub, acciones, conPest, volver = '← Volver') {
+  const m = evrVista();
+  m.querySelector('[data-evr-volver]').textContent = volver;   // dice a dónde vuelve
+  m.querySelector('[data-evr-sub]').textContent = sub;
+  m.querySelector('[data-evr-acc]').innerHTML = acciones;
+  m.querySelector('[data-evr-pest]').hidden = !conPest;
+  return m.querySelector('.evr-body');
+}
+
+// ---------------- 📋 la lista ----------------
+async function evrCargar() {
+  const out = [];
+  for (let desde = 0; desde < 20000; desde += 1000) {   // el API corta en 1.000 filas: se pide por tramos
+    const { data, error } = await sb.from('evr_evaluaciones').select(EVR_COLS)
+      .order('fecha', { ascending: false }).order('id', { ascending: false }).range(desde, desde + 999);
+    if (error) throw error;
+    out.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  _evr.rows = out;
+  _evr.cargado = true;
+}
+
+async function evrVerLista() {
+  _evr.vista = 'lista'; _evr.id = null; _evr.row = null; _evr.d = null;
+  const body = evrCabecera('Formato del Sistema Integrado de Gestión · lo organizan los jefes de ruta',
+    `<button type="button" class="btn btn-primary" data-evr-programar>➕ Programar evaluación</button>
+     <button type="button" class="btn" data-evr-excel>⬇️ Excel</button>
+     <button type="button" class="btn" data-evr-recargar title="Volver a traer los datos">🔄</button>`, true);
+  if (!_evr.cargado) body.innerHTML = '<div class="loading">Cargando…</div>';
+  try {
+    await evrCargar();
+  } catch (e) {
+    body.innerHTML = `<div class="cump-empty">No se pudo cargar: ${esc(e.message || e)}</div>`;
+    return;
+  }
+  evrPintarLista();
+  refrescarEvalRutas(true);
+}
+
+function evrFiltradas(conPest) {
+  const q = evrNorm(_evr.q);
+  return _evr.rows.filter((r) => {
+    if (conPest) {
+      if (_evr.pest === 'abiertas' && !(r.estado === 'PROGRAMADA' || r.estado === 'EN_CURSO')) return false;
+      if (_evr.pest === 'ANULADA' && r.estado !== 'ANULADA') return false;
+      if ((_evr.pest === 'APROBADO' || _evr.pest === 'NO_APROBADO') && !(r.estado === 'CERRADA' && r.resultado === _evr.pest)) return false;
+    }
+    if (_evr.ruta && String(r.ruta_id) !== _evr.ruta) return false;
+    if (_evr.cargo && r.cargo !== _evr.cargo) return false;
+    if (_evr.tipo && r.tipo !== _evr.tipo) return false;
+    if (_evr.desde && String(r.fecha) < _evr.desde) return false;
+    if (_evr.hasta && String(r.fecha) > _evr.hasta) return false;
+    return !q || [r.nombre, r.cedula, r.ruta, r.evaluador_nombre, '#' + r.id, String(r.id)].some((v) => evrNorm(v).includes(q));
+  });
+}
+
+function evrPintarLista() {
+  const m = evrVista();
+  const base = evrFiltradas(false);
+  const n = (k) => base.filter((r) => (k === 'todas' ? true : k === 'abiertas' ? (r.estado === 'PROGRAMADA' || r.estado === 'EN_CURSO')
+    : k === 'ANULADA' ? r.estado === 'ANULADA' : (r.estado === 'CERRADA' && r.resultado === k))).length;
+  m.querySelector('[data-evr-pest]').innerHTML = EVR_PEST.map(([k, t]) =>
+    `<button type="button" role="tab" class="ghi-tab${_evr.pest === k ? ' on' : ''}" aria-selected="${_evr.pest === k}" data-evr-pest-k="${k}">${t} <b>${n(k) || ''}</b></button>`).join('');
+  const body = m.querySelector('.evr-body');
+  if (!_evr.rows.length) {
+    body.innerHTML = `<div class="vaa-vacio"><div style="font-size:40px">🎓</div>
+      <b>Todavía no hay evaluaciones.</b>
+      <p><b>1.</b> Carga lo vigente de cada ruta en <b>📖 Información de las rutas</b>: con eso se califica.<br>
+      <b>2.</b> Programa a quién evaluar con <b>➕ Programar evaluación</b> (persona, ruta, fecha y tipo).<br>
+      <b>3.</b> El día de la evaluación ábrela, califica sección por sección y ciérrala con las firmas en pantalla.</p>
+      <p>Aprueba con 80 puntos o más y sin errores críticos.</p></div>`;
+    return;
+  }
+  const rutasUsadas = [...new Map(_evr.rows.filter((r) => r.ruta_id != null).map((r) => [String(r.ruta_id), r.ruta])).entries()]
+    .sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'es', { numeric: true }));
+  const cerradas = base.filter((r) => r.estado === 'CERRADA');
+  const apr = cerradas.filter((r) => r.resultado === 'APROBADO').length;
+  const prom = cerradas.length ? Math.round(cerradas.reduce((s, r) => s + (Number(r.total) || 0), 0) / cerradas.length) : null;
+  const crit = cerradas.filter((r) => r.error_critico).length;
+  const abiertas = base.filter((r) => r.estado === 'PROGRAMADA' || r.estado === 'EN_CURSO');
+  const atrasadas = abiertas.filter((r) => String(r.fecha) < evrHoy()).length;
+  const opts = (map, val, todos) => `<option value="">${todos}</option>` + Object.entries(map).map(([k, t]) => `<option value="${k}"${k === val ? ' selected' : ''}>${esc(t)}</option>`).join('');
+  body.innerHTML = `<div class="evr-kpis">
+      <div class="evr-kpi"><span>Evaluadas</span><b>${cerradas.length}</b></div>
+      <div class="evr-kpi ok"><span>Aprobadas</span><b>${apr}</b><small>${cerradas.length ? Math.round(apr * 100 / cerradas.length) + ' %' : ''}</small></div>
+      <div class="evr-kpi mal"><span>No aprobadas</span><b>${cerradas.length - apr}</b><small>${crit ? crit + ' con error crítico' : ''}</small></div>
+      <div class="evr-kpi"><span>Puntaje promedio</span><b>${prom === null ? '—' : prom}</b><small>${prom === null ? '' : 'de 100'}</small></div>
+      <div class="evr-kpi"><span>Por aplicar</span><b>${abiertas.length}</b><small>${atrasadas ? atrasadas + ' atrasada(s)' : ''}</small></div></div>
+    <div class="vaa-filtros">
+      <input type="search" data-evr-q placeholder="🔎 Nombre, cédula, ruta, evaluador o #" value="${esc(_evr.q)}" aria-label="Buscar">
+      <select data-evr-fruta aria-label="Ruta"><option value="">Todas las rutas</option>${rutasUsadas.map(([id, nom]) =>
+    `<option value="${esc(id)}"${id === _evr.ruta ? ' selected' : ''}>${esc(nom)}</option>`).join('')}</select>
+      <select data-evr-fcargo aria-label="Cargo">${opts(EVR_CARGO, _evr.cargo, 'Todos los cargos')}</select>
+      <select data-evr-ftipo aria-label="Tipo">${opts(EVR_TIPO, _evr.tipo, 'Todos los tipos')}</select>
+      <label class="evr-fecha">Desde <input type="date" data-evr-fdesde value="${esc(_evr.desde)}"></label>
+      <label class="evr-fecha">Hasta <input type="date" data-evr-fhasta value="${esc(_evr.hasta)}"></label>
+    </div>
+    <div data-evr-tabla></div>`;
+  evrPintarTabla();
+}
+
+function evrPintarTabla() {
+  const box = evrVista().querySelector('[data-evr-tabla]'); if (!box) return;
+  let rows = evrFiltradas(true);
+  // Por aplicar: lo más próximo primero (lo atrasado arriba)
+  if (_evr.pest === 'abiertas') rows = [...rows].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || a.id - b.id);
+  if (!rows.length) { box.innerHTML = '<div class="cump-empty">No hay evaluaciones en esta vista.</div>'; return; }
+  const ayuda = {
+    abiertas: 'Ábrela el día de la evaluación: se califica sección por sección y se cierra con la firma de la persona evaluada y la de quien evalúa. Cualquiera de las personas designadas la puede aplicar.',
+    NO_APROBADO: 'Menos de 80 puntos o con un error crítico. Ábrela para ver qué reforzar y, con 🔁 Volver a evaluar, programa el seguimiento.',
+  }[_evr.pest];
+  box.innerHTML = `${ayuda ? `<div class="ap-ayuda" style="margin:0 0 8px">${esc(ayuda)}</div>` : ''}
+    <div class="pst-tabla-wrap vaa-tabla-wrap"><table class="pst-tabla vaa-tabla evr-tabla">
+    <thead><tr><th>#</th><th>Fecha</th><th>Persona evaluada</th><th>Ruta</th><th>Tipo</th><th>Quién evalúa</th><th>Puntaje</th><th>Resultado</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr class="pst-clic" data-evr-id="${r.id}" tabindex="0" title="Abrir la evaluación">
+      <td>${r.id}</td>
+      <td>${esc(evrF(r.fecha))}</td>
+      <td><b>${esc(r.nombre || '')}</b><div class="pst-nota">C.C. ${esc(r.cedula)} · ${esc(EVR_CARGO[r.cargo] || r.cargo)}${r.en_personal ? '' : ' · <span title="La cédula no está en el Perfil ni en Conductores SONAR">⚠️ no está en el personal</span>'}</div></td>
+      <td>${esc(r.ruta || '')}${r.variante || r.sentido ? `<div class="pst-nota">${esc([r.variante === 'OTRA' ? (r.variante_otra || 'Otra variante') : EVR_VARIANTE[r.variante], EVR_SENTIDO[r.sentido]].filter(Boolean).join(' · '))}</div>` : ''}</td>
+      <td>${esc(EVR_TIPO[r.tipo] || r.tipo || '')}</td>
+      <td>${esc(r.evaluador_nombre || '—')}</td>
+      <td>${r.estado === 'CERRADA' ? `<b>${r.total}</b>/100<div class="pst-nota">Orientación ${r.pts_orientacion} · Ruta ${r.pts_conocimiento}</div>`
+    : r.estado === 'EN_CURSO' ? `<span class="pst-nota">van ${Number(r.total) || 0}</span>` : ''}</td>
+      <td>${evrEstadoChip(r)}${r.estado === 'ANULADA' && r.anulada_motivo ? `<div class="pst-nota" title="${esc(r.anulada_motivo)}">«${esc(r.anulada_motivo.slice(0, 50))}${r.anulada_motivo.length > 50 ? '…' : ''}»</div>` : ''}</td>
+    </tr>`).join('')}</tbody></table></div>`;
+}
+
+// ---------------- clics y campos ----------------
+async function evrClick(e) {
+  const t = e.target;
+  const p = t.closest('[data-evr-pest-k]');
+  if (p) { _evr.pest = p.dataset.evrPestK; evrPintarLista(); return; }
+  if (t.closest('[data-evr-volver]')) {
+    if (_evr.vista === 'eval' || _evr.vista === 'ficha' || _evr.vista === 'fichas' || _evr.vista === 'quien') {
+      if (!evrSalir()) return;
+      if (_evr.vista === 'ficha') { evrVerFichas(); return; }
+      evrVerLista(); return;
+    }
+    evrVista().hidden = true; selectTable(current); return;
+  }
+  if (t.closest('[data-evr-a-lista]')) { if (evrSalir()) evrVerLista(); return; }
+  if (t.closest('[data-evr-a-fichas]')) { if (evrSalir()) evrVerFichas(); return; }
+  if (t.closest('[data-evr-recargar]')) { evrVerLista(); return; }
+  if (t.closest('[data-evr-programar]')) { evrProgramar(); return; }
+  if (t.closest('[data-evr-excel]')) { evrExportar(t.closest('[data-evr-excel]')); return; }
+  const fila = t.closest('[data-evr-id]');
+  if (fila && _evr.vista === 'lista') { evrAbrir(Number(fila.dataset.evrId)); return; }
+  // --- la evaluación
+  const chip = t.closest('[data-chip]');
+  if (chip && !chip.disabled) { evrPonerChip(chip); return; }
+  if (t.closest('[data-evr-pt-mas]')) { evrPuntoMas(); return; }
+  const ptx = t.closest('[data-evr-pt-x]');
+  if (ptx) { _evr.d.puntos.splice(Number(ptx.dataset.evrPtX), 1); _evr.sucio = true; evrPintarPuntos(); return; }
+  const ir = t.closest('[data-evr-ir]');
+  if (ir) { const s = $(ir.dataset.evrIr); if (s) s.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+  const limp = t.closest('[data-evr-limpiar]');
+  if (limp) { const pad = _evr.pads[limp.dataset.evrLimpiar]; if (pad) pad.limpiar(); return; }
+  if (t.closest('[data-evr-buscar-ced]')) { evrBuscarEnEval(); return; }
+  if (t.closest('[data-evr-faltan-x]')) { const b = evrVista().querySelector('[data-evr-faltan]'); if (b) b.hidden = true; return; }
+  if (t.closest('[data-evr-guardar]')) { evrGuardar(false, t.closest('[data-evr-guardar]')); return; }
+  if (t.closest('[data-evr-cerrar]')) { evrGuardar(true, t.closest('[data-evr-cerrar]')); return; }
+  if (t.closest('[data-evr-imprimir]')) { evrImprimir(_evr.id); return; }
+  if (t.closest('[data-evr-gerencia]')) { evrGerencia(); return; }
+  if (t.closest('[data-evr-otra-vez]')) {
+    const r = _evr.row;
+    evrProgramar({ cedula: r.cedula, nombre: r.nombre, cargo: r.cargo, ruta_id: String(r.ruta_id || ''), tipo: 'SEGUIMIENTO', sede: r.sede || '',
+      nota_programa: r.resultado === 'NO_APROBADO' ? `Seguimiento de la # ${r.id} (no aprobada)` : '' });
+    return;
+  }
+  if (t.closest('[data-evr-anular]')) { _evr.anular = true; evrPintarPie(); evrVista().querySelector('[data-evr-motivo]')?.focus(); return; }
+  if (t.closest('[data-evr-anular-no]')) { _evr.anular = false; evrPintarPie(); return; }
+  if (t.closest('[data-evr-anular-si]')) { evrAnular(t.closest('[data-evr-anular-si]')); return; }
+  if (t.closest('[data-evr-ficha-ruta]')) { evrFicha(Number(_evr.row.ruta_id)); return; }
+  // --- información de las rutas
+  const fr = t.closest('[data-evr-fr]');
+  if (fr && _evr.vista === 'fichas') { evrFicha(Number(fr.dataset.evrFr)); return; }
+  if (t.closest('[data-evr-lug-mas]')) { _evr.fD.lugares.push({ lugar: '', tipo: '', sector: '', sentido: '', orientar: '' }); _evr.sucio = true; evrPintarLugares(true); return; }
+  const lx = t.closest('[data-evr-lug-x]');
+  if (lx) { _evr.fD.lugares.splice(Number(lx.dataset.evrLugX), 1); _evr.sucio = true; evrPintarLugares(); return; }
+  if (t.closest('[data-evr-pegar]')) { const b = evrVista().querySelector('[data-evr-pegar-box]'); b.hidden = !b.hidden; if (!b.hidden) b.querySelector('textarea').focus(); return; }
+  if (t.closest('[data-evr-pegar-ok]')) { evrPegarLugares(); return; }
+  if (t.closest('[data-evr-ficha-guardar]')) { evrFichaGuardar(t.closest('[data-evr-ficha-guardar]')); return; }
+  // --- quién evalúa
+  const des = t.closest('[data-evr-designar]');
+  if (des) { evrDesignar(des.dataset.evrDesignar, true, des); return; }
+  const qui = t.closest('[data-evr-quitar]');
+  if (qui) { evrDesignar(qui.dataset.evrQuitar, false, qui); }
+}
+
+// Un solo manejador para escribir y para cambiar (input y change): guarda en _evr.d / _evr.fD y repinta lo que depende.
+function evrCampo(e) {
+  const t = e.target;
+  // filtros de la lista
+  if (t.matches('[data-evr-q]')) { if (e.type === 'input') { _evr.q = t.value; evrPintarTabla(); } return; }
+  if (e.type === 'change') {
+    const filtro = { evrFruta: 'ruta', evrFcargo: 'cargo', evrFtipo: 'tipo', evrFdesde: 'desde', evrFhasta: 'hasta' };
+    for (const [k, campo] of Object.entries(filtro)) if (k in t.dataset) { _evr[campo] = t.value; evrPintarLista(); return; }
+  }
+  if (t.matches('[data-evr-fq]')) { _evr.fq = t.value; evrPintarFichas(); return; }
+  if (t.matches('[data-evr-cq]')) { _evr.cq = t.value; evrPintarCandidatos(); return; }
+  // información de la ruta
+  if (_evr.vista === 'ficha' && _evr.fD) {
+    if (t.dataset.ff) { _evr.fD[t.dataset.ff] = t.value; _evr.sucio = true; return; }
+    const lg = t.closest('[data-lg]');
+    if (lg && t.dataset.lf) { _evr.fD.lugares[Number(lg.dataset.lg)][t.dataset.lf] = t.value; _evr.sucio = true; }
+    return;
+  }
+  if (_evr.vista !== 'eval' || !_evr.d || t.closest('fieldset[disabled]')) return;
+  const d = _evr.d;
+  if (t.dataset.f) {
+    const f = t.dataset.f;
+    if (t.type === 'radio' && !t.checked) return;
+    const v = t.type === 'checkbox' ? t.checked : t.value;
+    if (f === 'error_critico') d.error_critico = v === 'true';
+    else d[f] = v;
+    _evr.sucio = true;
+    if (f === 'cedula' && e.type === 'change') { evrBuscarEnEval(); return; }
+    if (f === 'variante') { const o = evrVista().querySelector('[data-f="variante_otra"]'); if (o) { o.hidden = v !== 'OTRA'; if (v === 'OTRA') o.focus(); } }
+    if (f === 'error_critico') { const b = evrVista().querySelector('[data-evr-errs]'); if (b) b.hidden = !d.error_critico; }
+    if (f === 'ruta_id' && e.type === 'change') { evrCambioRuta(); return; }
+    if (f === 'error_critico') evrPintarBarra();
+    return;
+  }
+  if (t.dataset.mod) {
+    if (e.type !== 'change') return;
+    d.modalidades = d.modalidades.filter((x) => x !== t.dataset.mod);
+    if (t.checked) d.modalidades.push(t.dataset.mod);
+    _evr.sucio = true; return;
+  }
+  if (t.dataset.err) {
+    if (e.type !== 'change') return;
+    d.errores = d.errores.filter((x) => x !== t.dataset.err);
+    if (t.checked) d.errores.push(t.dataset.err);
+    _evr.sucio = true; return;
+  }
+  const caso = t.closest('[data-caso]');
+  if (caso && t.dataset.cf) {
+    const i = Number(caso.dataset.caso);
+    d.casos[i][t.dataset.cf] = t.value; _evr.sucio = true;
+    if (t.dataset.cf === 'destino') {
+      caso.querySelector('[data-evr-preg]').innerHTML = evrPregunta(i, t.value);
+      caso.querySelector('[data-evr-vig]').innerHTML = evrVigenteDestino(t.value);
+    }
+    return;
+  }
+  const pt = t.closest('[data-pt]');
+  if (pt && t.dataset.pf) { d.puntos[Number(pt.dataset.pt)][t.dataset.pf] = t.value; _evr.sucio = true; }
+}
+
+function evrPonerChip(b) {
+  const i = Number(b.dataset.i), v = Number(b.dataset.v), d = _evr.d;
+  const lista = b.dataset.chip === 'caso' ? d.casos : d.criterios;
+  const campo = b.dataset.chip === 'caso' ? 'puntaje' : 'obtenido';
+  lista[i][campo] = evrNum(lista[i][campo]) === v ? null : v;   // tocar el mismo número lo quita
+  _evr.sucio = true;
+  b.parentElement.querySelectorAll('[data-chip]').forEach((x) => {
+    const on = lista[i][campo] === Number(x.dataset.v);
+    x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on));
+  });
+  evrPintarBarra();
+}
+
+// ---------------- ➕ programar (ventana) ----------------
+function evrProgModal() {
+  let m = $('evr-prog-modal');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'evr-prog-modal'; m.className = 'modal'; m.hidden = true;
+  m.innerHTML = `<div class="modal-card evr-prog-card" role="dialog" aria-modal="true" aria-labelledby="evr-prog-t">
+    <div class="modal-head"><h3 id="evr-prog-t">📅 Programar evaluación de ruta</h3><span class="spacer"></span>
+      <button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
+    <div class="evr-prog" data-evr-prog></div>
+    <div class="modal-foot evr-prog-foot">
+      <div class="evr-prog-msg" data-evr-prog-msg role="status"></div>
+      <span class="spacer"></span><button type="button" class="btn" data-x>Cancelar</button>
+      <button type="button" class="btn" data-evr-prog-go="otra" title="Programa esta y deja la ruta, la fecha y el tipo listos para la siguiente persona">Programar y seguir</button>
+      <button type="button" class="btn" data-evr-prog-go="aplicar">Programar y aplicar ya</button>
+      <button type="button" class="btn btn-primary" data-evr-prog-go="listo">Programar</button></div></div>`;
+  m.addEventListener('click', (e) => {
+    if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
+    if (e.target.closest('[data-evr-buscar]')) { evrProgBuscar(); return; }
+    const ab = e.target.closest('[data-evr-abrir]');
+    if (ab) { m.hidden = true; evrAbrir(Number(ab.dataset.evrAbrir)); return; }
+    const go = e.target.closest('[data-evr-prog-go]');
+    if (go) evrProgGuardar(go.dataset.evrProgGo, go);
+  });
+  const campo = (e) => {
+    const t = e.target, k = t.dataset.p; if (!k || !_evr.p) return;
+    if (t.type === 'radio' && !t.checked) return;
+    _evr.p[k] = t.value;
+    if (k === 'cedula') { _evr.p.encontrado = null; _evr.p.hist = []; if (e.type === 'change') evrProgBuscar(); }
+  };
+  m.addEventListener('input', campo);
+  m.addEventListener('change', campo);
+  m.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { m.hidden = true; return; }
+    if (e.key === 'Enter' && e.target.matches('[data-p="cedula"]')) { e.preventDefault(); evrProgBuscar(); }
+  });
+  document.body.appendChild(m);
+  return m;
+}
+
+function evrEvaluadoresOpts(sel, nombreSel) {
+  const yo = evrYo();
+  const otros = ((EVR_CTX && EVR_CTX.evaluadores) || []).filter((x) => x.activo !== false && x.id !== yo.id);
+  // A quien ya le tocaba y no está en la lista (otra cuenta de administración): se conserva
+  const fuera = sel && sel !== yo.id && !otros.some((x) => x.id === sel) ? [{ id: sel, nombre: nombreSel || 'Asignada a otra cuenta' }] : [];
+  return `<option value="${esc(yo.id || '')}"${!sel || sel === yo.id ? ' selected' : ''}>Yo${yo.nombre ? ' — ' + esc(yo.nombre) : ''}</option>`
+    + [...fuera, ...otros].map((x) => `<option value="${esc(x.id)}"${x.id === sel ? ' selected' : ''}>${esc(x.nombre || '')}</option>`).join('');
+}
+function evrRutasOpts(sel) {
+  return '<option value="">— Escoge la ruta —</option>' + ((EVR_CTX && EVR_CTX.rutas) || []).map((r) =>
+    `<option value="${esc(r.id)}"${String(r.id) === String(sel) ? ' selected' : ''}>${esc(r.nombre)}</option>`).join('');
+}
+function evrProgramar(pre = {}) {
+  const m = evrProgModal();
+  _evr.p = { cedula: '', nombre: '', cargo: '', ruta_id: '', fecha: evrHoy(), tipo: '', sede: '', evaluador_id: evrYo().id || '',
+    nota_programa: '', encontrado: null, en_personal: false, fuente: '', cargo_perfil: '', estado: '', hist: [], ...pre };
+  m.querySelector('[data-evr-prog-msg]').innerHTML = '';
+  evrProgPintar();
+  m.hidden = false;
+  if (_evr.p.cedula) evrProgBuscar(); else m.querySelector('[data-p="cedula"]').focus();
+}
+
+function evrProgPintar() {
+  const p = _evr.p, m = evrProgModal();
+  const radio = (nombre, k, map) => Object.entries(map).map(([v, t]) =>
+    `<label class="evr-op"><input type="radio" name="${nombre}" data-p="${k}" value="${v}"${p[k] === v ? ' checked' : ''}> ${esc(t)}</label>`).join('');
+  m.querySelector('[data-evr-prog]').innerHTML = `
+    <label class="evr-l">Cédula de la persona evaluada
+      <span class="evr-ced"><input data-p="cedula" inputmode="numeric" autocomplete="off" maxlength="15" value="${esc(p.cedula)}">
+      <button type="button" class="btn btn-sm" data-evr-buscar>🔎 Buscar</button></span></label>
+    <div data-evr-quien>${evrProgQuien()}</div>
+    <div class="evr-campo"><span>Cargo evaluado</span><div class="evr-ops">${radio('evrp-cargo', 'cargo', EVR_CARGO)}</div></div>
+    <div class="evr-grid2">
+      <label class="evr-l">Ruta evaluada<select data-p="ruta_id">${evrRutasOpts(p.ruta_id)}</select></label>
+      <label class="evr-l">Fecha de la evaluación<input type="date" data-p="fecha" value="${esc(p.fecha)}"></label>
+    </div>
+    <div class="evr-campo"><span>Tipo de evaluación</span><div class="evr-ops">${radio('evrp-tipo', 'tipo', EVR_TIPO)}</div></div>
+    <div class="evr-grid2">
+      <label class="evr-l">¿Quién la aplica?<select data-p="evaluador_id">${evrEvaluadoresOpts(p.evaluador_id)}</select></label>
+      <label class="evr-l">Sede / punto <small>(opcional)</small><input data-p="sede" maxlength="120" value="${esc(p.sede)}"></label>
+    </div>
+    <label class="evr-l">Nota para quien evalúa <small>(opcional)</small><input data-p="nota_programa" maxlength="500" value="${esc(p.nota_programa)}"
+      placeholder="Ej.: evaluar en el recorrido de las 6:00 a. m."></label>`;
+}
+
+function evrProgQuien() {
+  const p = _evr.p;
+  if (p.encontrado === null) return p.cedula ? '<div class="pst-nota">Busca la cédula para traer el nombre.</div>' : '';
+  const hist = (p.hist || []).slice(0, 5);
+  const h = hist.length ? `<div class="evr-hist"><b>Evaluaciones anteriores:</b><ul>${hist.map((x) => `<li># ${x.id} · ${esc(evrF(x.fecha))} · ${esc(x.ruta || '')} · ${esc(EVR_TIPO[x.tipo] || '')} · ${
+    x.estado === 'CERRADA' ? (x.resultado === 'APROBADO' ? '✅ ' : '❌ ') + x.total : x.estado === 'ANULADA' ? 'anulada' : '📅 abierta'}${
+    x.estado === 'PROGRAMADA' || x.estado === 'EN_CURSO' ? ` <button type="button" class="btn btn-sm" data-evr-abrir="${x.id}">Abrir</button>` : ''}</li>`).join('')}</ul></div>` : '';
+  if (p.encontrado) {
+    return `<div class="evr-persona ok">✓ <b>${esc(p.nombre)}</b> · ${esc(p.cargo_perfil || '')}${p.estado && p.estado !== 'ACTIVO' ? ` <span class="chip chip-red">${esc(p.estado)}</span>` : ''}
+      <span class="pst-nota">(${p.fuente === 'SONAR' ? 'Conductores SONAR' : 'Perfil sociodemográfico'})</span></div>${h}`;
+  }
+  return `<div class="evr-persona">No está en el Perfil ni en Conductores SONAR (puede ser alguien que está ingresando).
+    <label class="evr-l">Nombre completo<input data-p="nombre" maxlength="120" value="${esc(p.nombre)}"></label></div>${h}`;
+}
+
+async function evrProgBuscar() {
+  const p = _evr.p, m = evrProgModal();
+  const ced = String(p.cedula || '').replace(/\D/g, '');
+  if (ced.length < 5) { m.querySelector('[data-evr-prog-msg]').textContent = 'Escribe la cédula completa.'; return; }
+  m.querySelector('[data-evr-quien]').innerHTML = '<div class="pst-nota">Buscando…</div>';
+  try {
+    const { data, error } = await sb.rpc('evr_buscar_persona', { p_cedula: ced });
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo buscar.');
+    Object.assign(p, { cedula: ced, encontrado: !!data.encontrado, hist: data.historial || [] });
+    if (data.encontrado) {
+      Object.assign(p, { nombre: data.nombre, fuente: data.fuente, cargo_perfil: data.cargo_perfil, estado: data.estado });
+      if (!p.cargo && data.cargo) { p.cargo = data.cargo; const r = m.querySelector(`[name="evrp-cargo"][value="${data.cargo}"]`); if (r) r.checked = true; }
+    } else if (p.fuente) { p.nombre = ''; p.fuente = ''; }
+    m.querySelector('[data-evr-quien]').innerHTML = evrProgQuien();
+    m.querySelector('[data-evr-prog-msg]').textContent = '';
+    if (!data.encontrado) m.querySelector('[data-p="nombre"]')?.focus();
+  } catch (ex) {
+    m.querySelector('[data-evr-quien]').innerHTML = '';
+    m.querySelector('[data-evr-prog-msg]').textContent = 'No se pudo buscar: ' + (ex.message || ex);
+  }
+}
+
+async function evrProgGuardar(modo, btn) {
+  const p = _evr.p, m = evrProgModal(), msg = m.querySelector('[data-evr-prog-msg]');
+  const falta = [];
+  if (String(p.cedula || '').replace(/\D/g, '').length < 5) falta.push('la cédula');
+  if (p.encontrado === false && !String(p.nombre || '').trim()) falta.push('el nombre');
+  if (!p.cargo) falta.push('el cargo');
+  if (!p.ruta_id) falta.push('la ruta');
+  if (!p.fecha) falta.push('la fecha');
+  if (!p.tipo) falta.push('el tipo de evaluación');
+  if (falta.length) { msg.textContent = 'Falta ' + falta.join(', ') + '.'; return; }
+  m.querySelectorAll('[data-evr-prog-go]').forEach((b) => { b.disabled = true; });
+  msg.textContent = 'Guardando…';
+  try {
+    const datos = { cedula: p.cedula, nombre: p.nombre, cargo: p.cargo, ruta_id: p.ruta_id, fecha: p.fecha, tipo: p.tipo, sede: p.sede,
+      evaluador_id: p.evaluador_id, nota_programa: p.nota_programa };
+    const { data, error } = await sb.rpc('evr_guardar', { p_id: null, p_datos: datos, p_cerrar: false });
+    if (error) throw error;
+    if (!data || !data.ok) {
+      msg.innerHTML = esc((data && data.error) || 'No se pudo programar.')
+        + (data && data.id_abierta ? ` <button type="button" class="btn btn-sm" data-evr-abrir="${data.id_abierta}">Abrir la # ${data.id_abierta}</button>` : '');
+      return;
+    }
+    _evr.cargado = false;
+    if (modo === 'aplicar') { m.hidden = true; await evrAbrir(data.id); return; }
+    if (modo === 'otra') {
+      Object.assign(p, { cedula: '', nombre: '', cargo: '', encontrado: null, fuente: '', cargo_perfil: '', estado: '', hist: [] });
+      evrProgPintar();
+      msg.textContent = `✓ Programada la # ${data.id} (${data.nombre}). Sigue con la siguiente persona.`;
+      m.querySelector('[data-p="cedula"]').focus();
+      if (_evr.vista === 'lista') evrVerLista();
+      return;
+    }
+    m.hidden = true;
+    toast(`Programada la evaluación # ${data.id}: ${data.nombre}.`, 'ok');
+    if (_evr.vista === 'lista') evrVerLista();
+  } catch (ex) {
+    msg.textContent = 'No se pudo programar: ' + (ex.message || ex);
+  } finally {
+    m.querySelectorAll('[data-evr-prog-go]').forEach((b) => { b.disabled = false; });
+  }
+}
+
+// ---------------- 📝 aplicar / consultar una evaluación ----------------
+const evrSoloLectura = () => !_evr.row || _evr.row.estado === 'CERRADA' || _evr.row.estado === 'ANULADA';
+
+async function evrCargarFicha(rutaId) {
+  if (!rutaId) return null;
+  try {
+    const { data, error } = await sb.from('evr_fichas').select('*').eq('ruta_id', rutaId).maybeSingle();
+    if (error) throw error;
+    return data || null;
+  } catch { return null; }
+}
+
+async function evrAbrir(id) {
+  if (currentView !== 'evalrutas') await openEvalRutas('lista');
+  const body = evrCabecera('', '', false, '← Evaluaciones');
+  body.innerHTML = '<div class="loading">Abriendo la evaluación…</div>';
+  try {
+    const { data, error } = await sb.from('evr_evaluaciones').select('*').eq('id', id).single();
+    if (error) throw error;
+    _evr.vista = 'eval'; _evr.id = id; _evr.row = data; _evr.d = evrADatos(data);
+    _evr.sucio = false; _evr.anular = false; _evr.firmas = {}; _evr.pads = {};
+    _evr.ficha = await evrCargarFicha(data.ruta_id);
+    evrPintarEval();
+  } catch (ex) {
+    body.innerHTML = `<div class="cump-empty">No se pudo abrir la evaluación # ${esc(id)}: ${esc(ex.message || ex)}</div>`;
+  }
+}
+
+async function evrCambioRuta() {
+  _evr.ficha = await evrCargarFicha(_evr.d.ruta_id);
+  evrPintarEval();
+}
+
+function evrPregunta(i, destino) {
+  const c = EVR_CASOS[i];
+  return `«${esc(c.p[0])}<b>${destino && destino.trim() ? esc(destino.trim()) : '__________'}</b>${esc(c.p[1])}»`;
+}
+
+function evrVigenteDestino(destino) {
+  const q = evrNorm(destino);
+  if (!q) return '';
+  const lug = ((_evr.ficha && _evr.ficha.lugares) || []);
+  const l = lug.find((x) => evrNorm(x.lugar) === q);
+  if (l) {
+    return `<div class="evr-vig-ok">📖 <b>Según Planeación de Rutas:</b> ${esc(l.lugar)}${l.sector ? ' (' + esc(l.sector) + ')' : ''}${
+      l.sentido ? ' · sentido <b>' + esc(EVR_SENTIDO[l.sentido] || l.sentido) + '</b>' : ''}${l.orientar ? ' · ' + esc(l.orientar) : ''}</div>`;
+  }
+  return lug.length ? '<div class="pst-nota">No está entre los lugares registrados de la ruta: califica con la información vigente (si no pasa por ahí, la respuesta correcta es que requiere conexión).</div>' : '';
+}
+
+function evrVigenteCriterio(c) {
+  const f = _evr.ficha;
+  const titulos = Object.fromEntries(EVR_FICHA_CAMPOS.map(([k, t]) => [k, t]));
+  const items = f ? c.f.filter((k) => String(f[k] || '').trim()) : [];
+  if (!items.length) {
+    return `<div class="pst-nota evr-sin-vig">📖 Sin información vigente cargada para esto en la ruta${
+      _evr.d && _evr.d.ruta_id ? ' · <button type="button" class="evr-link" data-evr-ficha-ruta>cargarla</button>' : ''}.</div>`;
+  }
+  return `<details class="evr-vig"><summary>📖 Información vigente de la ruta</summary><dl>${items.map((k) =>
+    `<dt>${esc(titulos[k])}</dt><dd>${esc(f[k]).replace(/\n/g, '<br>')}</dd>`).join('')}</dl></details>`;
+}
+
+function evrChips(tipo, i, max, v) {
+  return Array.from({ length: max + 1 }, (_, n) =>
+    `<button type="button" class="evr-chip${v === n ? ' on' : ''}" data-chip="${tipo}" data-i="${i}" data-v="${n}" aria-pressed="${v === n}" aria-label="${n} puntos">${n}</button>`).join('');
+}
+
+function evrPuntoFila(p, i) {
+  const opt = (map, v) => '<option value="">—</option>' + Object.entries(map).map(([k, t]) => `<option value="${k}"${v === k ? ' selected' : ''}>${esc(t)}</option>`).join('');
+  return `<div class="evr-pt" data-pt="${i}">
+    <span class="evr-pt-n">${i + 1}</span>
+    <label class="evr-pt-lug">Lugar / referencia / establecimiento<input data-pf="lugar" maxlength="150" value="${esc(p.lugar || '')}"></label>
+    <label>Tipo<select data-pf="tipo">${opt(EVR_LUGAR, p.tipo)}</select></label>
+    <label>Barrio / sector<input data-pf="sector" maxlength="120" value="${esc(p.sector || '')}"></label>
+    <label>Sentido<select data-pf="sentido">${opt({ IDA: 'Ida', REGRESO: 'Regreso' }, p.sentido)}</select></label>
+    <label class="evr-pt-or">¿Cómo orientar al usuario / dónde descender?<input data-pf="orientar" maxlength="400" value="${esc(p.orientar || '')}"></label>
+    <button type="button" class="icon-btn evr-x" data-evr-pt-x="${i}" aria-label="Quitar el punto ${i + 1}" title="Quitar">✕</button></div>`;
+}
+
+function evrPintarPuntos(foco) {
+  const box = evrVista().querySelector('[data-evr-pts]'); if (!box) return;
+  const d = _evr.d;
+  box.innerHTML = d.puntos.length ? d.puntos.map((p, i) => evrPuntoFila(p, i)).join('')
+    : '<div class="pst-nota">Todavía no hay puntos. La persona evaluada dice el lugar, el sector, el sentido y cómo orientaría al usuario.</div>';
+  const mas = evrVista().querySelector('[data-evr-pt-mas]');
+  if (mas) { mas.disabled = d.puntos.length >= 12; mas.textContent = `➕ Agregar punto (${d.puntos.length} de 12)`; }
+  if (foco) box.querySelector(`[data-pt="${d.puntos.length - 1}"] [data-pf="lugar"]`)?.focus();
+}
+function evrPuntoMas() {
+  if (_evr.d.puntos.length >= 12) return;
+  _evr.d.puntos.push({ lugar: '', tipo: '', sector: '', sentido: '', orientar: '' });
+  _evr.sucio = true;
+  evrPintarPuntos(true);
+}
+
+function evrPintarEval() {
+  const r = _evr.row, d = _evr.d, ro = evrSoloLectura(), f = _evr.ficha;
+  // Las firmas que ya se hicieron no se pierden al repintar (cambio de ruta)
+  Object.entries(_evr.pads).forEach(([k, pad]) => { const u = pad.dataUrl(); if (u) _evr.firmas[k] = u; });
+  _evr.pads = {};
+  const body = evrCabecera(ro ? (r.estado === 'ANULADA' ? 'Evaluación anulada' : 'Evaluación cerrada · solo consulta')
+    : 'Califica sección por sección · 💾 guarda lo que va · se cierra con las dos firmas', '', false, '← Evaluaciones');
+  const radios = (nombre, k, map) => Object.entries(map).map(([v, t]) =>
+    `<label class="evr-op"><input type="radio" name="${nombre}" data-f="${k}" value="${v}"${d[k] === v ? ' checked' : ''}> ${esc(t)}</label>`).join('');
+  const lugares = (f && f.lugares) || [];
+  const yo = evrYo();
+  const firmaImg = (u, falta) => (u ? `<img class="evr-firma-img" src="${esc(u)}" alt="Firma">` : `<div class="evr-firma-falta">${esc(falta)}</div>`);
+  body.innerHTML = `
+  <div class="evr-cab">
+    <div class="evr-cab-t"><b>Evaluación # ${r.id}</b> ${evrEstadoChip(r)}</div>
+    <div class="pst-nota">Programada por ${esc(r.creado_por || '—')} el ${esc(evrHora(r.creado_en))}${r.evaluador_nombre && !ro ? ` · le toca a <b>${esc(r.evaluador_nombre)}</b>` : ''}${
+  r.nota_programa ? ` · <span class="evr-nota-prog">📌 ${esc(r.nota_programa)}</span>` : ''}</div>
+    ${r.estado === 'CERRADA' ? `<div class="pst-nota">Cerrada el ${esc(evrHora(r.cerrada_en))} por ${esc(r.cerrada_por || '')}.</div>` : ''}
+    ${r.estado === 'ANULADA' ? `<div class="evr-anulada">⛔ Anulada el ${esc(evrHora(r.anulada_en))} por ${esc(r.anulada_por || '')}: «${esc(r.anulada_motivo || '')}»</div>` : ''}
+  </div>
+  <div class="evr-barra" data-evr-barra></div>
+  <fieldset class="evr-form"${ro ? ' disabled' : ''}>
+  <section class="evr-sec" id="evr-s0"><h3>Identificación</h3>
+    <div class="evr-grid">
+      <label class="evr-l">Cédula<span class="evr-ced"><input data-f="cedula" inputmode="numeric" maxlength="15" value="${esc(d.cedula)}">${ro ? '' : '<button type="button" class="btn btn-sm" data-evr-buscar-ced>🔎</button>'}</span></label>
+      <div class="evr-l"><span>Nombre completo</span><div data-evr-nombre>${evrNombreCampo()}</div></div>
+      <div class="evr-campo"><span>Cargo evaluado</span><div class="evr-ops">${radios('evr-cargo', 'cargo', EVR_CARGO)}</div></div>
+      <label class="evr-l">Fecha<input type="date" data-f="fecha" value="${esc(d.fecha)}"></label>
+      <label class="evr-l">Ruta evaluada (nombre o número)<select data-f="ruta_id">${evrRutasOpts(d.ruta_id)}</select></label>
+      <div class="evr-campo"><span>Variante</span><div class="evr-ops">${radios('evr-variante', 'variante', EVR_VARIANTE)}
+        <input data-f="variante_otra" maxlength="80" placeholder="¿Cuál?" value="${esc(d.variante_otra)}"${d.variante === 'OTRA' ? '' : ' hidden'}></div></div>
+      <div class="evr-campo"><span>Sentido evaluado</span><div class="evr-ops">${radios('evr-sentido', 'sentido', EVR_SENTIDO)}</div></div>
+      <div class="evr-campo"><span>Tipo de evaluación</span><div class="evr-ops">${radios('evr-tipo', 'tipo', EVR_TIPO)}</div></div>
+      <label class="evr-l">Sede / punto<input data-f="sede" maxlength="120" value="${esc(d.sede)}"></label>
+      ${ro ? `<div class="evr-l"><span>Evaluador</span><b>${esc(r.evaluador_nombre || '—')}</b></div>`
+    : `<label class="evr-l">Evaluador<select data-f="evaluador_id">${evrEvaluadoresOpts(d.evaluador_id, r.evaluador_nombre)}</select><small class="pst-nota">Al cerrar queda quien firma como evaluador.</small></label>`}
+    </div>
+  </section>
+
+  <section class="evr-sec" id="evr-s1"><h3>1. Finalidad y condiciones de aplicación</h3>
+    <details class="evr-info"><summary>Finalidad y criterio de aprobación</summary>
+      <p>Evidenciar que la persona evaluada reconoce el recorrido de la ruta, sus sentidos de circulación, terminales, puntos de despacho y control,
+      paraderos, puntos críticos y referencias de orientación necesarias para prestar el servicio e informar correctamente al usuario.</p>
+      <p>La evaluación la aplica el Coordinador de Planeación de Rutas o la persona que la compañía designe formalmente.</p>
+      <p><b>Criterio de aprobación:</b> mínimo 80 puntos sobre 100 y ausencia de errores críticos. Son errores críticos: desconocer el recorrido
+      principal o los terminales, orientar al usuario hacia un destino equivocado, indicar una maniobra no autorizada, omitir un punto de control
+      obligatorio o confundir el sentido de circulación. Si se presenta un error crítico, el resultado es No aprobado, independientemente del puntaje.</p>
+    </details>
+    <div class="evr-campo"><span>Modalidad de evaluación</span><div class="evr-ops">${Object.entries(EVR_MODALIDAD).map(([k, t]) =>
+    `<label class="evr-op"><input type="checkbox" data-mod="${k}"${d.modalidades.includes(k) ? ' checked' : ''}> ${esc(t)}</label>`).join('')}</div></div>
+  </section>
+
+  <section class="evr-sec" id="evr-s2"><h3>2. Registro de puntos de referencia de la ruta evaluada</h3>
+    <p class="evr-inst">Hasta doce (12) lugares o referencias del recorrido. La persona evaluada indica el sector, el sentido en que se encuentra y cómo
+    orientar al usuario. Solo información vigente de la ruta evaluada.</p>
+    ${lugares.length ? `<details class="evr-vig"><summary>📖 Lugares que tiene registrados Planeación de Rutas (${lugares.length})</summary>
+      <table class="evr-lug-ref"><thead><tr><th>Lugar</th><th>Tipo</th><th>Sector</th><th>Sentido</th><th>Cómo orientar</th></tr></thead><tbody>${lugares.map((l) =>
+    `<tr><td>${esc(l.lugar)}</td><td>${esc(EVR_LUGAR[l.tipo] || '')}</td><td>${esc(l.sector || '')}</td><td>${esc(EVR_SENTIDO[l.sentido] || '')}</td><td>${esc(l.orientar || '')}</td></tr>`).join('')}</tbody></table></details>` : ''}
+    <div class="evr-pts" data-evr-pts></div>
+    ${ro ? '' : '<button type="button" class="btn btn-sm" data-evr-pt-mas>➕ Agregar punto</button>'}
+    <label class="evr-l">Observaciones del evaluador<textarea data-f="puntos_obs" rows="2" maxlength="1000">${esc(d.puntos_obs)}</textarea></label>
+  </section>
+
+  <section class="evr-sec" id="evr-s3"><h3>3. Evaluación de orientación al usuario <small>· 50 puntos</small></h3>
+    <p class="evr-inst">Formule cada pregunta como si fuera un usuario que pide orientación. Antes de aplicarla, escriba un destino real relacionado con la
+    ruta. La persona responde; registre lo que respondió y califique de 0 a 10 contrastando con la información vigente de Planeación de Rutas.</p>
+    <datalist id="evr-lugares">${lugares.map((l) => `<option value="${esc(l.lugar)}">`).join('')}</datalist>
+    ${d.casos.map((c, i) => `<div class="evr-caso" data-caso="${i}">
+      <div class="evr-caso-h"><b>Caso ${i + 1}</b><span class="evr-sub" data-evr-caso-pts="${i}"></span></div>
+      <label class="evr-l">Destino que escoge quien evalúa<input data-cf="destino" list="evr-lugares" maxlength="150" value="${esc(c.destino || '')}" placeholder="Ej.: un hospital, un colegio, una estación"></label>
+      <p class="evr-preg" data-evr-preg>${evrPregunta(i, c.destino)}</p>
+      <div class="evr-guia"><b>Respuesta esperada (guía para calificar):</b> ${esc(EVR_CASOS[i].g)}</div>
+      <div data-evr-vig>${evrVigenteDestino(c.destino)}</div>
+      <label class="evr-l">Respuesta dada por la persona evaluada<textarea data-cf="respuesta" rows="2" maxlength="2000">${esc(c.respuesta || '')}</textarea></label>
+      <div class="evr-chips" role="group" aria-label="Puntaje del caso ${i + 1}, de 0 a 10">${evrChips('caso', i, 10, evrNum(c.puntaje))}</div>
+    </div>`).join('')}
+    <div class="evr-subtot">Puntaje obtenido en el punto 3: <b data-evr-c3b></b> / 50</div>
+  </section>
+
+  <section class="evr-sec" id="evr-s4"><h3>4. Evaluación del conocimiento de la ruta <small>· 50 puntos</small></h3>
+    <p class="evr-inst">La persona describe y demuestra lo que sabe del recorrido. Se califica contrastando con la información vigente de la ruta.</p>
+    ${EVR_CRITERIOS.map((c, i) => `<div class="evr-caso evr-crit" data-crit="${i}">
+      <div class="evr-caso-h"><b>${i + 1}. ${esc(c.t)}</b><span class="evr-sub" data-evr-crit-pts="${i}"></span></div>
+      <div class="evr-guia"><b>Respuesta esperada / evidencia:</b> ${esc(c.e)}</div>
+      ${evrVigenteCriterio(c)}
+      <div class="evr-chips" role="group" aria-label="Puntaje del criterio ${i + 1}, de 0 a ${c.max}">${evrChips('crit', i, c.max, evrNum(d.criterios[i].obtenido))}</div>
+    </div>`).join('')}
+    <div class="evr-subtot">Puntaje obtenido en el punto 4: <b data-evr-c4b></b> / 50</div>
+  </section>
+
+  <section class="evr-sec" id="evr-s5"><h3>5. Consolidación del resultado</h3>
+    <table class="evr-cons"><thead><tr><th>Componente</th><th>Máximo</th><th>Obtenido</th></tr></thead><tbody>
+      <tr><td>Orientación al usuario (punto 3)</td><td>50</td><td data-evr-c3></td></tr>
+      <tr><td>Conocimiento de la ruta (punto 4)</td><td>50</td><td data-evr-c4></td></tr>
+      <tr class="evr-cons-t"><td>TOTAL</td><td>100</td><td data-evr-ct></td></tr></tbody></table>
+    <div class="evr-campo"><span>¿Se presentó error crítico?</span><div class="evr-ops">
+      <label class="evr-op"><input type="radio" name="evr-crit" data-f="error_critico" value="false"${d.error_critico === false ? ' checked' : ''}> No</label>
+      <label class="evr-op"><input type="radio" name="evr-crit" data-f="error_critico" value="true"${d.error_critico === true ? ' checked' : ''}> Sí</label></div></div>
+    <div class="evr-errs" data-evr-errs${d.error_critico === true ? '' : ' hidden'}>
+      <div class="evr-ops evr-ops-col">${Object.entries(EVR_ERRORES).map(([k, t]) =>
+    `<label class="evr-op"><input type="checkbox" data-err="${k}"${d.errores.includes(k) ? ' checked' : ''}> ${esc(t)}</label>`).join('')}</div>
+      <label class="evr-l">Descripción del error crítico<textarea data-f="error_desc" rows="2" maxlength="1000">${esc(d.error_desc)}</textarea></label>
+    </div>
+    <div class="evr-res" data-evr-res></div>
+    <label class="evr-l">Observaciones / aspectos por reforzar<textarea data-f="observaciones" rows="3" maxlength="2000">${esc(d.observaciones)}</textarea></label>
+  </section>
+
+  <section class="evr-sec" id="evr-s6"><h3>6. Firmas y constancia</h3>
+    <div class="evr-firmas">
+      <div class="evr-firma"><b>Persona evaluada</b><div class="pst-nota" data-evr-firma-nom>${esc(d.nombre || '')} · C.C. ${esc(d.cedula || '')}</div>
+        ${ro ? firmaImg(r.firma_evaluado, 'Sin firma')
+    : `<canvas class="evr-pad" data-pad="evaluado" aria-label="Firma de la persona evaluada"></canvas>
+           <button type="button" class="btn btn-sm" data-evr-limpiar="evaluado">Borrar firma</button>`}</div>
+      <div class="evr-firma"><b>Evaluador – Planeación de Rutas</b><div class="pst-nota">${esc(ro ? (r.evaluador_nombre || '') : (yo.nombre || ''))}</div>
+        ${ro ? firmaImg(r.firma_evaluador, 'Sin firma')
+    : `<canvas class="evr-pad" data-pad="evaluador" aria-label="Firma de quien evalúa"></canvas>
+           <button type="button" class="btn btn-sm" data-evr-limpiar="evaluador">Borrar firma</button>`}</div>
+      <div class="evr-firma"><b>Gerencia General (si aplica)</b>
+        ${ro ? (r.firma_gerencia ? `<div class="pst-nota">${esc(r.gerencia_nombre || '')} · ${esc(evrHora(r.gerencia_firmo_en))}</div>${firmaImg(r.firma_gerencia, '')}`
+    : `<div class="evr-firma-falta">${r.pide_gerencia ? 'Falta la firma de Gerencia' : 'No aplica'}</div>`)
+    : `<label class="evr-op"><input type="checkbox" data-f="pide_gerencia"${d.pide_gerencia ? ' checked' : ''}> Esta evaluación lleva la firma de Gerencia General</label>
+           <div class="pst-nota">Gerencia firma después de cerrada, desde una cuenta de administración (abrir la evaluación → ✍️ Firma de Gerencia).</div>`}</div>
+    </div>
+    <p class="pst-nota">La firma deja constancia de la realización de la evaluación y de la retroalimentación recibida. Los resultados permiten identificar
+    el nivel de conocimiento de la ruta y las necesidades de refuerzo o capacitación.</p>
+  </section>
+  </fieldset>
+  <div class="evr-pie" data-evr-pie></div>`;
+  evrPintarPuntos();
+  evrPintarBarra();
+  evrPintarPie();
+  if (!ro) {
+    body.querySelectorAll('canvas[data-pad]').forEach((c) => {
+      const k = c.dataset.pad;
+      _evr.pads[k] = firmaPad(c, () => { _evr.sucio = true; });
+      if (_evr.firmas[k]) _evr.pads[k].pintar(_evr.firmas[k]);
+    });
+  }
+}
+
+function evrNombreCampo() {
+  const d = _evr.d;
+  if (d.en_personal) return `<b>${esc(d.nombre)}</b> <span class="pst-nota">✓ del personal</span>`;
+  if (evrSoloLectura()) return `<b>${esc(d.nombre)}</b> <span class="pst-nota">⚠️ no está en el personal</span>`;
+  return `<input data-f="nombre" maxlength="120" value="${esc(d.nombre)}" aria-label="Nombre completo"><div class="pst-nota">⚠️ La cédula no está en el Perfil ni en Conductores SONAR.</div>`;
+}
+
+async function evrBuscarEnEval() {
+  const d = _evr.d, ced = String(d.cedula || '').replace(/\D/g, '');
+  if (ced.length < 5) { toast('Escribe la cédula completa.', 'err'); return; }
+  try {
+    const { data, error } = await sb.rpc('evr_buscar_persona', { p_cedula: ced });
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo buscar.');
+    d.cedula = ced;
+    d.en_personal = !!data.encontrado;
+    if (data.encontrado) { d.nombre = data.nombre; if (!d.cargo && data.cargo) d.cargo = data.cargo; } else if (_evr.row && d.nombre === _evr.row.nombre) d.nombre = '';
+    _evr.sucio = true;
+    const v = evrVista();
+    v.querySelector('[data-evr-nombre]').innerHTML = evrNombreCampo();
+    const fn = v.querySelector('[data-evr-firma-nom]'); if (fn) fn.textContent = `${d.nombre || ''} · C.C. ${d.cedula}`;
+    if (d.cargo) { const rc = v.querySelector(`[name="evr-cargo"][value="${d.cargo}"]`); if (rc) rc.checked = true; }
+    if (!data.encontrado) v.querySelector('[data-f="nombre"]')?.focus();
+  } catch (ex) { toast('No se pudo buscar la cédula: ' + (ex.message || ex), 'err'); }
+}
+
+function evrPintarBarra() {
+  const v = evrVista(), d = _evr.d; if (!d) return;
+  const c = evrCalc(d);
+  const res = c.res === 'APROBADO' ? '<span class="chip chip-green">✅ Aprobado</span>'
+    : c.res === 'NO_APROBADO' ? `<span class="chip chip-red">❌ No aprobado${d.error_critico ? ' · error crítico' : c.total < 80 ? ' · menos de 80' : ''}</span>`
+      : '<span class="chip chip-gray">Resultado: falta calificar</span>';
+  const bar = v.querySelector('[data-evr-barra]');
+  if (bar) {
+    bar.innerHTML = `<div class="evr-barra-pts"><span>Orientación <b>${c.po}</b>/50</span><span>Ruta <b>${c.pc}</b>/50</span>
+      <span class="evr-barra-tot">Total <b>${c.total}</b>/100</span>${res}</div>
+      <nav class="evr-saltos" aria-label="Ir a la sección">${['Ident.', '1', '2', '3', '4', '5', '6'].map((t, i) =>
+    `<button type="button" data-evr-ir="evr-s${i}">${t}</button>`).join('')}</nav>`;
+  }
+  const put = (sel, txt) => { const e = v.querySelector(sel); if (e) e.textContent = txt; };
+  put('[data-evr-c3]', `${c.po}${c.fpo ? ' (incompleto)' : ''}`); put('[data-evr-c4]', `${c.pc}${c.fpc ? ' (incompleto)' : ''}`);
+  put('[data-evr-ct]', String(c.total)); put('[data-evr-c3b]', String(c.po)); put('[data-evr-c4b]', String(c.pc));
+  d.casos.forEach((x, i) => put(`[data-evr-caso-pts="${i}"]`, `${evrNum(x.puntaje) === null ? '—' : x.puntaje} / 10`));
+  d.criterios.forEach((x, i) => put(`[data-evr-crit-pts="${i}"]`, `${evrNum(x.obtenido) === null ? '—' : x.obtenido} / ${EVR_CRITERIOS[i].max}`));
+  const rb = v.querySelector('[data-evr-res]');
+  if (rb) {
+    rb.className = 'evr-res' + (c.res === 'APROBADO' ? ' ok' : c.res === 'NO_APROBADO' ? ' mal' : '');
+    rb.innerHTML = c.res === 'APROBADO' ? '<b>Resultado: ✅ Aprobado</b> (80 a 100 puntos y sin errores críticos)'
+      : c.res === 'NO_APROBADO' ? `<b>Resultado: ❌ No aprobado</b> (${d.error_critico ? 'presenta error crítico' : 'menos de 80 puntos'})`
+        : `<b>Resultado:</b> se calcula cuando estén calificados los 5 casos y los 6 criterios y se diga si hubo error crítico.`;
+  }
+}
+
+function evrPintarPie() {
+  const v = evrVista(), r = _evr.row, ro = evrSoloLectura();
+  const pie = v.querySelector('[data-evr-pie]'); if (!pie) return;
+  const anular = _evr.anular ? `<div class="evr-anular"><label class="evr-l">¿Por qué se anula? (queda en el registro)
+      <input data-evr-motivo maxlength="500" placeholder="Ej.: se evaluó a la persona equivocada"></label>
+      <button type="button" class="btn btn-sm btn-danger" data-evr-anular-si>⛔ Anular la evaluación</button>
+      <button type="button" class="btn btn-sm" data-evr-anular-no>No, dejarla</button></div>` : '';
+  if (!ro) {
+    pie.innerHTML = `<div class="evr-faltan" data-evr-faltan hidden></div>
+      <div class="evr-pie-b"><button type="button" class="btn" data-evr-guardar>💾 Guardar<span class="evr-larga"> lo que va</span></button>
+      <button type="button" class="btn btn-primary" data-evr-cerrar>✅ Cerrar<span class="evr-larga"> la evaluación</span></button>
+      <span class="spacer"></span><button type="button" class="btn btn-sm" data-evr-anular>⛔ Anular</button></div>${anular}`;
+    return;
+  }
+  const adm = !!(EVR_CTX && EVR_CTX.admin);
+  pie.innerHTML = `<div class="evr-pie-b">
+      ${r.estado === 'CERRADA' ? '<button type="button" class="btn btn-primary" data-evr-imprimir>🖨️ Imprimir o guardar PDF</button>' : ''}
+      ${r.estado === 'CERRADA' && adm && !r.firma_gerencia ? '<button type="button" class="btn" data-evr-gerencia>✍️ Firma de Gerencia</button>' : ''}
+      ${r.estado !== 'PROGRAMADA' && r.estado !== 'EN_CURSO' ? '<button type="button" class="btn" data-evr-otra-vez title="Programar otra evaluación de la misma persona y ruta">🔁 Volver a evaluar</button>' : ''}
+      <span class="spacer"></span>
+      ${r.estado === 'CERRADA' && adm ? '<button type="button" class="btn btn-sm" data-evr-anular>⛔ Anular</button>' : ''}</div>${anular}`;
+}
+
+function evrDatosPayload() {
+  const d = _evr.d;
+  return {
+    cedula: d.cedula, nombre: d.nombre, cargo: d.cargo, fecha: d.fecha, ruta_id: d.ruta_id, variante: d.variante, variante_otra: d.variante_otra,
+    sentido: d.sentido, tipo: d.tipo, sede: d.sede, evaluador_id: d.evaluador_id, nota_programa: d.nota_programa, modalidades: d.modalidades,
+    puntos: d.puntos, puntos_obs: d.puntos_obs,
+    casos: d.casos.map((c) => ({ destino: c.destino || '', respuesta: c.respuesta || '', puntaje: evrNum(c.puntaje) })),
+    criterios: d.criterios.map((c) => ({ obtenido: evrNum(c.obtenido) })),
+    error_critico: d.error_critico, errores: d.errores, error_desc: d.error_desc, observaciones: d.observaciones,
+    pide_gerencia: d.pide_gerencia, gerencia_nombre: d.gerencia_nombre,
+  };
+}
+
+// La lista de lo que falta va en el pie (siempre a la vista): con alto máximo y se puede ocultar mientras se llena
+function evrFaltanHtml(lista) {
+  return `<div class="evr-faltan-h"><b>Para cerrar falta (${lista.length}):</b>
+    <button type="button" class="evr-link" data-evr-faltan-x>Ocultar</button></div><ul>${lista.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
+}
+
+async function evrGuardar(cerrar, btn) {
+  const v = evrVista(), d = _evr.d;
+  const box = v.querySelector('[data-evr-faltan]');
+  const datos = evrDatosPayload();
+  if (cerrar) {
+    const firmas = { evaluado: _evr.pads.evaluado && _evr.pads.evaluado.dataUrl(), evaluador: _evr.pads.evaluador && _evr.pads.evaluador.dataUrl() };
+    const faltan = evrFaltan(d, firmas);
+    if (faltan.length) {
+      box.hidden = false;
+      box.innerHTML = evrFaltanHtml(faltan);
+      return;
+    }
+    const c = evrCalc(d);
+    const ok = await confirmAction({ title: 'Cerrar la evaluación', okLabel: 'Cerrar y guardar',
+      lead: c.res === 'APROBADO' ? `✅ APROBADO con ${c.total} de 100` : `❌ NO APROBADO con ${c.total} de 100${d.error_critico ? ' (error crítico)' : ''}`,
+      message: `${d.nombre} · ${(evrRuta(d.ruta_id) || {}).nombre || ''}\nAl cerrarla ya no se puede cambiar. Si después aparece un error, se anula con el motivo y se hace otra.` });
+    if (!ok) return;
+    datos.firma_evaluado = firmas.evaluado; datos.firma_evaluador = firmas.evaluador;
+  }
+  if (box) box.hidden = true;
+  const prev = btn.innerHTML; btn.disabled = true; btn.textContent = '⏳ Guardando…';
+  try {
+    const { data, error } = await sb.rpc('evr_guardar', { p_id: _evr.id, p_datos: datos, p_cerrar: !!cerrar });
+    if (error) throw error;
+    if (!data || !data.ok) {
+      if (data && data.faltan && box) {
+        box.hidden = false;
+        box.innerHTML = evrFaltanHtml(data.faltan);
+      }
+      toast((data && data.error) || 'No se pudo guardar.', 'err');
+      return;
+    }
+    _evr.sucio = false; _evr.cargado = false;
+    if (cerrar) {
+      toast(`Evaluación # ${data.id} cerrada: ${data.resultado === 'APROBADO' ? '✅ aprobada' : '❌ no aprobada'} con ${data.total} de 100.`, 'ok');
+      await evrAbrir(data.id);
+      refrescarEvalRutas(true);
+      return;
+    }
+    Object.assign(_evr.row, { estado: data.estado, nombre: data.nombre, en_personal: data.en_personal, total: data.total });
+    const t = v.querySelector('.evr-cab-t'); if (t) t.innerHTML = `<b>Evaluación # ${_evr.row.id}</b> ${evrEstadoChip(_evr.row)}`;
+    toast('Guardado. Puedes seguir después: queda «en curso».', 'ok');
+  } catch (ex) {
+    toast('No se pudo guardar: ' + (ex.message || ex), 'err');
+  } finally { btn.disabled = false; btn.innerHTML = prev; }
+}
+
+async function evrAnular(btn) {
+  const motivo = String(evrVista().querySelector('[data-evr-motivo]').value || '').trim();
+  if (motivo.length < 10) { toast('Escribe por qué se anula (mínimo 10 letras).', 'err'); return; }
+  btn.disabled = true;
+  try {
+    const { data, error } = await sb.rpc('evr_anular', { p_id: _evr.id, p_motivo: motivo });
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo anular.');
+    _evr.sucio = false; _evr.cargado = false;
+    toast(`Evaluación # ${_evr.id} anulada.`, 'ok');
+    await evrAbrir(_evr.id);
+    refrescarEvalRutas(true);
+  } catch (ex) { toast('No se pudo anular: ' + (ex.message || ex), 'err'); btn.disabled = false; }
+}
+
+// ---------------- ✍️ firma de Gerencia (ventana) ----------------
+function evrGerencia() {
+  let m = $('evr-ger-modal');
+  if (!m) {
+    m = document.createElement('div');
+    m.id = 'evr-ger-modal'; m.className = 'modal'; m.hidden = true;
+    m.innerHTML = `<div class="modal-card evr-ger-card" role="dialog" aria-modal="true" aria-labelledby="evr-ger-t">
+      <div class="modal-head"><h3 id="evr-ger-t">✍️ Firma de Gerencia General</h3><span class="spacer"></span>
+        <button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
+      <div class="evr-prog"><p class="pst-nota" data-evr-ger-q></p>
+        <label class="evr-l">Nombre de quien firma por Gerencia General<input data-evr-ger-nom maxlength="120"></label>
+        <canvas class="evr-pad" data-evr-ger-pad aria-label="Firma de Gerencia"></canvas>
+        <button type="button" class="btn btn-sm" data-evr-ger-borrar>Borrar firma</button></div>
+      <div class="modal-foot"><span class="spacer"></span><button type="button" class="btn" data-x>Cancelar</button>
+        <button type="button" class="btn btn-primary" data-evr-ger-ok>Firmar</button></div></div>`;
+    m.addEventListener('click', async (e) => {
+      if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
+      if (e.target.closest('[data-evr-ger-borrar]')) { m._pad && m._pad.limpiar(); return; }
+      const ok = e.target.closest('[data-evr-ger-ok]');
+      if (!ok) return;
+      const nom = m.querySelector('[data-evr-ger-nom]').value.trim(), firma = m._pad && m._pad.dataUrl();
+      if (!nom || !firma) { toast('Falta el nombre o la firma.', 'err'); return; }
+      ok.disabled = true;
+      try {
+        const { data, error } = await sb.rpc('evr_firmar_gerencia', { p_id: _evr.id, p_firma: firma, p_nombre: nom });
+        if (error) throw error;
+        if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo firmar.');
+        m.hidden = true; _evr.cargado = false;
+        toast('Firma de Gerencia guardada.', 'ok');
+        await evrAbrir(_evr.id);
+      } catch (ex) { toast('No se pudo firmar: ' + (ex.message || ex), 'err'); } finally { ok.disabled = false; }
+    });
+    document.body.appendChild(m);
+  }
+  const r = _evr.row;
+  m.querySelector('[data-evr-ger-q]').textContent = `Evaluación # ${r.id} · ${r.nombre} · ${r.ruta} · ${r.resultado === 'APROBADO' ? 'Aprobado' : 'No aprobado'} con ${r.total} de 100.`;
+  m.querySelector('[data-evr-ger-nom]').value = r.gerencia_nombre || '';
+  m.hidden = false;
+  m._pad = firmaPad(m.querySelector('[data-evr-ger-pad]'));
+}
+
+// ---------------- 🖨️ el formato para imprimir o guardar como PDF ----------------
+async function evrImprimir(id) {
+  const w = window.open('', '_blank');
+  if (!w) { toast('Permite las ventanas emergentes para imprimir la evaluación.', 'err'); return; }
+  w.document.write('<p style="font-family:sans-serif">Armando el formato…</p>');
+  try {
+    const [a, logo] = await Promise.all([sb.from('evr_evaluaciones').select('*').eq('id', id).single(), certLogoDataUri()]);
+    if (a.error) throw a.error;
+    w.document.open(); w.document.write(evrFormatoHtml(a.data, logo)); w.document.close();
+  } catch (ex) {
+    w.document.body.innerHTML = `<p style="font-family:sans-serif;color:#b91c1c">No se pudo armar el formato: ${esc(ex.message || ex)}</p>`;
+  }
+}
+
+function evrFormatoHtml(r, logo) {
+  const x = (on) => (on ? '☒' : '☐');
+  const marcas = (map, val, extra) => Object.entries(map).map(([k, t]) => `${x(val === k)} ${esc(t)}${extra && k === 'OTRA' ? ': ' + esc(extra) : ''}`).join(' &nbsp; ');
+  const fCorta = (ts) => (ts ? evrF(new Date(ts).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })) : '____ / ____ / ______');
+  const casos = Array.from({ length: 5 }, (_, i) => (r.casos || [])[i] || {});
+  const crit = Array.from({ length: 6 }, (_, i) => (r.criterios || [])[i] || {});
+  const puntos = r.puntos || [];
+  const enc = `<table class="enc"><tr><td class="logo">${logo ? `<img src="${logo}" alt="">` : ''}</td>
+    <td class="tit">EVALUACIÓN DE CONOCIMIENTO DE RUTAS</td>
+    <td class="cod">Código: ${esc(EVR_DOC.codigo)}<br>Versión: ${esc(EVR_DOC.version)}<br>Fecha: ${esc(EVR_DOC.fecha)}</td></tr></table>`;
+  const firma = (titulo, img, nombre, fecha) => `<td><b>${titulo}</b><div class="fi">${img ? `<img src="${esc(img)}" alt="Firma">` : ''}</div>
+    Nombre: ${esc(nombre || '')}<br>Fecha: ${esc(fecha)}</td>`;
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Evaluación de rutas ${r.id} · ${esc(r.cedula)}</title>
+  <style>${EVR_FORMATO_CSS}</style></head><body>
+  ${r.estado === 'ANULADA' ? '<div class="anul">ANULADA</div>' : ''}
+  ${enc}
+  <h4>IDENTIFICACIÓN</h4>
+  <table class="t"><tr><th>Dato</th><th>Información</th><th>Dato</th><th>Información</th></tr>
+    <tr><td>Nombre completo</td><td>${esc(r.nombre)}</td><td>Cédula</td><td>${esc(r.cedula)}</td></tr>
+    <tr><td>Cargo evaluado</td><td>${marcas({ CONDUCTOR: 'Conductor', GESTOR: 'Gestor de Servicio', DESPACHADOR: 'Despachador' }, r.cargo)}</td><td>Fecha</td><td>${esc(evrF(r.fecha))}</td></tr>
+    <tr><td>Ruta evaluada (nombre o número)</td><td>${esc(r.ruta)}</td><td>Variante</td><td>${marcas(EVR_VARIANTE, r.variante, r.variante_otra)}</td></tr>
+    <tr><td>Sentido evaluado</td><td>${marcas(EVR_SENTIDO, r.sentido)}</td><td>Tipo de evaluación</td><td>${marcas(EVR_TIPO, r.tipo)}</td></tr>
+    <tr><td>Sede / punto</td><td>${esc(r.sede || '')}</td><td>Evaluador</td><td>${esc(r.evaluador_nombre || '')}</td></tr></table>
+  <h4>1. FINALIDAD Y CONDICIONES DE APLICACIÓN</h4>
+  <p>Evidenciar que la persona evaluada reconoce el recorrido de la ruta, sus sentidos de circulación, terminales, puntos de despacho y control, paraderos,
+  puntos críticos y referencias de orientación necesarias para prestar el servicio e informar correctamente al usuario.</p>
+  <p>La evaluación será aplicada por el Coordinador de Planeación de Rutas o por la persona que la compañía designe formalmente.</p>
+  <p>Modalidad de evaluación: ${Object.entries(EVR_MODALIDAD).map(([k, t]) => `${x((r.modalidades || []).includes(k))} ${esc(t)}`).join(' &nbsp; ')}</p>
+  <p>Criterio de aprobación: mínimo 80 puntos sobre 100 y ausencia de errores críticos. Se consideran errores críticos: desconocer el recorrido principal o los
+  terminales, orientar al usuario hacia un destino equivocado, indicar una maniobra no autorizada, omitir un punto de control obligatorio o confundir el
+  sentido de circulación. Si se presenta un error crítico, el resultado será No aprobado, independientemente del puntaje.</p>
+  <h4>2. REGISTRO DE PUNTOS DE REFERENCIA DE LA RUTA EVALUADA</h4>
+  <table class="t"><tr><th>N.º</th><th>Lugar / referencia / establecimiento</th><th>Tipo</th><th>Barrio / sector</th><th>Sentido</th><th>¿Cómo orientar al usuario / dónde descender?</th></tr>
+    ${puntos.length ? puntos.map((p, i) => `<tr><td>${i + 1}</td><td>${esc(p.lugar || '')}</td><td>${esc(EVR_LUGAR[p.tipo] || '')}</td><td>${esc(p.sector || '')}</td>
+      <td>${esc(EVR_SENTIDO[p.sentido] || '')}</td><td>${esc(p.orientar || '')}</td></tr>`).join('')
+    : '<tr><td colspan="6" class="c">No se registraron puntos de referencia.</td></tr>'}</table>
+  <p>Observaciones del evaluador: ${esc(r.puntos_obs || '')}</p>
+  <h4>3. EVALUACIÓN DE ORIENTACIÓN AL USUARIO – 50 PUNTOS</h4>
+  <table class="t"><tr><th>Caso</th><th>Pregunta que formula el evaluador (usuario)</th><th>Respuesta esperada (guía para calificar)</th><th>Respuesta dada por la persona evaluada</th><th>Puntaje</th></tr>
+    ${casos.map((c, i) => `<tr><td class="c">${i + 1}</td><td>${esc(EVR_CASOS[i].p[0])}<b>${esc(c.destino || '________')}</b>${esc(EVR_CASOS[i].p[1])}</td>
+      <td>${esc(EVR_CASOS[i].g)}</td><td>${esc(c.respuesta || '')}</td><td class="c">${c.puntaje ?? '__'} / 10</td></tr>`).join('')}</table>
+  <p>Puntaje obtenido en el punto 3: <b>${r.pts_orientacion ?? '__'}</b> / 50</p>
+  <h4>4. EVALUACIÓN DEL CONOCIMIENTO DE LA RUTA – 50 PUNTOS</h4>
+  <table class="t"><tr><th>N.º</th><th>Criterio de evaluación</th><th>Respuesta esperada / evidencia</th><th>Máx.</th><th>Obtenido</th></tr>
+    ${EVR_CRITERIOS.map((c, i) => `<tr><td class="c">${i + 1}</td><td>${esc(c.t)}</td><td>${esc(c.e)}</td><td class="c">${c.max}</td><td class="c">${crit[i].obtenido ?? ''}</td></tr>`).join('')}</table>
+  <p>Puntaje obtenido en el punto 4: <b>${r.pts_conocimiento ?? '__'}</b> / 50</p>
+  <h4>5. CONSOLIDACIÓN DEL RESULTADO</h4>
+  <table class="t ancho"><tr><th>Componente</th><th>Puntaje máximo</th><th>Puntaje obtenido</th></tr>
+    <tr><td>Orientación al usuario (punto 3)</td><td class="c">50</td><td class="c">${r.pts_orientacion ?? '__'} / 50</td></tr>
+    <tr><td>Conocimiento de la ruta (punto 4)</td><td class="c">50</td><td class="c">${r.pts_conocimiento ?? '__'} / 50</td></tr>
+    <tr><td><b>TOTAL</b></td><td class="c">100</td><td class="c"><b>${r.total ?? '__'} / 100</b></td></tr></table>
+  <p>Resultado: ${x(r.resultado === 'APROBADO')} Aprobado (80 a 100 puntos y sin errores críticos) &nbsp; ${x(r.resultado === 'NO_APROBADO')} No aprobado (menos de 80 puntos o presenta error crítico)</p>
+  <p>¿Se presentó error crítico? ${x(r.error_critico === false)} No &nbsp; ${x(r.error_critico === true)} Sí. Descripción:
+    ${(r.errores || []).map((k) => esc(EVR_ERRORES[k] || k)).join('; ')}${(r.errores || []).length && r.error_desc ? '. ' : ''}${esc(r.error_desc || '')}</p>
+  <p>Observaciones / aspectos por reforzar: ${esc(r.observaciones || '')}</p>
+  <h4>6. FIRMAS Y CONSTANCIA</h4>
+  <table class="t firmas"><tr><th>Persona evaluada</th><th>Evaluador – Planeación de Rutas</th><th>Gerencia General (si aplica)</th></tr><tr>
+    ${firma('', r.firma_evaluado, r.nombre, fCorta(r.cerrada_en))}
+    ${firma('', r.firma_evaluador, r.evaluador_nombre, fCorta(r.cerrada_en))}
+    ${r.firma_gerencia ? firma('', r.firma_gerencia, r.gerencia_nombre, fCorta(r.gerencia_firmo_en)) : `<td><div class="fi"></div>${r.pide_gerencia ? 'Pendiente' : 'No aplica'}</td>`}</tr></table>
+  <p>La firma deja constancia de la realización de la evaluación y de la retroalimentación recibida. Los resultados permiten identificar el nivel de
+  conocimiento de la ruta y las necesidades de refuerzo o capacitación, cuando corresponda.</p>
+  <div class="pie">AUTOBUSES EL POBLADO LAURELES S.A. | Documento del Sistema Integrado de Gestión<br>
+    Evaluación # ${r.id}${r.cerrada_en ? ` · cerrada el ${esc(evrHora(r.cerrada_en))} por ${esc(r.cerrada_por || '')}` : ''}${
+  r.estado === 'ANULADA' ? ` · ANULADA el ${esc(evrHora(r.anulada_en))}: ${esc(r.anulada_motivo || '')}` : ''} · generado desde el ERP el ${esc(evrHora(new Date().toISOString()))}</div>
+  <script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>`;
+}
+const EVR_FORMATO_CSS = `
+  @page { size: letter; margin: 1.2cm 1.4cm; }
+  body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 9.5pt; line-height: 1.35; position: relative; }
+  p { text-align: justify; margin: 5px 0; }
+  h4 { font-size: 10pt; margin: 12px 0 5px; }
+  .enc { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+  .enc td { border: 1px solid #000; padding: 6px 8px; vertical-align: middle; }
+  .enc .logo { width: 130px; text-align: center; } .enc .logo img { height: 46px; }
+  .enc .tit { text-align: center; font-weight: 700; font-size: 11.5pt; }
+  .enc .cod { width: 130px; font-weight: 700; font-size: 9pt; }
+  .t { width: 100%; border-collapse: collapse; margin: 4px 0; page-break-inside: auto; }
+  .t tr { page-break-inside: avoid; }
+  .t th, .t td { border: 1px solid #000; padding: 3px 5px; vertical-align: top; text-align: left; }
+  .t th { background: #d9d9d9; font-weight: 700; }
+  .t .c { text-align: center; }
+  .t.ancho { width: 80%; }
+  .firmas td { width: 33%; } .fi { height: 70px; display: flex; align-items: flex-end; }
+  .fi img { max-height: 68px; max-width: 100%; }
+  .pie { margin-top: 12px; font-size: 7.5pt; color: #444; text-align: center; border-top: 1px solid #bbb; padding-top: 4px; }
+  .anul { position: fixed; top: 40%; left: 0; right: 0; text-align: center; font-size: 72pt; color: rgba(185,28,28,.18); transform: rotate(-25deg); font-weight: 700; }
+`;
+
+// ---------------- ⬇️ Excel ----------------
+async function evrExportar(btn) {
+  const rows = evrFiltradas(true);
+  if (!rows.length) { toast('No hay evaluaciones para exportar en esta vista.', 'err'); return; }
+  const prev = btn.textContent; btn.disabled = true; btn.textContent = '⏳';
+  try {
+    const XLSX = await import('https://esm.sh/xlsx@0.18.5');
+    const cab = ['#', 'Estado', 'Fecha', 'Cédula', 'Persona evaluada', 'Cargo', '¿En el personal?', 'Ruta', 'Variante', 'Sentido', 'Tipo', 'Sede / punto',
+      'Evaluador', 'Modalidad'];
+    for (let i = 1; i <= 5; i++) cab.push(`Caso ${i}: destino`, `Caso ${i}: puntaje`);
+    cab.push('Orientación al usuario (/50)');
+    EVR_CRITERIOS.forEach((c, i) => cab.push(`Criterio ${i + 1} (/${c.max})`));
+    cab.push('Conocimiento de la ruta (/50)', 'Total (/100)', 'Error crítico', 'Cuál', 'Descripción', 'Resultado', 'Observaciones / por reforzar',
+      'Puntos de referencia', 'Gerencia', 'Cerrada', 'Cerrada por', 'Anulada: motivo', 'Programada por', 'Nota al programar');
+    const aoa = [cab, ...rows.map((r) => {
+      const f = [r.id, { PROGRAMADA: 'Por aplicar', EN_CURSO: 'En curso', CERRADA: 'Cerrada', ANULADA: 'Anulada' }[r.estado] || r.estado,
+        celdaFechaXlsx(r.fecha), r.cedula, r.nombre, EVR_CARGO[r.cargo] || r.cargo, r.en_personal ? 'Sí' : 'No', r.ruta,
+        r.variante === 'OTRA' ? `Otra: ${r.variante_otra || ''}` : (EVR_VARIANTE[r.variante] || ''), EVR_SENTIDO[r.sentido] || '', EVR_TIPO[r.tipo] || '',
+        r.sede || '', r.evaluador_nombre || '', (r.modalidades || []).map((k) => EVR_MODALIDAD[k] || k).join(', ')];
+      for (let i = 0; i < 5; i++) { const c = (r.casos || [])[i] || {}; f.push(c.destino || '', c.puntaje ?? ''); }
+      f.push(r.pts_orientacion ?? '');
+      for (let i = 0; i < 6; i++) f.push(((r.criterios || [])[i] || {}).obtenido ?? '');
+      f.push(r.pts_conocimiento ?? '', r.total ?? '', r.error_critico === true ? 'Sí' : r.error_critico === false ? 'No' : '',
+        (r.errores || []).map((k) => EVR_ERRORES[k] || k).join('; '), r.error_desc || '',
+        r.resultado === 'APROBADO' ? 'Aprobado' : r.resultado === 'NO_APROBADO' ? 'No aprobado' : '', r.observaciones || '', (r.puntos || []).length,
+        r.pide_gerencia ? (r.gerencia_firmo_en ? 'Firmó' : 'Pendiente') : 'No aplica', r.cerrada_en ? evrHora(r.cerrada_en) : '', r.cerrada_por || '',
+        r.anulada_motivo || '', r.creado_por || '', r.nota_programa || '');
+      return f;
+    })];
+    const pts = [['# evaluación', 'Persona evaluada', 'Ruta', 'N.º', 'Lugar / referencia', 'Tipo', 'Barrio / sector', 'Sentido', 'Cómo orientar / dónde descender']];
+    rows.forEach((r) => (r.puntos || []).forEach((p, i) => pts.push([r.id, r.nombre, r.ruta, i + 1, p.lugar || '', EVR_LUGAR[p.tipo] || '', p.sector || '',
+      EVR_SENTIDO[p.sentido] || '', p.orientar || ''])));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Evaluaciones');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pts), 'Puntos de referencia');
+    XLSX.writeFile(wb, `evaluacion_rutas_${evrHoy()}.xlsx`);
+  } catch (ex) { toast('No se pudo exportar: ' + (ex.message || ex), 'err'); } finally { btn.disabled = false; btn.textContent = prev; }
+}
+
+// ---------------- 📖 información vigente de las rutas ----------------
+async function evrVerFichas() {
+  _evr.vista = 'fichas'; _evr.fRuta = null; _evr.fD = null;
+  const body = evrCabecera('Lo que Planeación de Rutas tiene como vigente de cada ruta · con esto se califica', '', false, '← Evaluaciones');
+  body.innerHTML = '<div class="loading">Cargando…</div>';
+  try {
+    const { data, error } = await sb.from('evr_fichas').select('*').limit(1000);
+    if (error) throw error;
+    _evr.fichas = {};
+    (data || []).forEach((f) => { _evr.fichas[String(f.ruta_id)] = f; });
+  } catch (ex) { body.innerHTML = `<div class="cump-empty">No se pudo cargar: ${esc(ex.message || ex)}</div>`; return; }
+  body.innerHTML = `<div class="ap-ayuda" style="margin:0 0 10px">Por cada ruta: terminales, recorrido, puntos de control, paraderos, particularidades y los lugares que
+    los usuarios preguntan. Al aplicar una evaluación, quien evalúa ve esto al lado de cada pregunta y escoge los destinos de los 5 casos entre los lugares.</div>
+    <div class="vaa-filtros"><input type="search" data-evr-fq placeholder="🔎 Buscar ruta" value="${esc(_evr.fq)}" aria-label="Buscar ruta"></div>
+    <div data-evr-fichas></div>`;
+  evrPintarFichas();
+}
+
+function evrPintarFichas() {
+  const box = evrVista().querySelector('[data-evr-fichas]'); if (!box) return;
+  const q = evrNorm(_evr.fq);
+  const rutas = ((EVR_CTX && EVR_CTX.rutas) || []).filter((r) => !q || evrNorm(r.nombre).includes(q));
+  if (!rutas.length) { box.innerHTML = '<div class="cump-empty">No hay rutas con ese nombre.</div>'; return; }
+  const total = EVR_FICHA_CAMPOS.length;
+  box.innerHTML = `<div class="pst-tabla-wrap vaa-tabla-wrap"><table class="pst-tabla vaa-tabla evr-tabla evr-fichas-t">
+    <thead><tr><th>Ruta</th><th>Información vigente</th><th>Lugares</th><th>Actualizada</th></tr></thead><tbody>${rutas.map((r) => {
+    const f = _evr.fichas[String(r.id)];
+    const n = f ? EVR_FICHA_CAMPOS.filter(([k]) => String(f[k] || '').trim()).length : 0;
+    const nl = f ? (f.lugares || []).length : 0;
+    return `<tr class="pst-clic" data-evr-fr="${r.id}" tabindex="0" title="Abrir la información de la ruta">
+      <td><b>${esc(r.nombre)}</b></td>
+      <td><span class="evr-prog-bar" aria-hidden="true"><i style="width:${Math.round(n * 100 / total)}%"></i></span>
+        ${n === total ? '<span class="chip chip-green">completa</span>' : n ? `<span class="pst-nota">${n} de ${total}</span>` : '<span class="chip chip-gray">sin cargar</span>'}</td>
+      <td>${nl || '—'}</td>
+      <td>${f ? `${esc(evrHora(f.actualizado_en))}<div class="pst-nota">${esc(f.actualizado_por || '')}</div>` : '—'}</td></tr>`;
+  }).join('')}</tbody></table></div>`;
+  box.querySelectorAll('[data-evr-fr]').forEach((f) => f.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); evrFicha(Number(f.dataset.evrFr)); }
+  }));
+}
+
+async function evrFicha(rutaId) {
+  if (_evr.vista === 'eval' && !evrSalir()) return;
+  const ruta = evrRuta(rutaId);
+  const body = evrCabecera('Información vigente de la ruta · la usa quien evalúa para calificar',
+    '<button type="button" class="btn" data-evr-a-lista>📋 Evaluaciones</button>', false, '← Todas las rutas');
+  body.innerHTML = '<div class="loading">Cargando…</div>';
+  const f = await evrCargarFicha(rutaId);
+  _evr.vista = 'ficha'; _evr.fRuta = rutaId; _evr.sucio = false;
+  _evr.fD = Object.fromEntries(EVR_FICHA_CAMPOS.map(([k]) => [k, (f && f[k]) || '']));
+  _evr.fD.lugares = ((f && f.lugares) || []).map((l) => ({ lugar: '', tipo: '', sector: '', sentido: '', orientar: '', ...l }));
+  body.innerHTML = `<div class="evr-cab"><div class="evr-cab-t"><b>📖 ${esc((ruta && ruta.nombre) || ('Ruta ' + rutaId))}</b></div>
+      <div class="pst-nota">${f ? `Actualizada el ${esc(evrHora(f.actualizado_en))} por ${esc(f.actualizado_por || '')}` : 'Todavía no tiene información cargada.'}</div></div>
+    <section class="evr-sec"><h3>Recorrido y puntos de la ruta</h3>
+      <div class="evr-ficha-g">${EVR_FICHA_CAMPOS.map(([k, t, ayuda, renglones]) =>
+    `<label class="evr-l">${esc(t)}<textarea data-ff="${k}" rows="${renglones}" placeholder="${esc(ayuda)}">${esc(_evr.fD[k])}</textarea></label>`).join('')}</div></section>
+    <section class="evr-sec"><h3>Lugares de referencia <small data-evr-lug-n></small></h3>
+      <p class="evr-inst">Los sitios por los que pregunta el usuario (salud, educación, comercio, entidades…), con el sentido y cómo orientarlo. Son los destinos
+      que se escogen en los 5 casos del punto 3: al escoger uno, quien evalúa ve la respuesta correcta.</p>
+      <div class="evr-pts" data-evr-lug></div>
+      <div class="evr-pie-b"><button type="button" class="btn btn-sm" data-evr-lug-mas>➕ Agregar lugar</button>
+        <button type="button" class="btn btn-sm" data-evr-pegar>📋 Pegar desde Excel</button></div>
+      <div class="evr-pegar" data-evr-pegar-box hidden>
+        <label class="evr-l">Copia en Excel las columnas en este orden y pégalas aquí: <b>Lugar · Tipo · Barrio/sector · Sentido · Cómo orientar</b>
+        <textarea rows="5" placeholder="Hospital General&#9;Salud&#9;Centro&#9;Ida&#9;Bajar en el paradero de la 45"></textarea></label>
+        <button type="button" class="btn btn-sm" data-evr-pegar-ok>Agregar estas filas</button></div></section>
+    <div class="evr-pie"><div class="evr-pie-b"><button type="button" class="btn btn-primary" data-evr-ficha-guardar>💾 Guardar la información de la ruta</button></div></div>`;
+  evrPintarLugares();
+}
+
+function evrPintarLugares(foco) {
+  const box = evrVista().querySelector('[data-evr-lug]'); if (!box) return;
+  const L = _evr.fD.lugares;
+  const opt = (map, v) => '<option value="">—</option>' + Object.entries(map).map(([k, t]) => `<option value="${k}"${v === k ? ' selected' : ''}>${esc(t)}</option>`).join('');
+  box.innerHTML = L.length ? L.map((l, i) => `<div class="evr-pt" data-lg="${i}"><span class="evr-pt-n">${i + 1}</span>
+      <label class="evr-pt-lug">Lugar / referencia<input data-lf="lugar" maxlength="150" value="${esc(l.lugar)}"></label>
+      <label>Tipo<select data-lf="tipo">${opt(EVR_LUGAR, l.tipo)}</select></label>
+      <label>Barrio / sector<input data-lf="sector" maxlength="120" value="${esc(l.sector)}"></label>
+      <label>Sentido<select data-lf="sentido">${opt(EVR_SENTIDO, l.sentido)}</select></label>
+      <label class="evr-pt-or">Cómo orientar al usuario / dónde descender<input data-lf="orientar" maxlength="400" value="${esc(l.orientar)}"></label>
+      <button type="button" class="icon-btn evr-x" data-evr-lug-x="${i}" aria-label="Quitar el lugar ${i + 1}" title="Quitar">✕</button></div>`).join('')
+    : '<div class="pst-nota">Todavía no hay lugares.</div>';
+  const n = evrVista().querySelector('[data-evr-lug-n]'); if (n) n.textContent = `(${L.length})`;
+  if (foco) box.querySelector(`[data-lg="${L.length - 1}"] [data-lf="lugar"]`)?.focus();
+}
+
+function evrPegarLugares() {
+  const ta = evrVista().querySelector('[data-evr-pegar-box] textarea');
+  const tipo = (s) => { const n = evrNorm(s); return Object.keys(EVR_LUGAR).find((k) => n && evrNorm(EVR_LUGAR[k]).startsWith(n.slice(0, 4))) || ''; };
+  const sentido = (s) => { const n = evrNorm(s); return n.startsWith('ida') ? 'IDA' : n.startsWith('reg') ? 'REGRESO' : n.startsWith('amb') ? 'AMBOS' : ''; };
+  const filas = String(ta.value || '').split(/\r?\n/).map((l) => l.split('\t').map((x) => x.trim())).filter((c) => c[0]);
+  if (!filas.length) { toast('No hay filas para agregar: copia desde Excel y pega aquí.', 'err'); return; }
+  const antes = _evr.fD.lugares.length;
+  filas.forEach((c) => _evr.fD.lugares.push({ lugar: c[0].slice(0, 150), tipo: tipo(c[1]), sector: (c[2] || '').slice(0, 120), sentido: sentido(c[3]), orientar: (c[4] || '').slice(0, 400) }));
+  ta.value = ''; ta.closest('[data-evr-pegar-box]').hidden = true;
+  _evr.sucio = true;
+  evrPintarLugares();
+  toast(`Se agregaron ${_evr.fD.lugares.length - antes} lugar(es). Revisa y guarda.`, 'ok');
+}
+
+async function evrFichaGuardar(btn) {
+  if (_evr.fD.lugares.length > 80) { toast('Son demasiados lugares para una ruta (máximo 80).', 'err'); return; }
+  const prev = btn.textContent; btn.disabled = true; btn.textContent = '⏳ Guardando…';
+  try {
+    const { data, error } = await sb.rpc('evr_ficha_guardar', { p_ruta_id: _evr.fRuta, p_datos: _evr.fD });
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo guardar.');
+    _evr.sucio = false;
+    toast(`Información de la ruta guardada (${data.lugares} lugar(es)).`, 'ok');
+    await evrFicha(_evr.fRuta);
+  } catch (ex) { toast('No se pudo guardar: ' + (ex.message || ex), 'err'); } finally { btn.disabled = false; btn.textContent = prev; }
+}
+
+// ---------------- 👥 quién evalúa (solo administración) ----------------
+function evrVerQuien() {
+  _evr.vista = 'quien';
+  const body = evrCabecera('Administración siempre puede evaluar · aquí se designa a los jefes de ruta', '', false, '← Evaluaciones');
+  if (!EVR_CTX.admin) { body.innerHTML = '<div class="cump-empty">Solo administración designa quién evalúa.</div>'; return; }
+  const des = EVR_CTX.evaluadores || [];
+  body.innerHTML = `<div class="ap-ayuda" style="margin:0 0 10px">El formato dice que la evaluación la aplica el Coordinador de Planeación de Rutas o la persona
+    que la compañía designe. Las personas designadas programan, aplican y firman evaluaciones y mantienen la información de las rutas; no ven nada más
+    por esto. Cuando se publique, les aparece en el menú «🎓 Evaluación de rutas».</div>
+    <div class="evr-quien">
+      <section class="evr-sec"><h3>Designadas (${des.length})</h3>${des.length ? `<ul class="evr-cand">${des.map((x) => `<li><span><b>${esc(x.nombre || '')}</b>
+      <span class="pst-nota">${esc(EVR_ROL[x.rol] || x.rol || '')} · desde ${esc(evrHora(x.designado_en))}</span>${x.activo === false ? ' <span class="chip chip-red">cuenta inactiva</span>' : ''}</span>
+      <button type="button" class="btn btn-sm" data-evr-quitar="${esc(x.id)}">Quitar</button></li>`).join('')}</ul>`
+    : '<div class="pst-nota">Nadie todavía. Busca abajo a los jefes de ruta y desígnalos.</div>'}</section>
+      <section class="evr-sec"><h3>Designar a alguien</h3>
+        <input type="search" class="evr-buscar" data-evr-cq placeholder="🔎 Nombre o tipo de cuenta (ej.: monitor)" value="${esc(_evr.cq)}" aria-label="Buscar cuenta">
+        <div data-evr-cand></div></section></div>`;
+  evrPintarCandidatos();
+}
+
+function evrPintarCandidatos() {
+  const box = evrVista().querySelector('[data-evr-cand]'); if (!box) return;
+  const ya = new Set((EVR_CTX.evaluadores || []).map((x) => x.id));
+  const q = evrNorm(_evr.cq);
+  const lista = (EVR_CTX.candidatos || []).filter((x) => !ya.has(x.id) && x.rol !== 'admin'
+    && (!q || evrNorm(x.nombre).includes(q) || evrNorm(EVR_ROL[x.rol] || x.rol).includes(q)));
+  const ver = lista.slice(0, 40);
+  box.innerHTML = ver.length ? `<ul class="evr-cand">${ver.map((x) => `<li><span><b>${esc(x.nombre || '')}</b> <span class="pst-nota">${esc(EVR_ROL[x.rol] || x.rol || '')}</span></span>
+      <button type="button" class="btn btn-sm" data-evr-designar="${esc(x.id)}">Designar</button></li>`).join('')}</ul>${lista.length > ver.length ? `<div class="pst-nota">Y ${lista.length - ver.length} más: escribe para buscar.</div>` : ''}`
+    : '<div class="pst-nota">No hay cuentas con ese nombre. Si la persona no tiene cuenta, créala primero en ⚙️ Administración → 👤 Usuarios.</div>';
+}
+
+async function evrDesignar(id, poner, btn) {
+  btn.disabled = true;
+  try {
+    const { data, error } = await sb.rpc('evr_evaluador_poner', { p_perfil: id, p_poner: poner });
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo.');
+    await refrescarEvalRutas(true);
+    toast(poner ? 'Designada para evaluar rutas.' : 'Ya no evalúa rutas.', 'ok');
+    evrVerQuien();
+  } catch (ex) { toast('No se pudo: ' + (ex.message || ex), 'err'); btn.disabled = false; }
+}
 
 init();
