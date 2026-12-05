@@ -40221,12 +40221,25 @@ function evrGerencia() {
 }
 
 // ---------------- 🖨️ el formato para imprimir o guardar como PDF ----------------
+// El logo del formato del SIG (el mismo del PDF), embebido: en la ventana de imprimir una ruta relativa no resolvería
+let _evrLogo = '';
+async function evrLogoDataUri() {
+  if (_evrLogo) return _evrLogo;
+  try {
+    const r = await fetch('icons/logo-sig.png');
+    if (!r.ok) throw new Error(String(r.status));
+    const b = await r.blob();
+    _evrLogo = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(b); });
+    return _evrLogo;
+  } catch { return new URL('icons/logo-sig.png', location.href).href; }
+}
+
 async function evrImprimir(id) {
   const w = window.open('', '_blank');
   if (!w) { toast('Permite las ventanas emergentes para imprimir la evaluación.', 'err'); return; }
   w.document.write('<p style="font-family:sans-serif">Armando el formato…</p>');
   try {
-    const [a, logo] = await Promise.all([sb.from('evr_evaluaciones').select('*').eq('id', id).single(), certLogoDataUri()]);
+    const [a, logo] = await Promise.all([sb.from('evr_evaluaciones').select('*').eq('id', id).single(), evrLogoDataUri()]);
     if (a.error) throw a.error;
     w.document.open(); w.document.write(evrFormatoHtml(a.data, logo)); w.document.close();
   } catch (ex) {
@@ -40234,93 +40247,190 @@ async function evrImprimir(id) {
   }
 }
 
+// El formato tal cual el PDF del SIG: encabezado y pie en cada hoja, las 12 filas de puntos con sus casillas, las
+// instrucciones de cada sección, las firmas con nombre/firma/fecha y el control de cambios. Lo diligenciado va
+// sobre las rayas; lo que no se llenó queda con la raya en blanco, como en el papel.
 function evrFormatoHtml(r, logo) {
   const x = (on) => (on ? '☒' : '☐');
-  const marcas = (map, val, extra) => Object.entries(map).map(([k, t]) => `${x(val === k)} ${esc(t)}${extra && k === 'OTRA' ? ': ' + esc(extra) : ''}`).join(' &nbsp; ');
-  const fCorta = (ts) => (ts ? evrF(new Date(ts).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })) : '____ / ____ / ______');
+  const RAYA = '________________________________';
+  const val = (v, raya = RAYA) => (String(v ?? '').trim() ? `<span class="dil">${esc(v)}</span>` : raya);
+  const marcas = (lista, v) => lista.map(([k, t]) => `${x(v === k)} ${esc(t)}`).join(' &nbsp;');
+  const f3 = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? `<span class="dil">${m[3]} / ${m[2]} / ${m[1]}</span>` : '____ / ____ / ______'; };
+  const fTs = (ts) => f3(ts ? new Date(ts).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' }) : '');
+  const renglones = (texto, n) => (String(texto ?? '').trim() ? `<div class="dil-b">${esc(texto).replace(/\n/g, '<br>')}</div>`
+    : '<div class="rr"></div>'.repeat(n));
   const casos = Array.from({ length: 5 }, (_, i) => (r.casos || [])[i] || {});
   const crit = Array.from({ length: 6 }, (_, i) => (r.criterios || [])[i] || {});
-  const puntos = r.puntos || [];
-  const enc = `<table class="enc"><tr><td class="logo">${logo ? `<img src="${logo}" alt="">` : ''}</td>
-    <td class="tit">EVALUACIÓN DE CONOCIMIENTO DE RUTAS</td>
-    <td class="cod">Código: ${esc(EVR_DOC.codigo)}<br>Versión: ${esc(EVR_DOC.version)}<br>Fecha: ${esc(EVR_DOC.fecha)}</td></tr></table>`;
-  const firma = (titulo, img, nombre, fecha) => `<td><b>${titulo}</b><div class="fi">${img ? `<img src="${esc(img)}" alt="Firma">` : ''}</div>
-    Nombre: ${esc(nombre || '')}<br>Fecha: ${esc(fecha)}</td>`;
+  const puntos = Array.from({ length: 12 }, (_, i) => (r.puntos || [])[i] || {});
+  const pts = (v, max) => (v === null || v === undefined || v === '' ? `____ / ${max}` : `<span class="dil">${v}</span> / ${max}`);
+  const totalLleno = r.estado === 'CERRADA' || r.estado === 'ANULADA';
+  const sub = (v, max) => (totalLleno && v !== null && v !== undefined ? `<span class="dil">&nbsp;${v}&nbsp;</span> / ${max}` : `______ / ${max}`);
+  const firma = (nombre, img, fecha, noAplica) => `<td>
+      <div>Nombre:</div><div class="ln">${noAplica ? '<span class="dil">No aplica</span>' : esc(nombre || '')}</div>
+      <div>Firma:</div><div class="ln fi">${img ? `<img src="${esc(img)}" alt="Firma">` : ''}</div>
+      <div>Fecha: ${fecha}</div></td>`;
+  const errores = (r.errores || []).map((k) => EVR_ERRORES[k] || k).join('; ');
+  const descErr = [errores, r.error_desc].filter((s) => String(s || '').trim()).join('. ');
+  const enc = `<table class="enc"><tr><td class="logo">${logo ? `<img src="${logo}" alt="Autobuses El Poblado Laureles S.A.">` : ''}</td>
+      <td class="tit">EVALUACIÓN DE CONOCIMIENTO DE RUTAS</td>
+      <td class="cod">Código: ${esc(EVR_DOC.codigo)}<br>Versión: ${esc(EVR_DOC.version)}<br>Fecha: ${esc(EVR_DOC.fecha)}</td></tr></table>`;
+  const cuerpo = `
+  <h4 class="h-id">IDENTIFICACIÓN</h4>
+  <table class="t id"><colgroup><col style="width:13.6%"><col style="width:40.2%"><col style="width:13.4%"><col style="width:32.8%"></colgroup>
+    <tr><th>Dato</th><th>Información</th><th>Dato</th><th>Información</th></tr>
+    <tr><td>Nombre completo</td><td>${val(r.nombre, '')}</td><td>Cédula</td><td>${val(r.cedula, '')}</td></tr>
+    <tr><td>Cargo evaluado</td><td>${marcas([['CONDUCTOR', 'Conductor'], ['GESTOR', 'Gestor de Servicio'], ['DESPACHADOR', 'Despachador']], r.cargo)}</td>
+      <td>Fecha</td><td>${f3(r.fecha)}</td></tr>
+    <tr><td>Ruta evaluada (nombre o número)</td><td>${val(r.ruta)}</td><td>Variante</td>
+      <td>${x(r.variante === 'PRINCIPAL')} Principal &nbsp;${x(r.variante === 'ALTERNA')} Alterna &nbsp;${x(r.variante === 'OTRA')} Otra: ${r.variante === 'OTRA' ? val(r.variante_otra, '______') : '______'}</td></tr>
+    <tr><td>Sentido evaluado</td><td>${marcas([['IDA', 'Ida'], ['REGRESO', 'Regreso'], ['AMBOS', 'Ambos']], r.sentido)}</td>
+      <td>Tipo de evaluación</td><td>${marcas([['INGRESO', 'Ingreso'], ['REINDUCCION', 'Reinducción'], ['CAMBIO_RUTA', 'Cambio de ruta'], ['SEGUIMIENTO', 'Seguimiento']], r.tipo)}</td></tr>
+    <tr><td>Sede / punto</td><td>${val(r.sede)}</td><td>Evaluador</td><td>${val(r.evaluador_nombre, '________________________')}</td></tr></table>
+
+  <h4>1. FINALIDAD Y CONDICIONES DE APLICACIÓN</h4>
+  <p class="p0">Evidenciar que la persona evaluada reconoce el recorrido de la ruta, sus sentidos de circulación, terminales, puntos de despacho y control,
+  paraderos, puntos críticos y referencias de orientación necesarias para prestar el servicio e informar correctamente al usuario.</p>
+  <p>La evaluación será aplicada por el Coordinador de Planeación de Rutas o por la persona que la compañía designe formalmente.</p>
+  <p>Modalidad de evaluación: &nbsp;${Object.entries(EVR_MODALIDAD).map(([k, t]) => `${x((r.modalidades || []).includes(k))} ${esc(t)}`).join(' &nbsp; ')}</p>
+  <p>Criterio de aprobación: mínimo 80 puntos sobre 100 y ausencia de errores críticos. Se consideran errores críticos: desconocer el recorrido principal o
+  los terminales, orientar al usuario hacia un destino equivocado, indicar una maniobra no autorizada, omitir un punto de control obligatorio o confundir el
+  sentido de circulación. Si se presenta un error crítico, el resultado será No aprobado, independientemente del puntaje.</p>
+
+  <h4>2. REGISTRO DE PUNTOS DE REFERENCIA DE LA RUTA EVALUADA</h4>
+  <p class="p0">Instrucción: registre hasta doce (12) lugares o referencias relevantes del recorrido. La persona evaluada debe indicar el sector, el sentido en
+  que se encuentra y cómo orientar al usuario. Use únicamente información vigente de la ruta evaluada.</p>
+  <table class="t pts"><colgroup><col style="width:6%"><col style="width:26%"><col style="width:17%"><col style="width:11.5%"><col style="width:11.5%"><col style="width:28%"></colgroup>
+    <thead><tr><th>N.º</th><th>Lugar / referencia / establecimiento</th><th>Tipo</th><th>Barrio / sector</th><th>Sentido</th><th>¿Cómo orientar al usuario / dónde descender?</th></tr></thead>
+    <tbody>${puntos.map((p, i) => `<tr><td>${i + 1}</td><td>${esc(p.lugar || '')}</td>
+      <td class="tipo">${Object.entries(EVR_LUGAR).map(([k, t]) => `<div><span>${esc(t)}</span><span>${x(p.tipo === k)}</span></div>`).join('')}</td>
+      <td>${esc(p.sector || '')}</td>
+      <td class="sent"><div>${x(p.sentido === 'IDA')}Ida</div><div>${x(p.sentido === 'REGRESO')}Regreso</div></td>
+      <td>${esc(p.orientar || '')}</td></tr>`).join('')}</tbody></table>
+  <p class="obs">Observaciones del evaluador:</p>
+  ${String(r.puntos_obs || '').trim() ? `<div class="dil-b ancho80">${esc(r.puntos_obs)}</div>` : '<div class="rr ancho80"></div>'}
+
+  <h4>3. EVALUACIÓN DE ORIENTACIÓN AL USUARIO – 50 PUNTOS</h4>
+  <p class="p0">Instrucción para quien aplica la evaluación: formule cada pregunta como si fuera un usuario que solicita orientación. Antes de aplicar el
+  formato, complete los espacios con destinos reales relacionados con la ruta evaluada. La persona evaluada responde; registre su respuesta. El evaluador
+  asigna el puntaje de 0 a 10, contrastándola con la información vigente de Planeación de Rutas. La respuesta esperada es una guía para calificar.</p>
+  <p><i>Ejemplo de aplicación: el evaluador formula la pregunta; la persona evaluada explica verbalmente cómo orientaría al usuario. El evaluador registra
+  lo que respondió y califica.</i></p>
+  <table class="t c3"><colgroup><col style="width:8%"><col style="width:23%"><col style="width:21%"><col style="width:37.5%"><col style="width:10.5%"></colgroup>
+    <thead><tr><th>Caso</th><th>Pregunta que formula el evaluador (usuario)</th><th>Respuesta esperada (guía para calificar)</th><th>Respuesta dada por la persona evaluada</th><th>Puntaje</th></tr></thead>
+    <tbody>${casos.map((c, i) => `<tr><td>${i + 1}</td>
+      <td>${esc(EVR_CASOS[i].p[0])}${String(c.destino || '').trim() ? `<span class="dil">${esc(c.destino)}</span>` : '________________'}${esc(EVR_CASOS[i].p[1])}</td>
+      <td>${esc(EVR_CASOS[i].g)}</td>
+      <td>${String(c.respuesta || '').trim() ? `<span class="dil">${esc(c.respuesta)}</span>` : '<div class="rr"></div>'.repeat(5)}</td>
+      <td class="c">${pts(c.puntaje, 10)}</td></tr>`).join('')}</tbody></table>
+  <p class="sub">Puntaje obtenido en el punto 3: ${sub(r.pts_orientacion, 50)}</p>
+
+  <h4>4. EVALUACIÓN DEL CONOCIMIENTO DE LA RUTA – 50 PUNTOS</h4>
+  <p class="p0">Instrucción: la persona evaluada deberá describir y demostrar su conocimiento sobre las características y el recorrido de la ruta. La
+  calificación se realizará contrastando sus respuestas con la información vigente de la ruta suministrada por Planeación de Rutas.</p>
+  <table class="t c4"><colgroup><col style="width:5%"><col style="width:25%"><col style="width:49%"><col style="width:9%"><col style="width:12%"></colgroup>
+    <thead><tr><th>N.º</th><th>Criterio de evaluación</th><th>Respuesta esperada / evidencia</th><th>Máx.</th><th>Obtenido</th></tr></thead>
+    <tbody>${EVR_CRITERIOS.map((c, i) => `<tr><td>${i + 1}</td><td>${esc(c.t)}</td><td>${esc(c.e)}</td><td>${c.max}</td>
+      <td class="c">${crit[i].obtenido === null || crit[i].obtenido === undefined || crit[i].obtenido === '' ? '' : `<span class="dil">${crit[i].obtenido}</span>`}</td></tr>`).join('')}</tbody></table>
+  <p class="sub">Puntaje obtenido en el punto 4: ${sub(r.pts_conocimiento, 50)}</p>
+
+  <h4>5. CONSOLIDACIÓN DEL RESULTADO</h4>
+  <table class="t c5"><colgroup><col style="width:53%"><col style="width:23%"><col style="width:24%"></colgroup>
+    <tr><th>Componente</th><th>Puntaje máximo</th><th>Puntaje obtenido</th></tr>
+    <tr><td>Orientación al usuario (punto 3)</td><td>50</td><td>${totalLleno ? `<span class="dil">${r.pts_orientacion ?? ''}</span>` : '____'} / 50</td></tr>
+    <tr><td>Conocimiento de la ruta (punto 4)</td><td>50</td><td>${totalLleno ? `<span class="dil">${r.pts_conocimiento ?? ''}</span>` : '____'} / 50</td></tr>
+    <tr><td>TOTAL</td><td>100</td><td>${totalLleno ? `<span class="dil">${r.total ?? ''}</span>` : '____'} / 100</td></tr></table>
+  <p class="res">Resultado: &nbsp;${x(r.resultado === 'APROBADO')} Aprobado (80 a 100 puntos y sin errores críticos) &nbsp; ${x(r.resultado === 'NO_APROBADO')} No aprobado (menos de 80 puntos o
+  presenta error crítico)</p>
+  <p class="p0">¿Se presentó error crítico? ${x(r.error_critico === false)} No &nbsp; ${x(r.error_critico === true)} Sí. Descripción:</p>
+  ${renglones(descErr, 1)}
+  <p class="obs2">Observaciones / aspectos por reforzar:</p>
+  ${renglones(r.observaciones, 3)}
+
+  <h4>6. FIRMAS Y CONSTANCIA</h4>
+  <table class="t firmas"><colgroup><col style="width:33.6%"><col style="width:32%"><col style="width:34.4%"></colgroup>
+    <tr><th>Persona evaluada</th><th>Evaluador – Planeación de Rutas</th><th>Gerencia General (si aplica)</th></tr>
+    <tr>${firma(r.nombre, r.firma_evaluado, r.firma_evaluado ? fTs(r.cerrada_en) : f3(''))}
+      ${firma(r.evaluador_nombre, r.firma_evaluador, r.firma_evaluador ? fTs(r.cerrada_en) : f3(''))}
+      ${firma(r.gerencia_nombre, r.firma_gerencia, r.firma_gerencia ? fTs(r.gerencia_firmo_en) : f3(''), r.estado === 'CERRADA' && !r.pide_gerencia)}</tr></table>
+  <p class="const">La firma deja constancia de la realización de la evaluación y de la retroalimentación recibida. Los resultados permiten identificar el nivel de
+  conocimiento de la ruta y las necesidades de refuerzo o capacitación, cuando corresponda.</p>
+
+  <div class="cc-b"><h4 class="h-cc">CONTROL DE CAMBIOS</h4>
+  <table class="t cc"><colgroup><col style="width:12.8%"><col style="width:21.4%"><col style="width:65.8%"></colgroup>
+    <tr><th>Versión</th><th>Fecha</th><th>Descripción del cambio</th></tr>
+    <tr><td>${esc(EVR_DOC.version || '01')}</td><td>${EVR_DOC.fecha ? esc(EVR_DOC.fecha) : '____ / ____ / ______'}</td>
+      <td>Creación / ajuste del formato para evaluar el conocimiento de rutas y la orientación al usuario.</td></tr></table></div>
+  <div class="traza">Evaluación # ${r.id} del ERP${r.cerrada_en ? ` · cerrada el ${esc(evrHora(r.cerrada_en))} por ${esc(r.cerrada_por || '')}` : ' · sin cerrar'}${
+  r.estado === 'ANULADA' ? ` · ANULADA el ${esc(evrHora(r.anulada_en))}: ${esc(r.anulada_motivo || '')}` : ''}</div>`;
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Evaluación de rutas ${r.id} · ${esc(r.cedula)}</title>
   <style>${EVR_FORMATO_CSS}</style></head><body>
   ${r.estado === 'ANULADA' ? '<div class="anul">ANULADA</div>' : ''}
-  ${enc}
-  <h4>IDENTIFICACIÓN</h4>
-  <table class="t"><tr><th>Dato</th><th>Información</th><th>Dato</th><th>Información</th></tr>
-    <tr><td>Nombre completo</td><td>${esc(r.nombre)}</td><td>Cédula</td><td>${esc(r.cedula)}</td></tr>
-    <tr><td>Cargo evaluado</td><td>${marcas({ CONDUCTOR: 'Conductor', GESTOR: 'Gestor de Servicio', DESPACHADOR: 'Despachador' }, r.cargo)}</td><td>Fecha</td><td>${esc(evrF(r.fecha))}</td></tr>
-    <tr><td>Ruta evaluada (nombre o número)</td><td>${esc(r.ruta)}</td><td>Variante</td><td>${marcas(EVR_VARIANTE, r.variante, r.variante_otra)}</td></tr>
-    <tr><td>Sentido evaluado</td><td>${marcas(EVR_SENTIDO, r.sentido)}</td><td>Tipo de evaluación</td><td>${marcas(EVR_TIPO, r.tipo)}</td></tr>
-    <tr><td>Sede / punto</td><td>${esc(r.sede || '')}</td><td>Evaluador</td><td>${esc(r.evaluador_nombre || '')}</td></tr></table>
-  <h4>1. FINALIDAD Y CONDICIONES DE APLICACIÓN</h4>
-  <p>Evidenciar que la persona evaluada reconoce el recorrido de la ruta, sus sentidos de circulación, terminales, puntos de despacho y control, paraderos,
-  puntos críticos y referencias de orientación necesarias para prestar el servicio e informar correctamente al usuario.</p>
-  <p>La evaluación será aplicada por el Coordinador de Planeación de Rutas o por la persona que la compañía designe formalmente.</p>
-  <p>Modalidad de evaluación: ${Object.entries(EVR_MODALIDAD).map(([k, t]) => `${x((r.modalidades || []).includes(k))} ${esc(t)}`).join(' &nbsp; ')}</p>
-  <p>Criterio de aprobación: mínimo 80 puntos sobre 100 y ausencia de errores críticos. Se consideran errores críticos: desconocer el recorrido principal o los
-  terminales, orientar al usuario hacia un destino equivocado, indicar una maniobra no autorizada, omitir un punto de control obligatorio o confundir el
-  sentido de circulación. Si se presenta un error crítico, el resultado será No aprobado, independientemente del puntaje.</p>
-  <h4>2. REGISTRO DE PUNTOS DE REFERENCIA DE LA RUTA EVALUADA</h4>
-  <table class="t"><tr><th>N.º</th><th>Lugar / referencia / establecimiento</th><th>Tipo</th><th>Barrio / sector</th><th>Sentido</th><th>¿Cómo orientar al usuario / dónde descender?</th></tr>
-    ${puntos.length ? puntos.map((p, i) => `<tr><td>${i + 1}</td><td>${esc(p.lugar || '')}</td><td>${esc(EVR_LUGAR[p.tipo] || '')}</td><td>${esc(p.sector || '')}</td>
-      <td>${esc(EVR_SENTIDO[p.sentido] || '')}</td><td>${esc(p.orientar || '')}</td></tr>`).join('')
-    : '<tr><td colspan="6" class="c">No se registraron puntos de referencia.</td></tr>'}</table>
-  <p>Observaciones del evaluador: ${esc(r.puntos_obs || '')}</p>
-  <h4>3. EVALUACIÓN DE ORIENTACIÓN AL USUARIO – 50 PUNTOS</h4>
-  <table class="t"><tr><th>Caso</th><th>Pregunta que formula el evaluador (usuario)</th><th>Respuesta esperada (guía para calificar)</th><th>Respuesta dada por la persona evaluada</th><th>Puntaje</th></tr>
-    ${casos.map((c, i) => `<tr><td class="c">${i + 1}</td><td>${esc(EVR_CASOS[i].p[0])}<b>${esc(c.destino || '________')}</b>${esc(EVR_CASOS[i].p[1])}</td>
-      <td>${esc(EVR_CASOS[i].g)}</td><td>${esc(c.respuesta || '')}</td><td class="c">${c.puntaje ?? '__'} / 10</td></tr>`).join('')}</table>
-  <p>Puntaje obtenido en el punto 3: <b>${r.pts_orientacion ?? '__'}</b> / 50</p>
-  <h4>4. EVALUACIÓN DEL CONOCIMIENTO DE LA RUTA – 50 PUNTOS</h4>
-  <table class="t"><tr><th>N.º</th><th>Criterio de evaluación</th><th>Respuesta esperada / evidencia</th><th>Máx.</th><th>Obtenido</th></tr>
-    ${EVR_CRITERIOS.map((c, i) => `<tr><td class="c">${i + 1}</td><td>${esc(c.t)}</td><td>${esc(c.e)}</td><td class="c">${c.max}</td><td class="c">${crit[i].obtenido ?? ''}</td></tr>`).join('')}</table>
-  <p>Puntaje obtenido en el punto 4: <b>${r.pts_conocimiento ?? '__'}</b> / 50</p>
-  <h4>5. CONSOLIDACIÓN DEL RESULTADO</h4>
-  <table class="t ancho"><tr><th>Componente</th><th>Puntaje máximo</th><th>Puntaje obtenido</th></tr>
-    <tr><td>Orientación al usuario (punto 3)</td><td class="c">50</td><td class="c">${r.pts_orientacion ?? '__'} / 50</td></tr>
-    <tr><td>Conocimiento de la ruta (punto 4)</td><td class="c">50</td><td class="c">${r.pts_conocimiento ?? '__'} / 50</td></tr>
-    <tr><td><b>TOTAL</b></td><td class="c">100</td><td class="c"><b>${r.total ?? '__'} / 100</b></td></tr></table>
-  <p>Resultado: ${x(r.resultado === 'APROBADO')} Aprobado (80 a 100 puntos y sin errores críticos) &nbsp; ${x(r.resultado === 'NO_APROBADO')} No aprobado (menos de 80 puntos o presenta error crítico)</p>
-  <p>¿Se presentó error crítico? ${x(r.error_critico === false)} No &nbsp; ${x(r.error_critico === true)} Sí. Descripción:
-    ${(r.errores || []).map((k) => esc(EVR_ERRORES[k] || k)).join('; ')}${(r.errores || []).length && r.error_desc ? '. ' : ''}${esc(r.error_desc || '')}</p>
-  <p>Observaciones / aspectos por reforzar: ${esc(r.observaciones || '')}</p>
-  <h4>6. FIRMAS Y CONSTANCIA</h4>
-  <table class="t firmas"><tr><th>Persona evaluada</th><th>Evaluador – Planeación de Rutas</th><th>Gerencia General (si aplica)</th></tr><tr>
-    ${firma('', r.firma_evaluado, r.nombre, fCorta(r.cerrada_en))}
-    ${firma('', r.firma_evaluador, r.evaluador_nombre, fCorta(r.cerrada_en))}
-    ${r.firma_gerencia ? firma('', r.firma_gerencia, r.gerencia_nombre, fCorta(r.gerencia_firmo_en)) : `<td><div class="fi"></div>${r.pide_gerencia ? 'Pendiente' : 'No aplica'}</td>`}</tr></table>
-  <p>La firma deja constancia de la realización de la evaluación y de la retroalimentación recibida. Los resultados permiten identificar el nivel de
-  conocimiento de la ruta y las necesidades de refuerzo o capacitación, cuando corresponda.</p>
-  <div class="pie">AUTOBUSES EL POBLADO LAURELES S.A. | Documento del Sistema Integrado de Gestión<br>
-    Evaluación # ${r.id}${r.cerrada_en ? ` · cerrada el ${esc(evrHora(r.cerrada_en))} por ${esc(r.cerrada_por || '')}` : ''}${
-  r.estado === 'ANULADA' ? ` · ANULADA el ${esc(evrHora(r.anulada_en))}: ${esc(r.anulada_motivo || '')}` : ''} · generado desde el ERP el ${esc(evrHora(new Date().toISOString()))}</div>
-  <script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>`;
+  <div class="pie">AUTOBUSES EL POBLADO LAURELES S.A. &nbsp;|&nbsp; Documento del Sistema Integrado de Gestión</div>
+  <div class="hoja-p"><table class="hoja">
+    <thead><tr><td>${enc}</td></tr></thead>
+    <tfoot><tr><td><div class="pie-esp"></div></td></tr></tfoot>
+    <tbody><tr><td><div class="cuerpo">${cuerpo}</div></td></tr></tbody></table></div>
+  <script>window.onload=function(){setTimeout(function(){window.print()},400)}<\/script></body></html>`;
 }
+// Medidas tomadas del PDF del formato (carta): encabezado en recuadro, Arial 11, tablas con encabezado gris
 const EVR_FORMATO_CSS = `
-  @page { size: letter; margin: 1.2cm 1.4cm; }
-  body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 9.5pt; line-height: 1.35; position: relative; }
-  p { text-align: justify; margin: 5px 0; }
-  h4 { font-size: 10pt; margin: 12px 0 5px; }
-  .enc { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
-  .enc td { border: 1px solid #000; padding: 6px 8px; vertical-align: middle; }
-  .enc .logo { width: 130px; text-align: center; } .enc .logo img { height: 46px; }
-  .enc .tit { text-align: center; font-weight: 700; font-size: 11.5pt; }
-  .enc .cod { width: 130px; font-weight: 700; font-size: 9pt; }
-  .t { width: 100%; border-collapse: collapse; margin: 4px 0; page-break-inside: auto; }
-  .t tr { page-break-inside: avoid; }
-  .t th, .t td { border: 1px solid #000; padding: 3px 5px; vertical-align: top; text-align: left; }
+  @page { size: letter; margin: 0.42in 0.55in 0.5in 0.38in; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 10.5pt; line-height: 1.28; }
+  .hoja { width: 100%; border-collapse: collapse; }
+  .hoja > thead > tr > td, .hoja > tfoot > tr > td, .hoja > tbody > tr > td { padding: 0; border: 0; }
+  .enc { width: 100%; border-collapse: collapse; margin-bottom: 14pt; }
+  .enc td { border: 1px solid #000; padding: 3pt 5pt; vertical-align: middle; height: 0.9in; }
+  .enc .logo { width: 21.5%; text-align: center; } .enc .logo img { max-height: 0.62in; max-width: 1.25in; }
+  .enc .tit { text-align: center; font-weight: 700; font-size: 10.5pt; }
+  .enc .cod { width: 20%; font-weight: 700; font-size: 10.5pt; line-height: 1.65; vertical-align: middle; }
+  .cuerpo { padding-left: 0.3in; }
+  h4 { font-size: 10.5pt; margin: 16pt 0 0; font-weight: 700; break-after: avoid; page-break-after: avoid; }
+  h4.h-id { margin-top: 10pt; }
+  p { margin: 0 0 4pt; text-align: justify; }
+  p.p0 { margin-top: 0; }
+  .t { width: 100%; border-collapse: collapse; margin: 0; }
+  .t th, .t td { border: 1px solid #000; padding: 1pt 4pt; vertical-align: middle; text-align: left; font-size: 10.5pt; }
   .t th { background: #d9d9d9; font-weight: 700; }
-  .t .c { text-align: center; }
-  .t.ancho { width: 80%; }
-  .firmas td { width: 33%; } .fi { height: 70px; display: flex; align-items: flex-end; }
-  .fi img { max-height: 68px; max-width: 100%; }
-  .pie { margin-top: 12px; font-size: 7.5pt; color: #444; text-align: center; border-top: 1px solid #bbb; padding-top: 4px; }
-  .anul { position: fixed; top: 40%; left: 0; right: 0; text-align: center; font-size: 72pt; color: rgba(185,28,28,.18); transform: rotate(-25deg); font-weight: 700; }
+  .t tr { break-inside: avoid; page-break-inside: avoid; }
+  .t thead { display: table-header-group; }
+  .c { text-align: center !important; }
+  .id td:nth-child(odd) { text-align: left; }
+  .pts td { height: 1.03in; }
+  .tipo div { display: flex; justify-content: space-between; gap: 4pt; line-height: 1.22; }
+  .sent div { white-space: nowrap; line-height: 1.3; }
+  .c3 td, .c4 td { vertical-align: middle; }
+  .c3 td:first-child, .c4 td:first-child { text-align: left; }
+  .c5 { width: 91%; margin-left: 4%; }
+  .c5 td, .c5 th { padding: 0 4pt; }
+  .sub { margin-top: 10pt; }
+  .obs { margin-top: 12pt; }
+  .obs2 { margin-top: 18pt; }
+  .rr { border-bottom: 1px solid #000; height: 15pt; }
+  .ancho80 { width: 74%; }
+  .dil { }
+  .dil-b { border-bottom: 1px solid #000; padding: 2pt 0 1pt; white-space: normal; }
+  .firmas td { vertical-align: top; padding: 1pt 4pt 2pt; }
+  .firmas th { font-weight: 700; }
+  .ln { border-bottom: 1px solid #000; min-height: 13pt; width: 82%; }
+  .fi { height: 0.5in; display: flex; align-items: flex-end; width: 92%; } .fi img { max-height: 0.48in; max-width: 100%; }
+  .h-cc { margin-top: 18pt; }
+  .cc-b { break-inside: avoid; page-break-inside: avoid; }
+  .res { margin-top: 12pt; }
+  .const { margin-top: 10pt; }
+  .cc td { vertical-align: top; }
+  .traza { margin-top: 6pt; font-size: 7pt; color: #666; }
+  .pie { text-align: center; font-size: 7.5pt; color: #6b6b6b; padding-top: 4pt; }
+  .pie-esp { height: 0.28in; }
+  .anul { position: fixed; top: 42%; left: 0; right: 0; text-align: center; font-size: 72pt; color: rgba(185,28,28,.16); transform: rotate(-25deg); font-weight: 700; z-index: 5; }
+  @media print { .pie { position: fixed; bottom: 0; left: 0; right: 0; } }
+  @media screen {
+    body { background: #e5e7eb; padding: 16px 0; display: flex; flex-direction: column; }
+    .hoja-p { background: #fff; width: 8.5in; margin: 0 auto; padding: 0.42in 0.55in 0.3in 0.38in; box-shadow: 0 2px 12px rgba(0,0,0,.18); }
+    .pie { width: 8.5in; margin: 0 auto; background: #fff; padding-bottom: 10px; }
+    .pie-esp { display: none; }
+    body > .pie { order: 2; }
+  }
 `;
 
 // ---------------- ⬇️ Excel ----------------
