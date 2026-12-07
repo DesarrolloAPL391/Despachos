@@ -5069,3 +5069,91 @@ span.ghi-rep { font-size: 11px; }
 /* 🔓 Levantar la restricción al pie de su ficha (rol coordinador, sql/233) */
 .restr-lev-pie { display: flex; justify-content: flex-end; margin: 14px 0 4px; }
 .ctu-quien { margin: 0 0 10px; line-height: 1.5; }
+
+/* 💬 Mensajes a personas (sql/234): botón con contador, ventanitas, bandeja, página de administración y formulario */
+.msj-btn { position: relative; }
+.msj-btn.con { background: rgba(255,255,255,.30); }
+.msj-n { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  background: #fff; color: var(--primary); font-size: 11px; font-weight: 800; line-height: 18px; text-align: center;
+  box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.msj-pila { position: fixed; top: calc(58px + env(safe-area-inset-top)); right: 14px; z-index: 90; display: flex; flex-direction: column;
+  gap: 10px; width: min(380px, calc(100vw - 20px)); pointer-events: none; }
+.msj-card { pointer-events: auto; background: var(--surface); border-radius: 14px; border-left: 5px solid #2563eb;
+  box-shadow: 0 12px 32px rgba(0,0,0,.22); padding: 12px 14px; animation: msj-entra .25s ease-out; }
+.msj-card.urg { border-left-color: var(--primary); background: #fff5f5; }
+.msj-card.resumen { border-left-color: #64748b; }
+@keyframes msj-entra { from { transform: translateX(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+.msj-card-top { display: flex; gap: 8px; align-items: flex-start; }
+.msj-card-top b { flex: 1; font-size: 15px; line-height: 1.3; }
+.msj-x { background: transparent; border: 0; color: var(--muted); font-size: 15px; cursor: pointer; padding: 0 2px; }
+.msj-card-txt { margin-top: 6px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; color: #1f2937; }
+.msj-card-pie { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.msj-de { font-size: 12px; color: var(--muted); }
+.msj-card-pie .btn { padding: 6px 12px; font-size: 13px; }
+.msj-panel { position: fixed; top: calc(54px + env(safe-area-inset-top)); right: 10px; z-index: 85; width: min(400px, calc(100vw - 20px));
+  max-height: min(72vh, 580px); display: flex; flex-direction: column; background: var(--surface); border-radius: 14px;
+  box-shadow: 0 18px 50px rgba(0,0,0,.25); overflow: hidden; }
+.msj-panel-top { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.msj-link { background: transparent; border: 0; color: #2563eb; font-size: 13px; cursor: pointer; padding: 2px 4px; }
+.msj-permiso { margin: 10px 14px 0; padding: 8px 10px; border: 1px dashed #93c5fd; background: #eff6ff; color: #1d4ed8;
+  border-radius: 10px; font-size: 13px; cursor: pointer; text-align: left; }
+.msj-lista { overflow-y: auto; padding: 6px; }
+.msj-fila { display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; background: transparent; border: 0;
+  border-radius: 10px; padding: 10px; cursor: pointer; color: var(--text); }
+.msj-fila:hover { background: #f8fafc; }
+.msj-fila.nueva { background: #eff6ff; }
+.msj-fila.nueva.urg { background: #fff1f2; }
+.msj-fila-tit { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.msj-fila.nueva .msj-fila-tit { font-weight: 800; }
+.msj-punto { width: 8px; height: 8px; border-radius: 50%; background: #2563eb; flex: none; }
+.msj-fila.urg .msj-punto { background: var(--primary); }
+.msj-fila-txt { font-size: 13px; color: #334155; white-space: pre-wrap; line-height: 1.4; }
+.msj-fila-pie { font-size: 11.5px; color: var(--muted); }
+.msj-vacio { padding: 24px 12px; text-align: center; color: var(--muted); font-size: 14px; }
+.msj-panel-pie { border-top: 1px solid var(--border); padding: 10px 14px; }
+.msj-panel-pie .btn { width: 100%; }
+.msj-nota { margin: -4px 0 12px; }
+.msj-envios { display: flex; flex-direction: column; gap: 10px; max-width: 900px; overflow-y: auto; flex: 1; min-height: 0; padding-bottom: 16px; }
+.msj-envio { background: var(--surface); border: 1px solid var(--border); border-left: 5px solid #2563eb; border-radius: 12px; flex: none; }
+.msj-envio.urg { border-left-color: var(--primary); }
+.msj-envio-top { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; width: 100%; text-align: left; background: transparent;
+  border: 0; padding: 12px 14px; cursor: pointer; color: var(--text); }
+.msj-envio-tit { font-weight: 700; font-size: 15px; }
+.msj-envio-cuando { font-size: 12px; color: var(--muted); text-align: right; }
+.msj-leido { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 13px; color: #334155; }
+.msj-barra { flex: 0 0 140px; height: 8px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+.msj-barra i { display: block; height: 100%; background: #2563eb; border-radius: 999px; }
+.msj-envio.completo .msj-barra i { background: var(--ok); }
+.msj-flecha { color: var(--muted); font-size: 11px; }
+.msj-envio-txt { padding: 0 14px 10px; font-size: 13.5px; color: #334155; white-space: pre-wrap; }
+.msj-personas { list-style: none; margin: 0; padding: 4px 14px 12px; border-top: 1px solid var(--border); }
+.msj-personas li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px dashed #eef0f4; font-size: 13.5px; }
+.msj-personas li.no span:last-child { color: #b45309; font-weight: 600; }
+.msj-personas li.si span:last-child { color: var(--ok); }
+.msj-nuevo-card { max-width: 640px; }
+.msj-chk { display: flex; gap: 8px; align-items: center; font-size: 13px; min-height: 38px; }
+.msj-para { margin-top: 12px; border: 1px solid var(--border); border-radius: 12px; padding: 10px; }
+.msj-para-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.msj-cuenta { font-size: 12.5px; color: var(--muted); }
+.msj-para-top input { flex: 1 1 180px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.msj-rapidos { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.msj-chip { border: 1px solid var(--border); background: #f8fafc; border-radius: 999px; padding: 5px 10px; font-size: 12.5px; cursor: pointer; color: var(--text); }
+.msj-chip:hover { background: #eef2ff; }
+.msj-gente { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; }
+.msj-per { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px dashed #eef0f4; font-size: 13.5px; cursor: pointer; }
+.msj-per-nom { flex: 1; display: flex; align-items: center; gap: 6px; }
+.msj-linea { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
+/* las casillas no se estiran como los campos de texto de la ventana (.iv-modal-body input { width: 100% }) */
+.iv-modal-body .msj-per input, .iv-modal-body .msj-chk input { width: 18px; height: 18px; min-width: 18px; flex: none; margin: 0; padding: 0; }
+.msj-per .muted { flex: none; font-size: 12.5px; }
+/* con la bandeja abierta no se tapan con las ventanitas */
+body:has(#msj-panel:not([hidden])) #msj-pila { display: none; }
+.msj-card-pie .msj-de { flex: 1 1 100%; }
+.msj-li-nom { font-weight: 600; }
+/* en el celular la barra de arriba no alcanzaba para 💬 y ⎋ quedaba por fuera: menos espacio entre botones y píldoras más angostas;
+   en pantallas de 380 px o menos se esconde la versión (igual se ve en 👥 Conectados) */
+@media (max-width: 600px) {
+  .msj-pila { right: 10px; } .msj-barra { flex-basis: 80px; }
+  .topbar { gap: 6px; } .msj-btn { width: 30px; } .topbar .net-status, .topbar .gps-status { padding: 4px 8px; }
+}
+@media (max-width: 380px) { .topbar .app-ver { display: none; } }

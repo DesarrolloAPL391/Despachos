@@ -452,7 +452,7 @@ async function init() {
     if (!session) {
       bootedFor = null; sessionUser = null;
       if (sessTimer) { clearInterval(sessTimer); sessTimer = null; }
-      showLogin(); return;
+      msjReiniciar(); showLogin(); return;
     }
     if (session.user.email === bootedFor) return; // mismo usuario (refresh de token): no reiniciar
     bootedFor = session.user.email;
@@ -532,6 +532,7 @@ async function verificarSesionVigente() {
   const estado = (typeof data === 'boolean') ? (data ? 'ok' : 'reemplazada') : (data?.estado || 'ok');
   if (estado === 'reemplazada') { await cerrarSesionCon('Tu sesión se cerró: tu cuenta se abrió en otro dispositivo.'); return false; }
   if (estado === 'fuera_horario') { await cerrarSesionCon('Tu turno terminó (o aún no comienza). La sesión se cerró por horario.'); return false; }
+  msjDelLatido(data); // 💬 mensajes (sql/234): el latido trae cuántos hay sin leer y el número del último
   return true;
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { verificarSesionVigente(); refreshContext(); checkAsistenciaPendiente(); } });
@@ -621,6 +622,7 @@ async function showApp(user) {
   if (sessTimer) { clearInterval(sessTimer); sessTimer = null; }
   sessionUser = user;
   sessTimer = setInterval(() => { verificarSesionVigente(); refreshContext(); checkAsistenciaPendiente(); }, 12000);
+  msjArrancar(); // 💬 mensajes (sql/234): la bandeja y lo pendiente al entrar
   buildSidebar();
   current = null;
   // Afiliado no tiene tablas: aterriza directo en el MAPA (su vista principal).
@@ -913,6 +915,8 @@ function buildSidebar() {
   if (isAdmin()) addNavAction(gAd, '📡', 'Despachos SONAR', openDsonar, 'nav-dsonar');
   if (isAdmin() || isCoordinador()) addNavAction(gAd, '👥', 'Conectados', openConectados, 'nav-conectados'); // coordinador: sin ubicación (sql/233)
   if (isAdmin()) addNavAction(gAd, '📢', 'Avisos al personal', openAvisos, 'nav-avisos');
+  if (isAdmin()) addNavAction(gAd, '💬', 'Mensajes a personas', openMsjAdmin, 'nav-msj-adm'); // sql/234
+  if (currentView === 'mensajes') $('nav-msj-adm')?.classList.add('active');
   if (isAdmin()) addNavAction(gAd, '🔐', 'Auditoría de accesos', openAuditoria, 'nav-auditoria');
   if (isAdmin()) addNavAction(gAd, '⭐', 'Integradas', openIntegradas, 'nav-integradas');
   if (isAdmin()) addNavAction(gAd, '🔄', 'Personal desde la hoja', openSyncPersonal, 'nav-sync-personal');
@@ -1061,7 +1065,7 @@ function closeMenu() { setMenu(false); }
 function cerrarPanelesFlotantes() {
   const dp = $('docp-modal'); if (dp) dp.hidden = true;
   const dm = $('doc-modal'); if (dm) dm.hidden = true;
-  ['desbloq-modal', 'docblk-modal', 'dbrev-modal', 'restrstats-modal', 'perfil-act-modal', 'perfil-link-modal', 'lic-modal', 'licsub-modal', 'asp-modal', 'aspdet-modal', 'asp-link-modal', 'evr-prog-modal', 'evr-ger-modal'].forEach((id) => { const e = $(id); if (e) e.hidden = true; });
+  ['desbloq-modal', 'docblk-modal', 'dbrev-modal', 'restrstats-modal', 'perfil-act-modal', 'perfil-link-modal', 'lic-modal', 'licsub-modal', 'asp-modal', 'aspdet-modal', 'asp-link-modal', 'evr-prog-modal', 'evr-ger-modal', 'msj-nuevo-modal', 'msj-panel'].forEach((id) => { const e = $(id); if (e) e.hidden = true; });
 }
 $('menu-toggle').addEventListener('click', () => setMenu(!$('sidebar').classList.contains('open')));
 $('scrim').addEventListener('click', closeMenu);
@@ -40757,6 +40761,425 @@ async function evrDesignar(id, poner, btn) {
     toast(poner ? 'Designada para evaluar rutas.' : 'Ya no evalúa rutas.', 'ok');
     evrVerQuien();
   } catch (ex) { toast('No se pudo: ' + (ex.message || ex), 'err'); btn.disabled = false; }
+}
+
+// ---------- 💬 MENSAJES A PERSONAS (sql/234) ----------
+// Cada persona tiene su bandeja. Llegan con el LATIDO de cada 12 s (heartbeat devuelve cuántos hay sin leer y el número
+// del último); la app trae solo los nuevos y los muestra en una ventanita con sonido. Si la app está minimizada y la
+// persona dio permiso, también como aviso del sistema (Windows / celular). Por ahora solo administración los manda.
+// (Se llaman «Mensajes» porque «🔔 Notificaciones» del menú ya es el panel de documentos vencidos.)
+const _msj = { visto: null, n: 0, lista: [], cargando: false, sinBase: false, audio: null, timer: null, envios: [], abiertos: new Set() };
+const MSJ_PANTALLAS = { despachos: '🚌 Despachos', restricciones_rutas: '🚫 Restricciones', horarios: '🕒 Horarios' };
+const MSJ_ROL = { admin: 'Administración', despachador: 'Despachador', auditor: 'Monitor', coordinador: 'Coordinador',
+  afiliado: 'Afiliado', gestion_humana: 'Gestión Humana', vigilante: 'Portería' };
+const msjRol = (r) => MSJ_ROL[String(r || '').toLowerCase()] || String(r || '');
+const msjNt = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+function msjHora(v) {
+  const d = v ? new Date(v) : null;
+  if (!d || isNaN(d.getTime())) return '';
+  const hm = d.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
+  return Date.now() - d.getTime() < 3600000 ? tiempoRelativo(d) : `${d.toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })} ${hm}`;
+}
+
+function msjReiniciar() {
+  _msj.visto = null; _msj.n = 0; _msj.lista = []; _msj.sinBase = false; _msj.abiertos.clear();
+  if (_msj.timer) { clearInterval(_msj.timer); _msj.timer = null; }
+  const p = $('msj-panel'); if (p) p.hidden = true;
+  const s = $('msj-pila'); if (s) s.innerHTML = '';
+  const b = $('msj-btn'); if (b) b.hidden = true;
+}
+
+function msjBoton() {
+  let b = $('msj-btn');
+  if (b) return b;
+  b = document.createElement('button');
+  b.type = 'button'; b.id = 'msj-btn'; b.className = 'icon-btn msj-btn'; b.hidden = true;
+  b.title = 'Mensajes'; b.setAttribute('aria-label', 'Mensajes');
+  b.innerHTML = '💬<span class="msj-n" hidden></span>';
+  b.addEventListener('click', (e) => { e.stopPropagation(); msjPanelAlternar(); });
+  const ref = $('user-email'); ref.parentElement.insertBefore(b, ref);
+  return b;
+}
+function msjContador(n) {
+  _msj.n = Math.max(0, n | 0);
+  const b = msjBoton(); const s = b.querySelector('.msj-n');
+  s.textContent = _msj.n > 99 ? '99+' : String(_msj.n); s.hidden = !_msj.n;
+  b.title = _msj.n ? `Mensajes: ${_msj.n} sin leer` : 'Mensajes';
+  b.setAttribute('aria-label', b.title);
+  b.classList.toggle('con', !!_msj.n);
+}
+
+// Al entrar: la bandeja, los URGENTES pendientes en ventanita y, del resto, un solo recordatorio.
+async function msjArrancar() {
+  msjReiniciar();
+  let data = null, error = null;
+  try { ({ data, error } = await sb.rpc('notif_mias', { p_desde: 0, p_limite: 30 })); } catch (e) { error = e; }
+  if (error || !Array.isArray(data)) { _msj.sinBase = true; return; }   // base sin sql/234: no se muestra nada
+  _msj.lista = data;
+  _msj.visto = data.length ? Math.max(...data.map((x) => +x.id)) : 0;
+  msjBoton().hidden = false;
+  const pend = data.filter((x) => !x.leida_en);
+  msjContador(pend.length);
+  const urg = pend.filter((x) => x.urgente).slice(0, 3);
+  urg.slice().reverse().forEach((x) => msjTarjeta(x));
+  if (pend.length > urg.length) msjTarjetaResumen(pend.length - urg.length, false);
+  if (urg.length) msjSonido(true);
+}
+
+// Lo llama cada latido (verificarSesionVigente) con lo que devolvió heartbeat.
+async function msjDelLatido(data) {
+  if (_msj.sinBase || _msj.visto == null || !data || typeof data !== 'object' || !('notif_n' in data)) return;
+  msjContador(+data.notif_n || 0);
+  const ult = data.notif_ult == null ? 0 : +data.notif_ult;
+  if (ult <= _msj.visto || _msj.cargando) return;
+  _msj.cargando = true;
+  try {
+    const { data: nuevos, error } = await sb.rpc('notif_mias', { p_desde: _msj.visto, p_limite: 20 });
+    if (error || !Array.isArray(nuevos) || !nuevos.length) return;
+    _msj.visto = Math.max(_msj.visto, ...nuevos.map((x) => +x.id));
+    const ya = new Set(_msj.lista.map((x) => +x.id));
+    _msj.lista = [...nuevos.filter((x) => !ya.has(+x.id)), ..._msj.lista].slice(0, 30);
+    const sinLeer = nuevos.filter((x) => !x.leida_en);
+    if (!sinLeer.length) return;
+    sinLeer.slice(0, 3).reverse().forEach((x) => msjTarjeta(x));
+    if (sinLeer.length > 3) msjTarjetaResumen(sinLeer.length - 3, true);
+    msjSonido(sinLeer.some((x) => x.urgente));
+    if (document.hidden) msjDelSistema(sinLeer[0], sinLeer.length);
+    if (!msjPanel().hidden) msjPanelPintar();
+  } catch { /* se reintenta en el próximo latido */ } finally { _msj.cargando = false; }
+}
+
+// ---- ventanitas (arriba a la derecha) ----
+function msjPila() {
+  let s = $('msj-pila');
+  if (s) return s;
+  s = document.createElement('div');
+  s.id = 'msj-pila'; s.className = 'msj-pila'; s.setAttribute('aria-live', 'polite');
+  s.addEventListener('click', msjPilaClick);
+  document.body.appendChild(s);
+  return s;
+}
+function msjTarjeta(x) {
+  const s = msjPila();
+  if (s.querySelector(`[data-msj="${+x.id}"]`)) return;
+  const d = document.createElement('div');
+  d.className = 'msj-card' + (x.urgente ? ' urg' : ''); d.dataset.msj = String(+x.id);
+  d.setAttribute('role', x.urgente ? 'alert' : 'status');
+  const ir = x.modulo && MSJ_PANTALLAS[x.modulo];
+  d.innerHTML = `<div class="msj-card-top"><b>${x.urgente ? '🚨' : '💬'} ${esc(x.titulo)}</b>
+      <button type="button" class="msj-x" data-msj-x title="Cerrar (queda sin leer en 💬)" aria-label="Cerrar">✕</button></div>
+    ${x.texto ? `<div class="msj-card-txt">${esc(x.texto)}</div>` : ''}
+    <div class="msj-card-pie"><span class="msj-de">${esc(x.de || 'Administración')} · ${esc(msjHora(x.creada))}</span>
+      <span class="spacer"></span>${ir ? `<button type="button" class="btn" data-msj-ver>${esc('Ir a ' + ir)}</button>` : ''}
+      <button type="button" class="btn btn-primary" data-msj-ok>✓ Entendido</button></div>`;
+  s.prepend(d);
+  // máximo 4 a la vez: se va la más vieja que no sea urgente (las urgentes esperan a que las lean)
+  const todas = [...s.querySelectorAll('.msj-card')];
+  if (todas.length > 4) { const fuera = todas.reverse().find((c) => !c.classList.contains('urg')) || todas[0]; fuera.remove(); }
+  if (!x.urgente) setTimeout(() => d.remove(), 25000);   // sigue sin leer en 💬
+}
+function msjTarjetaResumen(n, nuevos) {
+  const s = msjPila();
+  s.querySelector('[data-msj="resumen"]')?.remove();
+  const d = document.createElement('div');
+  d.className = 'msj-card resumen'; d.dataset.msj = 'resumen'; d.setAttribute('role', 'status');
+  d.innerHTML = `<div class="msj-card-top"><b>💬 ${nuevos ? 'Y' : 'Tienes'} ${n} ${n === 1 ? 'mensaje' : 'mensajes'} ${nuevos ? 'más' : 'sin leer'}</b>
+      <button type="button" class="msj-x" data-msj-x aria-label="Cerrar">✕</button></div>
+    <div class="msj-card-pie"><span class="spacer"></span><button type="button" class="btn btn-primary" data-msj-abrir>Ver mensajes</button></div>`;
+  s.appendChild(d);
+  setTimeout(() => d.remove(), 25000);
+}
+function msjPilaClick(e) {
+  const card = e.target.closest('.msj-card'); if (!card) return;
+  if (e.target.closest('[data-msj-x]')) { card.remove(); return; }
+  if (e.target.closest('[data-msj-abrir]')) { card.remove(); msjPanelAlternar(true); return; }
+  const id = +card.dataset.msj;
+  const x = _msj.lista.find((y) => +y.id === id);
+  if (e.target.closest('[data-msj-ok]')) { card.remove(); msjLeer([id]); return; }
+  if (e.target.closest('[data-msj-ver]') && x) { card.remove(); msjIr(x); }
+}
+
+async function msjLeer(ids) {
+  try {
+    const { data, error } = await sb.rpc('notif_leer', { p_ids: ids && ids.length ? ids : null });
+    if (error) throw error;
+    const ahora = new Date().toISOString();
+    for (const x of _msj.lista) if (!x.leida_en && (!ids || ids.includes(+x.id))) x.leida_en = ahora;
+    msjContador(ids ? _msj.n - (+data || 0) : 0);
+    if (!ids) msjPila().querySelectorAll('.msj-card').forEach((c) => c.remove());
+    if (!msjPanel().hidden) msjPanelPintar();
+  } catch (e) { toast('No se pudo marcar como leído: ' + (e.message || e), 'err'); }
+}
+function msjIr(x) {
+  if (!x.leida_en) msjLeer([+x.id]);
+  msjPanel().hidden = true;
+  if (x.modulo && visibleTables().includes(x.modulo)) selectTable(x.modulo);
+  else if (x.modulo) toast('Esa pantalla no está en tu menú.', 'err');
+}
+
+// ---- sonido y aviso del sistema ----
+function msjAudio() {
+  const C = window.AudioContext || window.webkitAudioContext;
+  if (!C) return null;
+  if (!_msj.audio) _msj.audio = new C();
+  if (_msj.audio.state === 'suspended') _msj.audio.resume().catch(() => {});
+  return _msj.audio;
+}
+// El navegador solo deja sonar si la persona ya tocó la página: se «despierta» el audio con el primer toque.
+document.addEventListener('pointerdown', () => { try { msjAudio(); } catch { /* sin audio */ } }, { once: true });
+function msjSonido(urgente) {
+  try {
+    const a = msjAudio(); if (!a) return;
+    (urgente ? [880, 660, 880, 660] : [660, 880]).forEach((f, i) => {
+      const o = a.createOscillator(), g = a.createGain(), t0 = a.currentTime + i * 0.18;
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
+      o.connect(g); g.connect(a.destination); o.start(t0); o.stop(t0 + 0.17);
+    });
+  } catch { /* sin sonido: igual queda la ventanita */ }
+}
+function msjDelSistema(x, n) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const titulo = (x.urgente ? '🚨 ' : '💬 ') + x.titulo;
+  const op = { body: (n > 1 ? `(${n} mensajes nuevos) ` : '') + (x.texto || ''), tag: 'msj-' + x.id,
+    icon: 'icons/icon-192.png', requireInteraction: !!x.urgente };
+  const directo = () => { const no = new Notification(titulo, op); no.onclick = () => { window.focus(); no.close(); }; };
+  try {
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+      navigator.serviceWorker.getRegistration().then((reg) => (reg ? reg.showNotification(titulo, op) : directo())).catch(() => {});
+    } else directo();
+  } catch { /* el navegador no lo permite: queda la ventanita */ }
+}
+
+// ---- la bandeja (se despliega desde 💬) ----
+function msjPanel() {
+  let p = $('msj-panel');
+  if (p) return p;
+  p = document.createElement('div');
+  p.id = 'msj-panel'; p.className = 'msj-panel'; p.hidden = true;
+  p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Mensajes');
+  p.addEventListener('click', msjPanelClick);
+  document.body.appendChild(p);
+  document.addEventListener('click', (e) => {
+    if (!p.hidden && !e.composedPath().includes(p) && !e.target.closest('#msj-btn')) p.hidden = true;
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !p.hidden) p.hidden = true; });
+  return p;
+}
+async function msjPanelAlternar(abrir) {
+  const p = msjPanel();
+  if (!p.hidden && !abrir) { p.hidden = true; return; }
+  p.hidden = false; msjPanelPintar();
+  try {
+    const { data, error } = await sb.rpc('notif_mias', { p_desde: 0, p_limite: 30 });
+    if (error || !Array.isArray(data)) return;
+    _msj.lista = data;
+    if (data.length) _msj.visto = Math.max(_msj.visto || 0, ...data.map((x) => +x.id));
+    if (!p.hidden) msjPanelPintar();
+  } catch { /* queda lo que ya había */ }
+}
+function msjPanelPintar() {
+  const p = msjPanel();
+  const pend = _msj.lista.filter((x) => !x.leida_en).length;
+  const pedir = ('Notification' in window) && Notification.permission === 'default';
+  p.innerHTML = `<div class="msj-panel-top"><b>💬 Mensajes</b><span class="spacer"></span>
+      ${pend ? '<button type="button" class="msj-link" data-msj-todo>✓ Marcar todo como leído</button>' : ''}
+      <button type="button" class="msj-x" data-msj-cerrar aria-label="Cerrar">✕</button></div>
+    ${pedir ? '<button type="button" class="msj-permiso" data-msj-permiso>🔔 Avisarme también cuando la app esté minimizada</button>' : ''}
+    <div class="msj-lista">${_msj.lista.length ? _msj.lista.map(msjFila).join('') : '<div class="msj-vacio">No tienes mensajes.</div>'}</div>
+    ${isAdmin() ? '<div class="msj-panel-pie"><button type="button" class="btn" data-msj-admin>📨 Mandar un mensaje · ver quién leyó</button></div>' : ''}`;
+}
+function msjFila(x) {
+  const ir = x.modulo && MSJ_PANTALLAS[x.modulo];
+  return `<button type="button" class="msj-fila${x.leida_en ? '' : ' nueva'}${x.urgente ? ' urg' : ''}" data-msj-fila="${+x.id}">
+    <span class="msj-fila-tit">${x.leida_en ? '' : '<i class="msj-punto" aria-label="sin leer"></i>'}${x.urgente ? '🚨 ' : ''}${esc(x.titulo)}</span>
+    ${x.texto ? `<span class="msj-fila-txt">${esc(x.texto)}</span>` : ''}
+    <span class="msj-fila-pie">${esc(x.de || 'Administración')} · ${esc(msjHora(x.creada))}${ir ? ' · ' + esc('Ir a ' + ir) : ''}${x.leida_en ? '' : ' · tócalo para marcarlo leído'}</span></button>`;
+}
+function msjPanelClick(e) {
+  const t = e.target;
+  if (t.closest('[data-msj-cerrar]')) { msjPanel().hidden = true; return; }
+  if (t.closest('[data-msj-todo]')) { msjLeer(null); return; }
+  if (t.closest('[data-msj-permiso]')) { Notification.requestPermission().then(() => msjPanelPintar()).catch(() => {}); return; }
+  if (t.closest('[data-msj-admin]')) { msjPanel().hidden = true; openMsjAdmin(); return; }
+  const f = t.closest('[data-msj-fila]');
+  if (!f) return;
+  const x = _msj.lista.find((y) => +y.id === +f.dataset.msjFila);
+  if (!x) return;
+  msjPila().querySelector(`[data-msj="${+x.id}"]`)?.remove();
+  if (x.modulo && MSJ_PANTALLAS[x.modulo]) msjIr(x);
+  else if (!x.leida_en) msjLeer([+x.id]);
+}
+
+// ---- administración: mandar y ver quién leyó (PÁGINA) ----
+function msjVista() {
+  let m = $('msj-view');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'msj-view'; m.className = 'malla-view msj-vista'; m.hidden = true;
+  m.innerHTML = `<div class="toolbar msj-top"><h2>💬 Mensajes a personas</h2><span class="spacer"></span>
+      <button type="button" class="btn" data-msj-recargar title="Actualizar">🔄</button>
+      <button type="button" class="btn btn-primary" data-msj-nuevo>＋ Nuevo mensaje</button></div>
+    <p class="dc-nota msj-nota">Le llega a cada persona en menos de 15 segundos si tiene la app abierta, con sonido; si no, lo ve al entrar.
+      Aquí ves quién ya lo leyó (se actualiza solo).</p>
+    <div class="msj-envios"><div class="loading">Cargando…</div></div>`;
+  m.addEventListener('click', msjVistaClick);
+  const ancla = $('perfilstats-view');
+  (ancla && ancla.parentElement ? ancla.parentElement : document.body).appendChild(m);
+  return m;
+}
+async function openMsjAdmin() {
+  if (!isAdmin()) return;
+  closeMenu();
+  if (mapaFlotante) cerrarMapaFlotante();
+  cerrarRecorridoBus();
+  cerrarPanelesFlotantes();
+  if (mapTimer) { clearInterval(mapTimer); mapTimer = null; }
+  if (_rutasTimer) { clearInterval(_rutasTimer); _rutasTimer = null; }
+  $('app').classList.remove('view-map');
+  currentView = 'mensajes';
+  ocultarVistas('msj-view');
+  msjVista().hidden = false;
+  document.querySelectorAll('#sidebar button').forEach((b) => b.classList.remove('active'));
+  $('nav-msj-adm')?.classList.add('active');
+  await msjEnviosCargar(false);
+  if (_msj.timer) clearInterval(_msj.timer);
+  _msj.timer = setInterval(() => {
+    if (currentView !== 'mensajes' || msjVista().hidden) { clearInterval(_msj.timer); _msj.timer = null; return; }
+    msjEnviosCargar(true);
+  }, 15000);
+}
+async function msjEnviosCargar(silencioso) {
+  const box = msjVista().querySelector('.msj-envios');
+  try {
+    const { data, error } = await sb.rpc('notif_enviados', { p_limite: 40 });
+    if (error) throw error;
+    _msj.envios = Array.isArray(data) ? data : [];
+    msjEnviosPintar();
+  } catch (e) {
+    if (silencioso) return;
+    box.innerHTML = `<div class="vaa-vacio"><div style="font-size:40px">💬</div><b>La base todavía no tiene los mensajes.</b>
+      <p>Falta aplicar <code>sql/234_notificaciones.sql</code>. Cuando quede aplicada, desde aquí se le escribe a una o varias personas.</p></div>`;
+  }
+}
+function msjEnviosPintar() {
+  const box = msjVista().querySelector('.msj-envios');
+  box.innerHTML = _msj.envios.length ? _msj.envios.map(msjEnvioHtml).join('')
+    : `<div class="vaa-vacio"><div style="font-size:40px">💬</div><b>Todavía no has mandado mensajes.</b>
+       <p>Usa «＋ Nuevo mensaje» para escribirle a una o varias personas.</p></div>`;
+}
+function msjEnvioHtml(l) {
+  const pct = l.total ? Math.round((100 * l.leidos) / l.total) : 0;
+  const abierto = _msj.abiertos.has(l.lote);
+  const ir = l.modulo && MSJ_PANTALLAS[l.modulo];
+  return `<div class="msj-envio${l.urgente ? ' urg' : ''}${l.leidos === l.total ? ' completo' : ''}">
+    <button type="button" class="msj-envio-top" data-msj-lote="${esc(l.lote)}" aria-expanded="${abierto}">
+      <span class="msj-envio-tit">${l.urgente ? '🚨 ' : ''}${esc(l.titulo)}</span>
+      <span class="msj-envio-cuando">${esc(msjHora(l.creada))}${ir ? ' · ' + esc('botón a ' + ir) : ''}</span>
+      <span class="msj-leido"><span class="msj-barra"><i style="width:${pct}%"></i></span>
+        <span>Leído por <b>${+l.leidos}</b> de ${+l.total}</span><span class="msj-flecha">${abierto ? '▲' : '▼'}</span></span>
+    </button>
+    ${l.texto ? `<div class="msj-envio-txt">${esc(l.texto)}</div>` : ''}
+    ${abierto ? `<ul class="msj-personas">${(l.personas || []).map((p) => `<li class="${p.leida_en ? 'si' : 'no'}">
+        <span class="msj-li-nom">${esc(p.nombre)}</span><span class="muted">${esc(msjRol(p.rol))}</span><span class="spacer"></span>
+        <span>${p.leida_en ? '✓ leído ' + esc(msjHora(p.leida_en)) : '— sin leer'}</span></li>`).join('')}</ul>` : ''}
+  </div>`;
+}
+function msjVistaClick(e) {
+  if (e.target.closest('[data-msj-nuevo]')) { msjNuevo(); return; }
+  if (e.target.closest('[data-msj-recargar]')) { msjEnviosCargar(false); return; }
+  const t = e.target.closest('[data-msj-lote]');
+  if (!t) return;
+  const k = t.dataset.msjLote;
+  if (_msj.abiertos.has(k)) _msj.abiertos.delete(k); else _msj.abiertos.add(k);
+  msjEnviosPintar();
+}
+
+// El formulario de un mensaje nuevo (ventana: es solo un formulario).
+async function msjNuevo() {
+  if (!isAdmin()) return;
+  const m = dcModal('msj-nuevo-modal', '💬 Nuevo mensaje', 'msj-nuevo-card');
+  const body = m.querySelector('.iv-modal-body');
+  const ok = m.querySelector('[data-ok]'); const err = m.querySelector('[data-err]');
+  err.hidden = true; ok.hidden = false; ok.disabled = true; ok.textContent = '📨 Enviar'; ok.className = 'btn btn-primary';
+  body.innerHTML = '<div class="loading">Cargando personas…</div>';
+  m.hidden = false;
+  let gente = [];
+  try {
+    const { data, error } = await sb.rpc('notif_destinatarios');
+    if (error) throw error;
+    gente = Array.isArray(data) ? data : [];
+  } catch (e) { body.innerHTML = `<p class="error">No se pudo cargar la lista de personas: ${esc(e.message || e)}</p>`; return; }
+  const elegidos = new Set();
+  body.innerHTML = `<div class="iv-form">
+      <label class="field full"><span>Título</span><input type="text" id="msj-tit" maxlength="80"
+        placeholder="Ej.: Reunión de despachadores a las 3 p. m."></label>
+      <label class="field full"><span>Mensaje (opcional)</span><textarea id="msj-txt" rows="3" maxlength="500"
+        placeholder="Lo que la persona debe saber o hacer"></textarea></label>
+      <label class="field"><span>Botón para ir a…</span><select id="msj-mod"><option value="">(ninguno)</option>
+        ${Object.entries(MSJ_PANTALLAS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
+      <label class="field msj-urg-campo"><span>¿Urgente?</span><span class="msj-chk"><input type="checkbox" id="msj-urg">
+        Se queda en pantalla hasta que lo lea</span></label>
+    </div>
+    <div class="msj-para">
+      <div class="msj-para-top"><b>Para</b><span class="msj-cuenta" data-msj-cuenta>nadie todavía</span><span class="spacer"></span>
+        <input type="search" id="msj-buscar" placeholder="Buscar por nombre o cargo…" autocomplete="off"></div>
+      <div class="msj-rapidos">
+        <button type="button" class="msj-chip" data-msj-sel="linea">🟢 Conectados ahora</button>
+        <button type="button" class="msj-chip" data-msj-sel="despachador">Despachadores</button>
+        <button type="button" class="msj-chip" data-msj-sel="auditor">Monitores</button>
+        <button type="button" class="msj-chip" data-msj-sel="coordinador">Coordinadores</button>
+        <button type="button" class="msj-chip" data-msj-sel="todos">Todos</button>
+        <button type="button" class="msj-chip" data-msj-sel="nadie">Quitar todos</button>
+      </div>
+      <div class="msj-gente" id="msj-gente"></div>
+    </div>`;
+  const cuenta = () => {
+    const n = elegidos.size;
+    body.querySelector('[data-msj-cuenta]').textContent = n ? (n === 1 ? '1 persona' : `${n} personas`) : 'nadie todavía';
+    ok.disabled = !n;
+  };
+  const pintar = () => {
+    const q = msjNt($('msj-buscar').value.trim());
+    const vis = gente.filter((g) => !q || msjNt(`${g.nombre} ${msjRol(g.rol)}`).includes(q));
+    $('msj-gente').innerHTML = vis.length ? vis.map((g) => `<label class="msj-per"><input type="checkbox" value="${esc(g.id)}"${elegidos.has(g.id) ? ' checked' : ''}>
+        <span class="msj-per-nom">${g.en_linea ? '<i class="msj-linea" title="Conectado ahora"></i>' : ''}${esc(g.nombre)}</span>
+        <span class="muted">${esc(msjRol(g.rol))}</span></label>`).join('')
+      : '<div class="msj-vacio">Nadie con ese nombre.</div>';
+    cuenta();
+  };
+  body.oninput = (e) => { if (e.target.id === 'msj-buscar') pintar(); };
+  body.onchange = (e) => {
+    const c = e.target.closest('.msj-per input'); if (!c) return;
+    if (c.checked) elegidos.add(c.value); else elegidos.delete(c.value);
+    cuenta();
+  };
+  body.onclick = (e) => {
+    const b = e.target.closest('[data-msj-sel]'); if (!b) return;
+    const k = b.dataset.msjSel;
+    if (k === 'nadie') elegidos.clear();
+    else gente.filter((g) => k === 'todos' || (k === 'linea' ? g.en_linea : g.rol === k)).forEach((g) => elegidos.add(g.id));
+    pintar();
+  };
+  pintar();
+  ok.onclick = async () => {
+    const tit = $('msj-tit').value.replace(/\s+/g, ' ').trim();
+    const txt = $('msj-txt').value.trim();
+    if (tit.length < 3) { err.textContent = 'Escribe un título (mínimo 3 letras).'; err.hidden = false; return; }
+    if (!elegidos.size) { err.textContent = 'Elige al menos una persona.'; err.hidden = false; return; }
+    err.hidden = true; ok.disabled = true; ok.textContent = 'Enviando…';
+    try {
+      const { data, error } = await sb.rpc('notif_enviar', { p_para: [...elegidos], p_titulo: tit, p_texto: txt || null,
+        p_urgente: $('msj-urg').checked, p_modulo: $('msj-mod').value || null });
+      if (error) throw error;
+      if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo enviar.');
+      m.hidden = true;
+      toast(+data.n === 1 ? 'Mensaje enviado a 1 persona.' : `Mensaje enviado a ${+data.n} personas.`, 'ok');
+      if (currentView === 'mensajes') msjEnviosCargar(true);
+    } catch (e) { err.textContent = e.message || 'No se pudo enviar.'; err.hidden = false; }
+    finally { ok.disabled = !elegidos.size; ok.textContent = '📨 Enviar'; }
+  };
+  setTimeout(() => { const t = $('msj-tit'); if (t) t.focus(); }, 0);
 }
 
 init();

@@ -1,5 +1,5 @@
 // Service worker: cachea el app shell (para sin conexión). Los datos siempre van por red.
-const CACHE = 'despachos-apl-v397';
+const CACHE = 'despachos-apl-v398';
 const SHELL = [
   '.', 'index.html',
   'css/styles.css',
@@ -50,5 +50,16 @@ self.addEventListener('fetch', (e) => {
       }
       return res;
     }).catch(() => caches.match(e.request))
+  );
+});
+
+// 💬 Mensajes (sql/234): al tocar el aviso del sistema, vuelve a la ventana de la app (o la abre si no hay ninguna).
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
+      for (const c of cs) { if ('focus' in c) return c.focus(); }
+      return self.clients.openWindow ? self.clients.openWindow('./') : null;
+    })
   );
 });
