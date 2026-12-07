@@ -5065,3 +5065,7 @@ span.ghi-rep { font-size: 11px; }
   .evr-pie .btn { padding: 7px 11px; font-size: 13.5px; }
   .evr-larga { display: none; }
 }
+
+/* 🔓 Levantar la restricción al pie de su ficha (rol coordinador, sql/233) */
+.restr-lev-pie { display: flex; justify-content: flex-end; margin: 14px 0 4px; }
+.ctu-quien { margin: 0 0 10px; line-height: 1.5; }

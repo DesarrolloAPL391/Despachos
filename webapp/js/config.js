@@ -10,7 +10,7 @@ export const TOMTOM_KEY = '465FQuidHJ1iGwmTWyGQJOkuXO1JF9MU';
 export const PAGE_SIZE = 50;
 
 // Versión visible del aplicativo (mantener igual al número de caché en sw.js)
-export const APP_VERSION = 'v396';
+export const APP_VERSION = 'v397';
 
 // Etiqueta para opciones de un FK (string = columna, función = formato libre)
 const labelVeh = (r) => `${r.numero ?? ''}${r.placa ? ' · ' + r.placa : ''}`;
@@ -1342,7 +1342,7 @@ export const TABLES = {
     select: '*',
     searchCols: ['vehiculo', 'conductor', 'ruta', 'novedad', 'propietario'],
     privateCols: ['propietario'],
-    selectSinPrivados: 'id,key_origen,ruta,fecha_novedad,fecha_restriccion,vehiculo,novedad,conductor,viajes_hora,hora_inicial,hora_finalizacion,estado,observaciones,usuario,accion_usuario,despachador_am,numero_am,despachador_pm,numero_pm,creado_en,ruta_restringida,modo,tabla,hora_viaje',
+    selectSinPrivados: 'id,key_origen,ruta,fecha_novedad,fecha_restriccion,vehiculo,novedad,conductor,viajes_hora,hora_inicial,hora_finalizacion,estado,observaciones,usuario,accion_usuario,despachador_am,numero_am,despachador_pm,numero_pm,creado_en,ruta_restringida,modo,tabla,hora_viaje,levantada_en,levantada_por,levantada_motivo',
     defaultOrder: { col: 'id', asc: false },   // la ultima que se monto, de primera (creado_en empata en las 815 del CSV)
     filters: [
       { col: 'estado', label: 'Estado', options: ['VIGENTE', 'CANCELADA'] },

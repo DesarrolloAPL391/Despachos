@@ -79,6 +79,11 @@ function isGestionHumana() { return CTX?.rol === 'gestion_humana'; }
 // Resumen. Solo ve 🚪 Portería; en la base no lee ninguna tabla directo (sql/177), todo va por funciones.
 function isVigilante() { return CTX?.rol === 'vigilante'; }
 function puedePorteria() { return isVigilante() || isAdmin(); }
+// COORDINADOR (sql/233): supervisa a los despachadores. Ve los despachos y las tablas de puesto de TODAS las rutas en
+// SOLO LECTURA, ve y LEVANTA restricciones (🔓), cambia SOLO las horas de los turnos de los despachadores (🕒 en
+// Horarios), aplica la 🎓 Evaluación de rutas, escribe y revisa 📣 comunicados de Correspondencia y ve 👥 Conectados
+// (sin la ubicación). No tiene turno: entra a cualquier hora. Lo mismo lo cierra la base (RLS y funciones de sql/233).
+function isCoordinador() { return CTX?.rol === 'coordinador'; }
 // Quién maneja Talento humano: el administrador y Gestión Humana (= es_talento_humano() en la base).
 function isTalentoHumano() { return isAdmin() || isGestionHumana(); }
 // Área de OPERACIONES: cuentas de rol despachador cuyo correo contiene 'operaciones' o
@@ -109,7 +114,7 @@ function isSubadmin() { return isAdmin() || isOperaciones(); }
 // Los campos marcados `privado` en config.js se le ocultan y tampoco se busca por ellos; las
 // fichas de preventivas, intervenciones, restricciones y siniestros omiten ese bloque.
 // Se usa el rol EFECTIVO, así el admin en "ver como auditor" comprueba lo que ellos ven.
-function puedeVerDatosAfiliado() { return !efIsAuditor(); }
+function puedeVerDatosAfiliado() { return !efIsAuditor() && !isCoordinador(); } // ni el coordinador (sql/233)
 // PUNTUALIDAD DEL INGRESO: es informacion de CONTROL, no se le muestra al despachador.
 // Que un despachador vea en su pantalla "marcaste tarde" convierte la herramienta en un
 // reproche automatico; quien debe mirar la puntualidad y decidir que hacer es el monitor.
@@ -118,6 +123,11 @@ function puedeVerDatosAfiliado() { return !efIsAuditor(); }
 function puedeVerPuntualidad() { return efIsAdmin() || efIsAuditor(); }
 // El afiliado nunca crea/edita/despacha: sus tablas se muestran en solo lectura.
 function afiliadoSoloLectura() { return isAfiliado() || (PREVIEW && PREVIEW.rol === 'afiliado'); }
+// Sin columna de acciones: el afiliado en todas sus tablas; el coordinador en todas menos Restricciones (👁️ y 🔓)
+// y Horarios (🕒 solo las horas), sql/233.
+function soloLecturaTabla(name = current) {
+  return afiliadoSoloLectura() || (isCoordinador() && name !== 'restricciones_rutas' && name !== 'horarios');
+}
 // Restricciones de rutas: SOLO el auditor (y admin) las crea/edita; despachador/afiliado las ven.
 function puedeGestionarRestricciones() { return isAdmin() || isAuditor() || (PREVIEW && PREVIEW.rol === 'auditor'); }
 // Móviles (números) del afiliado logueado (los trae mi_contexto en CTX.moviles)
@@ -145,7 +155,7 @@ function normRuta(s) { return String(s || '').toLowerCase().replace(/\s+/g, '').
 //   ids:[ruta_id], tablas:[{tabla,label}], verDespachos } o null. Se arma con el contexto REAL
 //   del despachador (RPC preview_contexto_despachador) para que la simulación sea fiel.
 let PREVIEW = null;
-function filtraComoDespachador() { return !!PREVIEW || !isAdmin(); }
+function filtraComoDespachador() { return !!PREVIEW || !(isAdmin() || isCoordinador()); } // el coordinador ve todas las rutas (sql/233)
 // Rol EFECTIVO para las affordances de UI (columnas de control, botones por fila): en vista
 // previa refleja el rol simulado, no el del admin real, para que "Ver como…" sea fiel.
 // (No es control de acceso —el actor sigue siendo admin y la RLS manda—, solo fidelidad visual.)
@@ -241,6 +251,8 @@ function visibleTablesBase() {
   // 'asistencia': el monitor marca su propia jornada y además controla la puntualidad del
   // ingreso de los despachadores (ve todas las marcaciones por RLS, sql/124).
   if (isAuditor()) return ['despachos', 'despachos_sonar', 'resumen', 'asistencia', 'restricciones_rutas', 'eventos_bus', ...(CTX?.auditTables || [])];
+  // Coordinador (sql/233): Despachos y TODAS las tablas de puesto (solo lectura), Restricciones y los turnos (Horarios)
+  if (isCoordinador()) return ['despachos', ...puestoTables.filter((t) => TABLES[t]), 'restricciones_rutas', 'horarios'];
   // Seguridad vial: lo de su base despachador, SIN el inicio y fin de labores (no marca jornada,
   // pedido del 04/11/2026), + las tablas de su módulo (sql/157)
   if (isSeguridadVial()) return [...tablasDeDespachador(CTX?.tablas, CTX?.verDespachos).filter((t) => t !== 'asistencia'), ...TABLAS_VIAL];
@@ -685,7 +697,8 @@ function buildSidebar() {
   if (currentView === 'revviajes') $('nav-revviajes')?.classList.add('active');
   // acciones especiales (no son tablas), organizadas en SUBMENÚS plegables
   if (isAdmin() || CTX?.rol === 'despachador' || CTX?.rol === 'afiliado') addNavNotif(nav);
-  if (!isGestionHumana()) addNavAction(nav, '🗺️', 'Mapa', showMapView, 'nav-mapa'); // acceso rápido, fuera de grupos
+  if (!isGestionHumana() && !isCoordinador()) addNavAction(nav, '🗺️', 'Mapa', showMapView, 'nav-mapa'); // acceso rápido, fuera de grupos
+  { const mf = $('map-fab'); if (mf) mf.hidden = isCoordinador(); } // el coordinador tampoco tiene el 🗺️ flotante (sql/233)
   // 🧭 Conozca la app (sql/213): el recorrido de bienvenida; a la Gerencia se le abre solo la primera vez
   if (puedeVerRecorrido()) addNavAction(nav, '🧭', 'Conozca la app', openRecorrido, 'nav-recorrido');
 
@@ -880,6 +893,11 @@ function buildSidebar() {
     addNavAction(gCo, '🗂️', 'Todos los radicados', () => corrVerLista(''), 'nav-corr-todos');
     addNavAction(gCo, '⚙️', 'Áreas y usuarios', () => corrVerAdmin(), 'nav-corr-admin');
     if (currentView === 'correspondencia' && _corr.nav) $(_corr.nav)?.classList.add('active');
+  } else if (isCoordinador()) {
+    // El coordinador (sql/233): solo los 📣 comunicados (los suyos, los de su área y los que revisa como jefe)
+    const gCo = addNavGroup(nav, '📬', 'Correspondencia', 'corr');
+    addNavAction(gCo, '📣', 'Comunicados', () => corrVerLista('comunicado'), 'nav-corr-comunicado');
+    if (currentView === 'correspondencia' && _corr.nav) $(_corr.nav)?.classList.add('active');
   }
 
   // ⚙️ Administración (tablas de configuración + acciones)
@@ -893,7 +911,7 @@ function buildSidebar() {
   if (isAdmin()) addNavAction(gAd, '📌', 'Asignar puesto', openAsignarPuesto, 'nav-puesto');
   if (isAdmin()) addNavAction(gAd, '🗂️', 'Puestos hoy', openTablero, 'nav-tablero');
   if (isAdmin()) addNavAction(gAd, '📡', 'Despachos SONAR', openDsonar, 'nav-dsonar');
-  if (isAdmin()) addNavAction(gAd, '👥', 'Conectados', openConectados, 'nav-conectados');
+  if (isAdmin() || isCoordinador()) addNavAction(gAd, '👥', 'Conectados', openConectados, 'nav-conectados'); // coordinador: sin ubicación (sql/233)
   if (isAdmin()) addNavAction(gAd, '📢', 'Avisos al personal', openAvisos, 'nav-avisos');
   if (isAdmin()) addNavAction(gAd, '🔐', 'Auditoría de accesos', openAuditoria, 'nav-auditoria');
   if (isAdmin()) addNavAction(gAd, '⭐', 'Integradas', openIntegradas, 'nav-integradas');
@@ -1129,7 +1147,7 @@ function selectTable(name, filtroInicial) {
   $('perfil-pass-btn').hidden = name !== 'perfiles' || !isAdmin();
   $('perfil-kick-btn').hidden = name !== 'perfiles' || !isAdmin(); // expulsar sesión: solo admin en Perfiles
   // sin "+ Nuevo" donde no aplica (el auditor no crea; tampoco en la vista previa "como auditor")
-  $('new-btn').hidden = !!TABLES[name].readonly || afiliadoSoloLectura() || !!TABLES[name].noCreate
+  $('new-btn').hidden = !!TABLES[name].readonly || afiliadoSoloLectura() || isCoordinador() || !!TABLES[name].noCreate
     || (name === 'restricciones_rutas'
           ? !puedeGestionarRestricciones()                       // restricciones: solo auditor/admin crean
           : (isAuditor() || (PREVIEW && PREVIEW.rol === 'auditor'))); // resto: el auditor no crea
@@ -1463,7 +1481,8 @@ function applyQueryFilters(qy, opts = {}) {
   }
   // Despachador y auditor: solo despachos de SUS rutas (refuerzo en UI; RLS lo garantiza en BD).
   // El afiliado NO se filtra por ruta: se scopea por VEHÍCULO vía RLS (pp_sel_afil), sus rutas son [].
-  if (current === 'despachos' && !isAdmin() && !isAfiliado()) {
+  // El coordinador tampoco: ve TODAS las rutas (solo lectura, sql/233); sus rutas también son [].
+  if (current === 'despachos' && !isAdmin() && !isAfiliado() && !isCoordinador()) {
     const ids = CTX?.ids || [];
     qy = qy.in('ruta_id', ids.length ? ids : [-1]);
   }
@@ -6107,7 +6126,7 @@ function renderTable(cfg, rows, count, diaSel = false) {
     if (hasMobile && !c.m) th.className = 'col-hide';
     head.appendChild(th);
   });
-  if ((!cfg.readonly || cfg.asistenciaMarcar || cfg.fichaDetalle) && !afiliadoSoloLectura()) head.appendChild(Object.assign(document.createElement('th'), { textContent: 'Acciones', className: 'col-act' }));
+  if ((!cfg.readonly || cfg.asistenciaMarcar || cfg.fichaDetalle) && !soloLecturaTabla()) head.appendChild(Object.assign(document.createElement('th'), { textContent: 'Acciones', className: 'col-act' }));
 
   const body = $('tbody'); body.innerHTML = '';
   $('empty').hidden = rows.length > 0;
@@ -6241,7 +6260,7 @@ function renderTable(cfg, rows, count, diaSel = false) {
       }
       tr.appendChild(td);
     }
-    if (!cfg.readonly && !afiliadoSoloLectura()) {
+    if (!cfg.readonly && !soloLecturaTabla()) {
       const act = document.createElement('td');
       act.className = 'row-actions';
       act.dataset.label = 'Acciones';
@@ -6316,6 +6335,21 @@ function renderTable(cfg, rows, count, diaSel = false) {
             { className: 'act act-ver', innerHTML: '👁️', title: 'Ver la restriccion completa' });
           vr.onclick = () => openRestriccion(row);
           act.appendChild(vr);
+        }
+        // 🔓 Levantar (sql/233): el coordinador y administración, mientras todavía pueda bloquear
+        if (current === 'restricciones_rutas' && puedeLevantarRestr() && restrLevantable(row)) {
+          const lv = Object.assign(document.createElement('button'),
+            { className: 'act act-ver', innerHTML: '🔓', title: 'Levantar la restricción' });
+          lv.onclick = () => restrLevantar(row);
+          act.appendChild(lv);
+        }
+        // 🕒 Horas del turno (sql/233): el coordinador cambia SOLO la entrada y la salida, de hoy en adelante
+        if (current === 'horarios' && isCoordinador()) {
+          const hh = Object.assign(document.createElement('button'), { className: 'act act-edit', innerHTML: '🕒' });
+          const fr = String(row.fecha || '').slice(0, 10);
+          if (fr && fr < hoyServidor()) { hh.title = 'Turno ya pasado: no se cambia'; hh.disabled = true; }
+          else { hh.title = 'Cambiar las horas del turno'; hh.onclick = () => coordTurnoHoras(row); }
+          act.appendChild(hh);
         }
         // Ver la ficha completa de la persona (Talento humano)
         if (current === 'perfilsociodemografico' && isTalentoHumano()) {
@@ -10416,6 +10450,7 @@ function etiquetaUsuario(user) {
   if (CTX?.rol === 'auditor') return `👤 ${nombre} · 🔎 Auditor`;
   if (CTX?.rol === 'gestion_humana') return `👤 ${nombre} · 👥 Gestión Humana`;
   if (CTX?.rol === 'vigilante') return `👤 ${nombre} · 🚪 Portería`;
+  if (CTX?.rol === 'coordinador') return `👤 ${nombre} · 🧭 Coordinador`;
   if (CTX?.rol === 'afiliado') return `👤 ${nombre} · 🚗 Afiliado · ${(CTX.moviles || []).length} vehículo(s)`;
   if (CTX?.rol === 'despachador') {
     const hor = (CTX.hora_inicio || CTX.hora_fin) ? ` · 🕒 ${CTX.hora_inicio || '—'}${CTX.hora_fin ? '–' + CTX.hora_fin : ''}` : '';
@@ -16618,7 +16653,96 @@ function openRestriccion(r) {
     ['Montada el', esc(fmtFechaHora(r.creado_en || ''))],
     ['N.º interno', String(r.id || '')],
     ['Origen (hoja)', esc(r.key_origen || '')]])}
+      ${sinBloque('🔓 Levantada', [
+    ['Cuándo', esc(fmtFechaHora(r.levantada_en || ''))],
+    ['Quién', esc(r.levantada_por || '')],
+    ['Por qué', esc(r.levantada_motivo || '')]])}
     </div>`;
+  if (puedeLevantarRestr() && restrLevantable(r)) {
+    const pie = document.createElement('div'); pie.className = 'restr-lev-pie';
+    pie.innerHTML = '<button type="button" class="btn btn-primary">🔓 Levantar la restricción</button>';
+    pie.querySelector('button').onclick = () => restrLevantar(r);
+    body.appendChild(pie);
+  }
+  m.hidden = false;
+}
+
+// 🔓 LEVANTAR una restricción (sql/233): pasa a CANCELADA y deja de bloquear de inmediato, con quién, cuándo y por qué.
+// La base (restriccion_levantar) lo deja al coordinador, a administración y al monitor (que ya podía editarla entera);
+// el botón sale al coordinador y a administración. No se ofrece si ya no bloquea (cancelada o de un día pasado).
+function puedeLevantarRestr() { return isCoordinador() || efIsAdmin(); }
+function restrLevantable(r) {
+  const e = String((r && r.estado) || 'VIGENTE');
+  if (e === 'CANCELADA') return false;
+  if (e === 'CONGELADA') return true;          // en espera: se puede dejar sin efecto
+  const dia = r && r.fecha_restriccion ? String(r.fecha_restriccion).slice(0, 10) : '';
+  return !dia || dia >= hoyServidor();
+}
+function restrLevantar(r) {
+  if (!r || !puedeLevantarRestr()) return;
+  const m = dcModal('restr-lev-modal', '🔓 Levantar la restricción', '');
+  m.querySelector('.iv-modal-body').innerHTML = `<div class="pf-aviso rojo">🚫 ${restrFrase(r)}</div>
+    <p class="dc-nota">Al levantarla deja de bloquear de inmediato y queda <b>CANCELADA</b>, con quién la levantó, cuándo y por qué.
+      No se borra.</p>
+    <div class="iv-form"><label class="field full"><span>¿Por qué se levanta?</span>
+    <textarea id="rlv-motivo" rows="2" maxlength="500" placeholder="Ej.: el monitor confirmó que el viaje sí se hizo"></textarea></label></div>`;
+  const ok = m.querySelector('[data-ok]'); const err = m.querySelector('[data-err]');
+  err.hidden = true; ok.hidden = false; ok.disabled = false; ok.textContent = '🔓 Levantar'; ok.className = 'btn btn-primary';
+  ok.onclick = async () => {
+    const motivo = $('rlv-motivo').value.replace(/\s+/g, ' ').trim();
+    if (motivo.length < 10) { err.textContent = 'Escribe por qué se levanta (mínimo 10 letras).'; err.hidden = false; return; }
+    err.hidden = true; ok.disabled = true; ok.textContent = 'Levantando…';
+    try {
+      const { data, error } = await sb.rpc('restriccion_levantar', { p_id: r.id, p_motivo: motivo });
+      if (error) throw error;
+      if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo levantar.');
+      m.hidden = true;
+      const f = $('restr-modal'); if (f) f.hidden = true;
+      toast('Restricción levantada: ya no bloquea.', 'ok');
+      if (current === 'restricciones_rutas' && currentView === 'tabla') loadData();
+    } catch (e) { err.textContent = e.message || 'No se pudo levantar.'; err.hidden = false; }
+    finally { ok.disabled = false; ok.textContent = '🔓 Levantar'; }
+  };
+  m.hidden = false;
+  setTimeout(() => { const t = $('rlv-motivo'); if (t) t.focus(); }, 0);
+}
+
+// 🕒 HORAS DE UN TURNO (sql/233): el coordinador cambia SOLO la entrada y la salida de un turno de despachador, de hoy en
+// adelante (no crea ni borra turnos ni cambia el puesto). La base valida lo mismo (coord_turno_horas) y guarda cada cambio
+// en horarios_cambios. Fuera de su turno el despachador no entra a la app (en_horario), así que esto manda de verdad.
+function coordTurnoHoras(row) {
+  if (!row || !isCoordinador()) return;
+  const hm = (v) => String(v || '').slice(0, 5);
+  const m = dcModal('coord-turno-modal', '🕒 Horas del turno', '');
+  m.querySelector('.iv-modal-body').innerHTML = `<p class="ctu-quien"><b>${esc(row.nombre || row.email || '')}</b><br>
+      <span class="pst-nota">${esc(fechaLegible(String(row.fecha || '').slice(0, 10)))}${row.observacion ? ' · 📌 ' + esc(row.observacion) : ''}
+      · ahora: ${esc(hm(row.hora_inicio) || '—')}–${esc(hm(row.hora_fin) || '—')}</span></p>
+    <div class="iv-form">
+      <label class="field"><span>Entra a las</span><input type="time" id="ctu-ini" value="${esc(hm(row.hora_inicio))}"></label>
+      <label class="field"><span>Sale a las</span><input type="time" id="ctu-fin" value="${esc(hm(row.hora_fin))}"></label>
+      <label class="field full"><span>Motivo (opcional)</span><input type="text" id="ctu-mot" maxlength="300"
+        placeholder="Ej.: cubre la tarde por una incapacidad"></label>
+    </div>
+    <p class="dc-nota">Solo cambian la entrada y la salida; el puesto queda igual. Fuera de ese horario el despachador no puede entrar a la app,
+      y si está conectado y la hora nueva lo deja por fuera, la app lo saca en menos de un minuto. Si sale antes de la hora de entrada, es un turno de noche.</p>`;
+  const ok = m.querySelector('[data-ok]'); const err = m.querySelector('[data-err]');
+  err.hidden = true; ok.hidden = false; ok.disabled = false; ok.textContent = 'Guardar horas'; ok.className = 'btn btn-primary';
+  ok.onclick = async () => {
+    const ini = $('ctu-ini').value, fin = $('ctu-fin').value;
+    const mot = $('ctu-mot').value.replace(/\s+/g, ' ').trim();
+    if (!ini || !fin) { err.textContent = 'Pon la hora de entrada y la de salida.'; err.hidden = false; return; }
+    if (ini === fin) { err.textContent = 'La entrada y la salida no pueden ser la misma hora.'; err.hidden = false; return; }
+    err.hidden = true; ok.disabled = true; ok.textContent = 'Guardando…';
+    try {
+      const { data, error } = await sb.rpc('coord_turno_horas', { p_id: row.id, p_inicio: ini, p_fin: fin, p_motivo: mot || null });
+      if (error) throw error;
+      if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo guardar.');
+      m.hidden = true;
+      toast(data.sin_cambio ? 'Las horas ya eran esas: no cambió nada.' : `Turno de ${row.nombre || 'el despachador'}: ${data.hora_inicio}–${data.hora_fin}`, 'ok');
+      if (current === 'horarios' && currentView === 'tabla') loadData();
+    } catch (e) { err.textContent = e.message || 'No se pudo guardar.'; err.hidden = false; }
+    finally { ok.disabled = false; ok.textContent = 'Guardar horas'; }
+  };
   m.hidden = false;
 }
 
@@ -32322,7 +32446,7 @@ async function renderUsuarios() {
           <option value="despachador">Despachador</option>
           <option value="auditor">Auditor / Control</option>
           <option value="afiliado">Afiliado (dueño)</option>
-          ${isAdmin() ? '<option value="gestion_humana">Gestión Humana</option><option value="vigilante">Vigilante (portería)</option><option value="admin">Administrador</option>' : ''}
+          ${isAdmin() ? '<option value="gestion_humana">Gestión Humana</option><option value="vigilante">Vigilante (portería)</option><option value="coordinador">Coordinador (despachadores y rutas)</option><option value="admin">Administrador</option>' : ''}
         </select></label>
         <label>Nombre <b class="usr-req">*</b> <input id="usr-nombre" type="text" placeholder="Nombre y apellido" autocomplete="off" required /></label>
         <label>Correo <b class="usr-req">*</b> <input id="usr-email" type="email" placeholder="correo@dominio.com" autocomplete="off" required /></label>
@@ -32412,7 +32536,7 @@ async function crearUsuarioForm() {
   } catch (e) { toast('Error: ' + (e.message || e), 'err'); }
   finally { btn.disabled = false; }
 }
-const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'], vigilante: ['Vigilante', 'inc'] };
+const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'], vigilante: ['Vigilante', 'inc'], coordinador: ['Coordinador', 'ok'] };
 async function cargarUsuarios() {
   const cont = $('usr-lista'); if (!cont) return;
   const { data, error } = await sb.rpc('usuarios_listar');
@@ -33964,7 +34088,7 @@ function rolChipCls(rol) {
 }
 let conTimer = null;
 async function openConectados() {
-  if (!isAdmin()) return;
+  if (!isAdmin() && !isCoordinador()) return;   // el coordinador los ve sin la ubicación (sql/233)
   $('con-error').hidden = true;
   $('con-modal').hidden = false;
   await cargarConectados();
@@ -34041,12 +34165,12 @@ async function cargarConectados() {
         <div class="con-name">${esc(nombre)}<span class="con-chip ${rolChipCls(r.rol)}">${esc(r.rol || '—')}</span></div>
         <div class="con-mail">${esc(r.email || '')}</div>
         ${infoLine}
-        ${_gpsLinea(r)}
+        ${isAdmin() ? _gpsLinea(r) : ''}
         ${perfLine}
       </div>
       <div class="con-meta">
         ${meta}
-        <button class="con-kick" data-kick="${esc(r.email)}" title="Cerrar su sesión">🚪</button>
+        ${isAdmin() ? `<button class="con-kick" data-kick="${esc(r.email)}" title="Cerrar su sesión">🚪</button>` : ''}
       </div>
     </div>`;
   };
@@ -36009,9 +36133,9 @@ $('inf-imp-btn')?.addEventListener('click', openInfImport);
 // Sin pasar el evento: el primer argumento de sincronizarPqrsf son sus opciones.
 $('pqr-sync-btn')?.addEventListener('click', () => sincronizarPqrsf());
 $('perfil-new-btn').addEventListener('click', async () => {
-  const rolIn = (prompt('Rol del acceso (despachador / auditor / admin / gestion_humana / vigilante):', 'despachador') || '').trim().toLowerCase();
+  const rolIn = (prompt('Rol del acceso (despachador / auditor / admin / gestion_humana / vigilante / coordinador):', 'despachador') || '').trim().toLowerCase();
   if (!rolIn) return;
-  if (!['despachador', 'auditor', 'admin', 'gestion_humana', 'vigilante'].includes(rolIn)) { toast('Rol inválido. Usa despachador, auditor, admin, gestion_humana o vigilante.', 'err'); return; }
+  if (!['despachador', 'auditor', 'admin', 'gestion_humana', 'vigilante', 'coordinador'].includes(rolIn)) { toast('Rol inválido. Usa despachador, auditor, admin, gestion_humana, vigilante o coordinador.', 'err'); return; }
   const email = (prompt(`Correo del ${rolIn}:`) || '').trim();
   if (!email) return;
   const nombre = (prompt(`Nombre del ${rolIn}:`) || '').trim();
@@ -38237,7 +38361,7 @@ const CORR_APROB = { pendiente: ['Pendiente de aprobación', 'chip-amber'], apro
 const CORR_MEDIOS = { fisico: 'Físico', mensajeria: 'Mensajería', correo_electronico: 'Correo electrónico', entrega_personal: 'Entrega personal', otro: 'Otro' };
 const CORR_MEDIOS_DE = { entrada: ['fisico', 'correo_electronico', 'otro'], salida: ['fisico', 'mensajeria', 'correo_electronico', 'entrega_personal', 'otro'] };
 const CORR_ROL_ERP = { admin: 'Administrador', despachador: 'Despachador', auditor: 'Auditor', afiliado: 'Afiliado', operaciones: 'Operaciones',
-  gestion_humana: 'Gestión humana', seguridad_vial: 'Seguridad vial', vigilante: 'Vigilante' };
+  gestion_humana: 'Gestión humana', seguridad_vial: 'Seguridad vial', vigilante: 'Vigilante', coordinador: 'Coordinador' };
 const CORR_PAG = 25;
 const CORR_MAX_MB = 50;                     // el tope de Supabase para un archivo
 const CORR_COLS = 'id,numero_radicado,tipo,fecha_radicado,remitente,destinatario,asunto,estado,estado_aprobacion,area_actual_id,'
@@ -38299,6 +38423,8 @@ async function corrTodo(tabla, cols) {
   return out;
 }
 
+// Administración ve toda la correspondencia; el coordinador (sql/233) solo los 📣 comunicados. Lo demás lo decide la base.
+function corrPuede(tipo) { return isAdmin() || (isCoordinador() && tipo === 'comunicado'); }
 function corrSinPerfil() {
   const s = pstEl('section', 'liq-verif');
   s.innerHTML = `<div class="liq-verif-t"><b>Tu usuario todavía no tiene perfil en la correspondencia</b>
@@ -38325,7 +38451,7 @@ function corrChips(r) {
   return h;
 }
 function corrBotonVolver(v) {
-  v = v || { vista: 'lista', tipo: '' };
+  v = v || { vista: 'lista', tipo: isAdmin() ? '' : 'comunicado' };
   const txt = v.vista === 'inicio' ? '‹ Volver al inicio de la correspondencia'
     : `‹ Volver a ${v.tipo && CORR_TIPOS[v.tipo] ? CORR_TIPOS[v.tipo].titulo.toLowerCase() : 'todos los radicados'}`;
   const b = pstEl('button', 'btn btn-sec liq-volver', txt);
@@ -38454,7 +38580,7 @@ async function corrVerInicio() {
 
 // ---- 📥 📤 📣 🗂️ Listas, con filtros que se aplican solos y «Cargar más» ----
 async function corrVerLista(tipo = '', opc = {}) {
-  if (!isAdmin()) return;
+  if (!corrPuede(tipo)) return;
   const conf = CORR_TIPOS[tipo] || null;
   const tok = corrPrepararVista('lista', conf ? `${conf.icon} ${conf.titulo}` : '🗂️ Todos los radicados', 'nav-corr-' + (tipo || 'todos'));
   if (!opc.mantener || _corr.tipo !== tipo) _corr.f = { ...corrFiltroVacio(), ...(opc.filtro || {}) };
@@ -38595,7 +38721,7 @@ async function corrAbrirAdjunto(ruta) {
 // ---- ➕ Radicar (entrada, salida o comunicado) ----
 async function corrVerRadicar(tipo) {
   const conf = CORR_TIPOS[tipo];
-  if (!conf || !isAdmin()) return;
+  if (!conf || !corrPuede(tipo)) return;
   const tok = corrPrepararVista('radicar', conf.form, 'nav-corr-' + tipo);
   _corr.tipo = tipo;
   const body = $('pst-body');
@@ -38694,9 +38820,9 @@ async function corrVerRadicar(tipo) {
 
 // ---- 📄 Un radicado: datos, adjuntos, aprobación del comunicado, cambio de área o estado e historial ----
 async function corrVerDetalle(id, volver = null) {
-  if (!isAdmin() || !id) return;
+  if (!(isAdmin() || isCoordinador()) || !id) return;
   if (volver) _corr.volver = volver;
-  const v = _corr.volver || { vista: 'lista', tipo: '' };
+  const v = _corr.volver || { vista: 'lista', tipo: isAdmin() ? '' : 'comunicado' };
   const tok = corrPrepararVista('detalle', '📬 Radicado', v.vista === 'inicio' ? 'nav-corr-inicio' : 'nav-corr-' + (v.tipo || 'todos'));
   _corr.id = id;
   const body = $('pst-body');
@@ -39203,7 +39329,8 @@ const EVR_COLS = 'id,estado,cedula,nombre,cargo,en_personal,fecha,ruta_id,ruta,v
   + 'error_critico,errores,error_desc,resultado,observaciones,pide_gerencia,gerencia_nombre,gerencia_firmo_en,cerrada_en,cerrada_por,'
   + 'anulada_en,anulada_por,anulada_motivo,creado_en,creado_por,actualizado_en';
 const EVR_PEST = [['abiertas', '📅 Por aplicar'], ['APROBADO', '✅ Aprobadas'], ['NO_APROBADO', '❌ No aprobadas'], ['ANULADA', '⛔ Anuladas'], ['todas', 'Todas']];
-const EVR_ROL = { admin: 'Administración', auditor: 'Monitor', despachador: 'Despachador', gestion_humana: 'Gestión Humana', operaciones: 'Operaciones' };
+const EVR_ROL = { admin: 'Administración', auditor: 'Monitor', despachador: 'Despachador', gestion_humana: 'Gestión Humana', operaciones: 'Operaciones',
+  coordinador: 'Coordinador' };
 
 // ---------------- acceso ----------------
 async function refrescarEvalRutas(rebuild = true) {
@@ -40588,9 +40715,10 @@ async function evrFichaGuardar(btn) {
 // ---------------- 👥 quién evalúa (solo administración) ----------------
 function evrVerQuien() {
   _evr.vista = 'quien';
-  const body = evrCabecera('Administración siempre puede evaluar · aquí se designa a los jefes de ruta', '', false, '← Evaluaciones');
+  const body = evrCabecera('Administración y los coordinadores siempre pueden evaluar · aquí se designa a los jefes de ruta', '', false, '← Evaluaciones');
   if (!EVR_CTX.admin) { body.innerHTML = '<div class="cump-empty">Solo administración designa quién evalúa.</div>'; return; }
-  const des = EVR_CTX.evaluadores || [];
+  const des = (EVR_CTX.evaluadores || []).filter((x) => !x.por_rol);
+  const coords = (EVR_CTX.evaluadores || []).filter((x) => x.por_rol);   // sql/233: evalúan por ser coordinadores
   body.innerHTML = `<div class="ap-ayuda" style="margin:0 0 10px">El formato dice que la evaluación la aplica el Coordinador de Planeación de Rutas o la persona
     que la compañía designe. Las personas designadas programan, aplican y firman evaluaciones y mantienen la información de las rutas; no ven nada más
     por esto. Cuando se publique, les aparece en el menú «🎓 Evaluación de rutas».</div>
@@ -40598,7 +40726,9 @@ function evrVerQuien() {
       <section class="evr-sec"><h3>Designadas (${des.length})</h3>${des.length ? `<ul class="evr-cand">${des.map((x) => `<li><span><b>${esc(x.nombre || '')}</b>
       <span class="pst-nota">${esc(EVR_ROL[x.rol] || x.rol || '')} · desde ${esc(evrHora(x.designado_en))}</span>${x.activo === false ? ' <span class="chip chip-red">cuenta inactiva</span>' : ''}</span>
       <button type="button" class="btn btn-sm" data-evr-quitar="${esc(x.id)}">Quitar</button></li>`).join('')}</ul>`
-    : '<div class="pst-nota">Nadie todavía. Busca abajo a los jefes de ruta y desígnalos.</div>'}</section>
+    : '<div class="pst-nota">Nadie todavía. Busca abajo a los jefes de ruta y desígnalos.</div>'}
+      ${coords.length ? `<h3>Coordinadores (${coords.length})</h3><ul class="evr-cand">${coords.map((x) => `<li><span><b>${esc(x.nombre || '')}</b>
+      <span class="pst-nota">evalúa por ser coordinador: no hace falta designarlo</span></span></li>`).join('')}</ul>` : ''}</section>
       <section class="evr-sec"><h3>Designar a alguien</h3>
         <input type="search" class="evr-buscar" data-evr-cq placeholder="🔎 Nombre o tipo de cuenta (ej.: monitor)" value="${esc(_evr.cq)}" aria-label="Buscar cuenta">
         <div data-evr-cand></div></section></div>`;
