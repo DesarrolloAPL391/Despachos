@@ -4306,17 +4306,32 @@ tr.qrc-sel td { background: #fff1f1; }
   .corr-filtros label, .corr-filtros label.corr-f-texto { flex: 1 1 140px; }
   .corr-numero b, .corr-cab-n b { font-size: 19px; }
 }
-/* 📬 Correspondencia: quién revisa el comunicado (jefe inmediato, sql/205) */
+/* 📬 Correspondencia (sql/239): el aviso del formulario, la aprobación de la Gerencia, áreas alcanzadas y correos de los jefes */
 .corr-revisa { padding: 10px 14px; border-radius: 10px; background: #eff6ff; border-left: 4px solid #2563eb; font-size: 14px; line-height: 1.45; }
-.corr-revisa-sin { background: #fffbeb; border-left-color: #d97706; }
 .corr-aprob .pst-nota { margin: 2px 0 10px; }
 .liq-tabla-wrap .corr-usuarios { min-width: 900px; }
-.corr-usuarios td.corr-jefe { white-space: normal; min-width: 300px; }
-.corr-jefe select { max-width: 290px; }
-.corr-sug { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.35; max-width: 340px; }
-.corr-sug .lnk { font-size: 12px; }
+.corr-sug { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.35; max-width: 340px; overflow-wrap: anywhere; }
+.corr-sug .lnk { font-size: 12px; overflow-wrap: anywhere; }
 .corr-sug-sin { color: #b45309; }
-.corr-u-aplicar { white-space: nowrap; flex: 0 0 auto; }
+.corr-alc { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px 10px; margin: 0; min-width: 0; }
+.corr-alc legend { font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 0 4px; }
+.corr-alc legend small { font-weight: 500; }
+.corr-alc.corr-mal { border-color: #dc2626; }
+.corr-campos .corr-alc label { flex-direction: row; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 500; color: var(--text); }
+.corr-alc input[type="checkbox"] { width: 17px; height: 17px; margin: 0; flex: 0 0 auto; accent-color: var(--primary); }
+.corr-campos .corr-alc label.corr-alc-todas { padding: 4px 0 8px; border-bottom: 1px dashed var(--border); margin-bottom: 8px; }
+.corr-alc-l { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 6px 14px; }
+.corr-alc-n { color: #0f9d58; font-weight: 600; }
+.corr-alc-sin { color: #b45309; font-weight: 600; }
+.corr-alc .corr-err { display: block; margin-top: 6px; }
+.liq-tabla-wrap .corr-tabla.corr-areas { min-width: 900px; }
+.corr-areas td.corr-a-correos { white-space: normal; min-width: 320px; }
+.corr-a-f { display: flex; gap: 6px; align-items: center; }
+.corr-a-f input { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; }
+.corr-u-perm label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.corr-u-perm input { width: 17px; height: 17px; margin: 0; accent-color: var(--primary); }
+.corr-correo .pst-card-h { flex-wrap: wrap; gap: 10px; }
+.corr-correo .pst-nota { overflow-wrap: anywhere; }
 
 /* ✅ Revisión de viajes (sql/206): completos solos; incompletos y vigilante, el monitor dice qué pasó */
 .rev-card { margin-top: 12px; }

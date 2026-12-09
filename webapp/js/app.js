@@ -903,7 +903,7 @@ function buildSidebar() {
     addNavAction(gCo, '⚙️', 'Áreas y usuarios', () => corrVerAdmin(), 'nav-corr-admin');
     if (currentView === 'correspondencia' && _corr.nav) $(_corr.nav)?.classList.add('active');
   } else if (isCoordinador()) {
-    // El coordinador (sql/233): solo los 📣 comunicados (los suyos, los de su área y los que revisa como jefe)
+    // El coordinador (sql/233): solo los 📣 comunicados (los suyos y los de su área; los aprueba la Gerencia, sql/239)
     const gCo = addNavGroup(nav, '📬', 'Correspondencia', 'corr');
     addNavAction(gCo, '📣', 'Comunicados', () => corrVerLista('comunicado'), 'nav-corr-comunicado');
     if (currentView === 'correspondencia' && _corr.nav) $(_corr.nav)?.classList.add('active');
@@ -5586,17 +5586,17 @@ function recPasos() {
       lead: 'Entradas, salidas y comunicados con número de radicado, con la misma cuenta y la misma clave.',
       items: [
         { icon: '🏠', l: 'Inicio de correspondencia', nav: 'nav-corr-inicio',
-          que: 'Lo pendiente y los comunicados que le toca revisar.',
-          sirve: 'Usted aprueba o rechaza los comunicados de los líderes que le reportan.' },
+          que: 'Lo pendiente, los comunicados por aprobar y los correos que no salieron.',
+          sirve: 'Usted aprueba o rechaza los comunicados y elige a qué áreas llegan.' },
         { icon: '📥', l: 'Entradas', nav: 'nav-corr-entrada',
-          que: 'Lo que llega a la empresa, radicado y entregado al área que lo atiende.',
-          sirve: 'Nada que llegue se pierde ni se queda sin respuesta.' },
+          que: 'Lo que llega a la empresa, radicado siempre con su archivo y entregado al área que lo atiende.',
+          sirve: 'Al radicar sale un correo de confirmación al remitente, con copia al destinatario.' },
         { icon: '📤', l: 'Salidas', nav: 'nav-corr-salida',
-          que: 'Lo que la empresa envía, con su número y su copia.',
-          sirve: 'Prueba de lo que se respondió y cuándo.' },
+          que: 'Lo que la empresa envía, con su número y su archivo.',
+          sirve: 'Prueba de lo que se envió y cuándo, con la confirmación por correo.' },
         { icon: '📣', l: 'Comunicados', nav: 'nav-corr-comunicado',
-          que: 'Los comunicados internos, revisados por el jefe inmediato antes de salir.',
-          sirve: 'Lo que se comunica tiene el visto bueno de quien corresponde.' },
+          que: 'Los comunicados internos: solo la Gerencia los aprueba y elige las áreas alcanzadas.',
+          sirve: 'Al aprobarlo, le llega al correo de los directores o jefes de esas áreas.' },
       ] },
     { k: 'admin', icon: '⚙️', t: 'Administración y control',
       lead: 'Quién entra a la app, qué ve cada uno y los avisos al personal.',
@@ -40114,21 +40114,24 @@ document.addEventListener('click', (e) => { if (e.target.closest('[data-grv-abri
 // La app de correspondencia (la PWA aparte) trabaja sobre ESTA MISMA base: áreas, perfiles de correspondencia (profiles),
 // radicados, sus adjuntos (bucket privado «adjuntos») y su historial. Aquí se trae al ERP para la administración, con las
 // reglas de la app: el número lo pone la base al guardar (no se repite ni se salta), el historial lo escribe la base y la
-// base (RLS) decide qué ve cada uno. Un comunicado lo revisa el JEFE INMEDIATO de quien lo crea (sql/205: lo fija la base
-// al crearlo; sin jefe, administración) o un administrador de la correspondencia, y nadie aprueba el suyo; el jefe de cada
-// uno se asigna en ⚙️ Áreas y usuarios con la sugerencia del Perfil (cargo y área). Al radicar, la base envía el aviso
-// por correo, igual que desde la app. Solo administración.
+// base (RLS) decide qué ve cada uno. sql/239 (ajustes tras la socialización, 09/12/2026):
+// · Entradas y salidas: solo las radican (y ven) las cuentas marcadas «📮 Radica entradas y salidas» (por ahora la
+//   Gerencia y Vinculaciones), sin aprobación, y SOLO con archivo: el archivo se sube primero y corr_radicar() crea el
+//   radicado con él; la base envía la confirmación al remitente con copia al destinatario y el enlace al archivo.
+// · Comunicados: solo los aprueba la GERENCIA (es_aprobador_comunicados); llevan «Áreas alcanzadas» (una, varias o
+//   todas) y, al aprobarlos, la base los envía a los correos de los directores o jefes de esas áreas (⚙️ Áreas y usuarios).
 const CORR_TIPOS = {
   entrada: { icon: '📥', uno: 'Entrada', titulo: 'Radicados de entrada', crear: '+ Radicar entrada', form: '📥 Radicar entrada',
-    contacto: ['Remitente', 'remitente'], area: 'Área destino', medio: 'Medio de recepción', boton: 'Radicar',
+    contacto: ['Remitente', 'remitente'], area: 'Área destino', medio: 'Medio de recepción', boton: 'Radicar y enviar',
     buscar: 'Asunto, remitente o número', vacio: 'No hay radicados de entrada con esos filtros.' },
   salida: { icon: '📤', uno: 'Salida', titulo: 'Radicados de salida', crear: '+ Radicar salida', form: '📤 Radicar salida',
-    contacto: ['Destinatario', 'destinatario'], area: 'Área que radica', medio: 'Medio de envío', boton: 'Radicar',
+    contacto: ['Destinatario', 'destinatario'], area: 'Área que envía', medio: 'Medio de envío', boton: 'Radicar y enviar',
     buscar: 'Asunto, destinatario o número', vacio: 'No hay radicados de salida con esos filtros.' },
   comunicado: { icon: '📣', uno: 'Comunicado', titulo: 'Comunicados', crear: '+ Nuevo comunicado', form: '📣 Nuevo comunicado',
-    contacto: null, area: 'Área que emite el comunicado', medio: null, boton: 'Enviar para aprobación',
+    contacto: null, area: 'Área que emite el comunicado', medio: null, boton: 'Enviar a la Gerencia',
     buscar: 'Asunto o número', vacio: 'No hay comunicados con esos filtros.' },
 };
+const CORR_ENLACE_DIAS = 30;                 // lo que dura el enlace a un archivo en los correos (sql/239)
 const CORR_ESTADOS = {
   pendiente: ['⏳', 'Pendiente', 'chip-amber'], en_tramite: ['🔄', 'En trámite', 'chip-blue'],
   respondido: ['✅', 'Respondido', 'chip-green'], cerrado: ['📁', 'Cerrado', 'chip-gray'],
@@ -40141,9 +40144,8 @@ const CORR_ROL_ERP = { admin: 'Administrador', despachador: 'Despachador', audit
 const CORR_PAG = 25;
 const CORR_MAX_MB = 50;                     // el tope de Supabase para un archivo
 const CORR_COLS = 'id,numero_radicado,tipo,fecha_radicado,remitente,destinatario,asunto,estado,estado_aprobacion,area_actual_id,'
-  + 'revisor_id,creado_por,area:area_actual_id(nombre),revisor:revisor_id(nombre_completo)';
-const CORR_REV = { yo: 'Yo (soy el jefe)', adm: 'Administración (sin jefe)' };
-const corrFiltroVacio = () => ({ texto: '', tipo: '', estado: '', area: '', aprob: '', rev: '' });
+  + 'remitente_correo,areas_alcanzadas,correo_enviado_at,creado_por,area:area_actual_id(nombre)';
+const corrFiltroVacio = () => ({ texto: '', tipo: '', estado: '', area: '', aprob: '' });
 // yo: el perfil de correspondencia de quien mira (undefined = sin leer, null = no tiene)
 const _corr = { vista: 'inicio', tipo: '', id: null, nav: null, tok: 0, yo: undefined, areas: null, f: corrFiltroVacio(), volver: null };
 
@@ -40173,7 +40175,7 @@ async function corrYo() {
   const { data: s } = await sb.auth.getSession();
   const uid = s && s.session && s.session.user && s.session.user.id;
   if (!uid) return (_corr.yo = null);
-  const { data, error } = await sb.from('profiles').select('id,nombre_completo,area_id,rol,jefe_id,area:area_id(nombre),jefe:jefe_id(id,nombre_completo)')
+  const { data, error } = await sb.from('profiles').select('id,nombre_completo,area_id,rol,radica_correspondencia,es_aprobador_comunicados,area:area_id(nombre)')
     .eq('id', uid).maybeSingle();
   if (error) throw error;
   return (_corr.yo = data || null);
@@ -40201,22 +40203,40 @@ async function corrTodo(tabla, cols) {
 
 // Administración ve toda la correspondencia; el coordinador (sql/233) solo los 📣 comunicados. Lo demás lo decide la base.
 function corrPuede(tipo) { return isAdmin() || (isCoordinador() && tipo === 'comunicado'); }
+// Lo mismo que deja la base (sql/239): radica entradas y salidas quien tiene la marca; aprueba la Gerencia
+const corrRadica = (yo) => !!(yo && yo.radica_correspondencia);
+const corrAprueba = (yo) => !!(yo && yo.es_aprobador_comunicados);
+const corrPuedoDecidir = (r, yo) => !!(r && r.tipo === 'comunicado' && corrAprueba(yo));
 function corrSinPerfil() {
   const s = pstEl('section', 'liq-verif');
   s.innerHTML = `<div class="liq-verif-t"><b>Tu usuario todavía no tiene perfil en la correspondencia</b>
-    <small>La correspondencia tiene sus propios perfiles (área, rol y jefe inmediato). Sin el tuyo, la base no te
+    <small>La correspondencia tiene sus propios perfiles (área, rol y permisos). Sin el tuyo, la base no te
     deja ver los radicados ni crear uno. Se crea una sola vez en la base (sql/204).</small></div>`;
   return s;
 }
 function corrQuienSoy(yo) {
   return [yo.nombre_completo || 'Tu usuario', yo.rol === 'admin' ? 'administrador de la correspondencia' : 'usuario de la correspondencia',
-    yo.area ? 'área ' + yo.area.nombre : 'sin área', yo.jefe ? 'jefe inmediato: ' + (yo.jefe.nombre_completo || '') : ''].filter(Boolean).join(' · ');
+    yo.area ? 'área ' + yo.area.nombre : 'sin área', corrRadica(yo) ? '📮 radica entradas y salidas' : '',
+    corrAprueba(yo) ? '🖊️ aprueba comunicados (Gerencia)' : ''].filter(Boolean).join(' · ');
 }
-// Lo mismo que deja la base (corr_puede_decidir): el revisor o un administrador, y nunca quien lo creó
-const corrPuedoDecidir = (r, yo) => !!(r && yo && r.tipo === 'comunicado' && r.creado_por !== yo.id && (r.revisor_id === yo.id || yo.rol === 'admin'));
-const corrRevisorTxt = (r) => (r.revisor && r.revisor.nombre_completo) || (r.revisor_id ? 'su jefe inmediato' : 'Administración');
+// Sin la marca, entradas y salidas no se pueden radicar (la base no deja)
+function corrNoRadica() {
+  const s = pstEl('section', 'liq-verif');
+  s.innerHTML = `<div class="liq-verif-t"><b>📮 Solo las personas autorizadas radican entradas y salidas</b>
+    <small>Por ahora la correspondencia de entrada y salida la radican las cuentas marcadas «📮 Radica entradas y salidas»
+    en ⚙️ Áreas y usuarios. La tuya no lo tiene.</small></div>`;
+  return s;
+}
 const corrEstadoTxt = (k) => (CORR_ESTADOS[k] || [, k || '—'])[1];
 const corrAprobTxt = (k) => (CORR_APROB[k] || [k || '—'])[0];
+// Nombres de las áreas alcanzadas («Todas las áreas» si son todas las activas)
+function corrAlcTxt(ids) {
+  const l = (ids || []).filter(Boolean);
+  if (!l.length) return '';
+  const act = corrAreasActivas();
+  if (act.length && act.every((a) => l.includes(a.id))) return 'Todas las áreas';
+  return l.map((id) => ((_corr.areas || []).find((a) => a.id === id) || {}).nombre || 'Área').sort((x, y) => x.localeCompare(y, 'es')).join(', ');
+}
 function corrChips(r) {
   const [ic, txt, cls] = CORR_ESTADOS[r.estado] || ['', r.estado || '', 'chip-gray'];
   let h = `<span class="chip ${cls}">${ic} ${esc(txt)}</span>`;
@@ -40224,7 +40244,15 @@ function corrChips(r) {
     const [t2, c2] = CORR_APROB[r.estado_aprobacion] || [r.estado_aprobacion, 'chip-gray'];
     h += ` <span class="chip ${c2}">${esc(t2)}</span>`;
   }
+  if (corrSinCorreo(r)) h += ' <span class="chip chip-amber" title="El correo no ha salido: ábrelo para reenviarlo">📧 Sin enviar</span>';
   return h;
+}
+// El correo que debía salir y no salió: la confirmación de una entrada o salida, o el comunicado aprobado a las áreas.
+// Los radicados de antes de sql/239 no tienen correo del remitente ni áreas alcanzadas: a esos no se les pide.
+function corrSinCorreo(r) {
+  if (!r || r.correo_enviado_at) return false;
+  if (r.tipo === 'comunicado') return r.estado_aprobacion === 'aprobado' && !!(r.areas_alcanzadas && r.areas_alcanzadas.length);
+  return !!r.remitente_correo;
 }
 function corrBotonVolver(v) {
   v = v || { vista: 'lista', tipo: isAdmin() ? '' : 'comunicado' };
@@ -40252,8 +40280,6 @@ async function corrConsulta(f, desde, hasta, conteo = false) {
   if (f.estado) q = q.eq('estado', f.estado);
   if (f.area) q = q.eq('area_actual_id', f.area);
   if (f.aprob) q = q.eq('estado_aprobacion', f.aprob);
-  if (f.rev === 'yo' && _corr.yo) q = q.eq('revisor_id', _corr.yo.id);
-  if (f.rev === 'adm') q = q.is('revisor_id', null);
   // Las comas, paréntesis y comodines romperían el filtro «or» del API
   const t = String(f.texto || '').replace(/[,%*()"\\:]/g, ' ').replace(/\s+/g, ' ').trim();
   if (t) q = q.or(['asunto', 'remitente', 'destinatario', 'numero_radicado'].map((c) => `${c}.ilike.%${t}%`).join(','));
@@ -40272,7 +40298,7 @@ function corrTabla(conf, volver) {
       : [['Remitente / destinatario', (r) => esc(r.remitente || r.destinatario || '')]]),
     ['Asunto', (r) => esc(r.asunto || '')],
     ['Área actual', (r) => esc((r.area && r.area.nombre) || '')],
-    ...(conf === CORR_TIPOS.comunicado ? [['Lo revisa', (r) => esc(corrRevisorTxt(r))]] : []),
+    ...(conf === CORR_TIPOS.comunicado ? [['Áreas alcanzadas', (r) => esc(corrAlcTxt(r.areas_alcanzadas) || '—')]] : []),
     ['Estado', (r) => corrChips(r)],
   ];
   const wrap = pstEl('div', 'liq-tabla-wrap');
@@ -40298,7 +40324,9 @@ async function corrVerInicio() {
   try {
     yo = await corrYo();
     if (yo) {
-      const [todas, r] = await Promise.all([corrTodo('radicados', 'tipo,estado,estado_aprobacion,revisor_id,creado_por'), corrConsulta({}, 0, 7)]);
+      await corrAreas();
+      const [todas, r] = await Promise.all([
+        corrTodo('radicados', 'tipo,estado,estado_aprobacion,creado_por,remitente_correo,areas_alcanzadas,correo_enviado_at'), corrConsulta({}, 0, 7)]);
       filas = todas; ult = r.filas;
     }
   } catch (e) { corrFalla(body, tok, e); return; }
@@ -40307,8 +40335,10 @@ async function corrVerInicio() {
   if (!yo) { body.appendChild(corrSinPerfil()); return; }
   $('pst-sub').textContent = corrQuienSoy(yo);
 
+  // Entradas y salidas solo para quien radica (sql/239); comunicados, todos
   const acc = pstEl('div', 'corr-acciones');
-  acc.innerHTML = Object.entries(CORR_TIPOS).map(([k, t]) => `<button type="button" class="btn btn-primary" data-radicar="${k}">${t.crear}</button>`).join('')
+  acc.innerHTML = Object.entries(CORR_TIPOS).filter(([k]) => k === 'comunicado' || corrRadica(yo))
+    .map(([k, t]) => `<button type="button" class="btn btn-primary" data-radicar="${k}">${t.crear}</button>`).join('')
     + '<button type="button" class="btn" data-todos>🗂️ Ver todos</button>';
   acc.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -40323,21 +40353,21 @@ async function corrVerInicio() {
     corrTile('📥 Entradas', n((r) => r.tipo === 'entrada'), '', () => corrVerLista('entrada')),
     corrTile('📤 Salidas', n((r) => r.tipo === 'salida'), '', () => corrVerLista('salida')),
     corrTile('📣 Comunicados', n((r) => r.tipo === 'comunicado'), '', () => corrVerLista('comunicado')));
-  // 🖊️ Lo que me toca revisar: soy el jefe de quien lo creó o (administrador) cualquiera que no sea mío
+  // 🖊️ Comunicados por aprobar: solo la Gerencia decide (sql/239)
   const pend = filas.filter((r) => r.tipo === 'comunicado' && r.estado_aprobacion === 'pendiente');
-  const meToca = pend.filter((r) => corrPuedoDecidir(r, yo));
-  if (pend.length || meToca.length) {
-    const aMi = pend.filter((r) => r.revisor_id === yo.id && r.creado_por !== yo.id).length;
-    const ajenos = pend.filter((r) => r.creado_por !== yo.id);
-    const sinJefe = ajenos.filter((r) => !r.revisor_id).length;
-    const deOtros = ajenos.filter((r) => r.revisor_id && r.revisor_id !== yo.id).length;
-    const misPropios = pend.length - ajenos.length;
-    const det = [aMi ? `${pstNum(aMi)} de tu gente` : '', yo.rol === 'admin' && sinJefe ? `${pstNum(sinJefe)} sin jefe: los revisa administración` : '',
-      deOtros ? `${pstNum(deOtros)} los revisa su jefe` + (yo.rol === 'admin' ? ' (también puedes tú)' : '') : '',
-      misPropios ? `${pstNum(misPropios)} tuyo(s) esperando revisión` : ''].filter(Boolean).join(' · ');
-    const t = corrTile('🖊️ Comunicados por revisar', meToca.length, det,
-      () => corrVerLista('comunicado', { filtro: { aprob: 'pendiente', rev: yo.rol === 'admin' ? '' : 'yo' } }));
-    if (meToca.length) t.classList.add('car-t-debe');
+  if (pend.length || corrAprueba(yo)) {
+    const misPropios = pend.filter((r) => r.creado_por === yo.id).length;
+    const det = corrAprueba(yo) ? (pend.length ? 'te toca decidirlos (Gerencia)' : 'no hay ninguno esperando')
+      : ['los aprueba la Gerencia', misPropios ? `${pstNum(misPropios)} tuyo(s)` : ''].filter(Boolean).join(' · ');
+    const t = corrTile('🖊️ Comunicados por aprobar', pend.length, det, () => corrVerLista('comunicado', { filtro: { aprob: 'pendiente' } }));
+    if (corrAprueba(yo) && pend.length) t.classList.add('car-t-debe');
+    k1.appendChild(t);
+  }
+  // 📧 Correos que no salieron (para reenviarlos desde el radicado)
+  const sinCorreo = filas.filter(corrSinCorreo).length;
+  if (sinCorreo) {
+    const t = corrTile('📧 Correos sin enviar', sinCorreo, 'ábrelos y reenvía la confirmación o el comunicado', () => corrVerLista(''));
+    t.classList.add('car-t-debe');
     k1.appendChild(t);
   }
   body.appendChild(k1);
@@ -40373,13 +40403,12 @@ async function corrVerLista(tipo = '', opc = {}) {
   const card = pstEl('section', 'pst-card liq-lista-card');
   card.innerHTML = `<div class="pst-card-h"><div><h4 class="corr-cuenta">Buscando…</h4>
       <div class="pst-nota">Toca el número para abrir el radicado: adjuntos, historial y el cambio de área o de estado.</div></div>
-      ${conf ? `<button type="button" class="btn btn-primary" data-crear>${conf.crear}</button>` : ''}</div>
+      ${conf && (tipo === 'comunicado' || corrRadica(yo)) ? `<button type="button" class="btn btn-primary" data-crear>${conf.crear}</button>` : ''}</div>
     <div class="liq-filtros corr-filtros">
       <label class="corr-f-texto">Buscar<input type="search" data-f="texto" placeholder="${esc(conf ? conf.buscar : 'Asunto, remitente, destinatario o número')}" value="${esc(f.texto)}"></label>
       ${conf ? '' : `<label>Tipo<select data-f="tipo"><option value="">Todos</option>${opt(Object.entries(CORR_TIPOS).map(([k, t]) => [k, t.uno]), f.tipo)}</select></label>`}
       <label>Estado<select data-f="estado"><option value="">Todos</option>${opt(Object.entries(CORR_ESTADOS).map(([k, v]) => [k, v[1]]), f.estado)}</select></label>
-      ${tipo === 'comunicado' ? `<label>Aprobación<select data-f="aprob"><option value="">Todas</option>${opt(Object.entries(CORR_APROB).map(([k, v]) => [k, v[0]]), f.aprob)}</select></label>
-      <label>Lo revisa<select data-f="rev"><option value="">Todos</option>${opt(Object.entries(CORR_REV), f.rev)}</select></label>` : ''}
+      ${tipo === 'comunicado' ? `<label>Aprobación<select data-f="aprob"><option value="">Todas</option>${opt(Object.entries(CORR_APROB).map(([k, v]) => [k, v[0]]), f.aprob)}</select></label>` : ''}
       <label>Área actual<select data-f="area"><option value="">Todas</option>${opt((_corr.areas || []).map((a) => [a.id, a.nombre + (a.activo ? '' : ' (inactiva)')]), f.area)}</select></label>
       <button type="button" class="btn btn-sm" data-limpiar>Limpiar</button>
     </div>`;
@@ -40396,7 +40425,7 @@ async function corrVerLista(tipo = '', opc = {}) {
     if (reset) { desde = 0; tabla.limpiar('Buscando…'); }
     mas.disabled = true;
     let r;
-    try { r = await corrConsulta({ ...f, tipo: tipo || f.tipo, aprob: tipo === 'comunicado' ? f.aprob : '', rev: tipo === 'comunicado' ? f.rev : '' }, desde, desde + CORR_PAG - 1, reset); }
+    try { r = await corrConsulta({ ...f, tipo: tipo || f.tipo, aprob: tipo === 'comunicado' ? f.aprob : '' }, desde, desde + CORR_PAG - 1, reset); }
     catch (e) { if (corrVivo(tok) && mi === ltok) { tabla.limpiar('No se pudo consultar: ' + ((e && e.message) || e)); mas.hidden = true; } return; }
     if (!corrVivo(tok) || mi !== ltok) return;
     if (reset) total = r.total ?? r.filas.length;
@@ -40467,18 +40496,34 @@ function corrDropzone({ multiple = true, hint = 'PDF, Word o imágenes' } = {}) 
   return { el, zona, archivos: () => files.slice(), agregar };
 }
 // La ruta en el bucket va sin tildes ni símbolos (el almacenamiento rechaza esos nombres); el nombre real queda en la tabla
-async function corrSubirAdjunto(radId, file, categoria = null) {
+const corrUuid = () => (window.crypto && crypto.randomUUID && crypto.randomUUID())
+  || 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
+async function corrSubirArchivo(radId, file) {
   const limpio = String(file.name || 'archivo').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '_').slice(-80) || 'archivo';
-  const uno = (window.crypto && crypto.randomUUID && crypto.randomUUID()) || (Date.now().toString(36) + Math.random().toString(36).slice(2));
-  const ruta = `${radId}/${uno}-${limpio}`;
+  const ruta = `${radId}/${corrUuid()}-${limpio}`;
   const up = await sb.storage.from('adjuntos').upload(ruta, file, { contentType: file.type || 'application/octet-stream' });
   if (up.error) throw up.error;
+  return ruta;
+}
+async function corrSubirAdjunto(radId, file, categoria = null) {
+  const ruta = await corrSubirArchivo(radId, file);
   const { error } = await sb.from('radicado_adjuntos').insert({ radicado_id: radId, nombre_archivo: file.name, ruta_storage: ruta,
     tipo_mime: file.type || null, tamano_bytes: file.size, categoria });
   if (error) {
     try { await sb.storage.from('adjuntos').remove([ruta]); } catch (e) { /* queda el archivo suelto, sin fila */ }
     throw error;
   }
+  return ruta;
+}
+// Enlaces firmados a los archivos para los correos (la base solo acepta enlaces de ESE radicado): [{nombre, url}]
+async function corrEnlaces(archivos) {
+  const out = [];
+  for (const a of archivos) {
+    const { data, error } = await sb.storage.from('adjuntos').createSignedUrl(a.ruta, CORR_ENLACE_DIAS * 86400);
+    if (error || !data || !data.signedUrl) throw error || new Error('no se pudo preparar el enlace al archivo');
+    out.push({ nombre: a.nombre, url: data.signedUrl });
+  }
+  return out;
 }
 // La pestaña se abre YA, con el clic: abierta después de esperar el enlace, el navegador la bloquea
 async function corrAbrirAdjunto(ruta) {
@@ -40517,79 +40562,131 @@ async function corrVerRadicar(tipo) {
   if (!yo) { body.appendChild(corrSinPerfil()); return; }
   $('pst-sub').textContent = corrQuienSoy(yo);
   const esCom = tipo === 'comunicado';
+  if (!esCom && !corrRadica(yo)) { body.appendChild(corrNoRadica()); return; }
   const areas = corrAreasActivas();
   const card = pstEl('section', 'pst-card corr-form');
+  const optAreas = areas.map((a) => `<option value="${esc(a.id)}"${a.id === yo.area_id ? ' selected' : ''}>${esc(a.nombre)}</option>`).join('');
   card.innerHTML = `
     <div class="corr-numero corr-numero-${tipo}"><small>Número de radicado</small><b>${esc(numero || 'Se asigna al guardar')}</b>
       <small>Lo pone la base al guardar: si otra persona radica al mismo tiempo, puede quedar con el siguiente.</small></div>
+    <div class="corr-revisa">${esCom
+      ? '🖊️ Lo aprueba <b>la Gerencia</b>. Al aprobarlo, la base lo envía al correo de los directores o jefes de las <b>áreas alcanzadas</b>.'
+      : `📧 Al radicar se envía un correo de <b>confirmación al remitente, con copia al destinatario</b>: «el correo y su archivo adjunto
+        fueron enviados», con el enlace al archivo (sirve ${CORR_ENLACE_DIAS} días). <b>Sin archivo adjunto no se puede guardar.</b>`}</div>
     <div class="corr-campos">
       <label class="corr-c-ancho">Asunto *<input type="text" name="asunto" maxlength="500" autocomplete="off"></label>
-      ${esCom ? '' : `<label>${conf.contacto[0]}<input type="text" name="contacto" maxlength="300" autocomplete="off"></label>
+      ${esCom ? '' : `
+      <label>Remitente (quién envía) *<input type="text" name="remitente" maxlength="300" autocomplete="off"></label>
+      <label>Correo del remitente *<input type="email" name="remitente_correo" maxlength="254" autocomplete="off" inputmode="email"></label>
+      <label>Destinatario (a quién va) *<input type="text" name="destinatario" maxlength="300" autocomplete="off"></label>
+      <label>Correo del destinatario *<input type="email" name="destinatario_correo" maxlength="254" autocomplete="off" inputmode="email"></label>
       <label>${conf.medio}<select name="medio">${CORR_MEDIOS_DE[tipo].map((m) => `<option value="${m}">${CORR_MEDIOS[m]}</option>`).join('')}</select></label>`}
-      <label>${conf.area} *<select name="area"><option value="">Elige un área</option>${areas.map((a) =>
-        `<option value="${esc(a.id)}"${a.id === yo.area_id ? ' selected' : ''}>${esc(a.nombre)}</option>`).join('')}</select></label>
+      <label>${conf.area} *<select name="area"><option value="">Elige un área</option>${optAreas}</select></label>
+      ${esCom ? `<fieldset class="corr-c-ancho corr-alc" name="alc"><legend>Áreas alcanzadas * <small>(a qué áreas aplica: una, varias o todas)</small></legend>
+        <label class="corr-alc-todas"><input type="checkbox" data-alc-todas> <b>Todas las áreas</b></label>
+        <div class="corr-alc-l">${areas.map((a) => `<label><input type="checkbox" value="${esc(a.id)}"> ${esc(a.nombre)}</label>`).join('')}</div>
+      </fieldset>` : ''}
       <label class="corr-c-ancho">Observaciones<textarea name="obs" rows="3" maxlength="2000"></textarea></label>
     </div>
-    <div class="corr-adj-t">${esCom ? 'Borrador del comunicado (PDF o Word) *' : 'Adjuntos'}</div>`;
-  // Quién lo revisa: el jefe inmediato de quien lo crea (lo fija la base al guardar)
-  const revisa = yo.jefe ? yo.jefe.nombre_completo || 'tu jefe inmediato' : '';
-  if (esCom) {
-    const rv = pstEl('div', 'corr-revisa' + (revisa ? '' : ' corr-revisa-sin'));
-    rv.innerHTML = revisa
-      ? `🖊️ Lo revisa tu jefe inmediato: <b>${esc(revisa)}</b> (aprueba o rechaza y monta la versión final).`
-      : '🖊️ No tienes jefe inmediato asignado: lo revisa <b>un administrador de la correspondencia</b>. El jefe se asigna en «⚙️ Áreas y usuarios».';
-    card.insertBefore(rv, card.querySelector('.corr-campos'));
-  }
+    <div class="corr-adj-t">${esCom ? 'Borrador del comunicado (PDF o Word) *' : 'Archivo adjunto * (el documento que se radica)'}</div>`;
   const dz = corrDropzone({ hint: esCom ? 'PDF o Word' : 'PDF, Word o imágenes' });
   card.appendChild(dz.el);
   const pie = pstEl('div', 'corr-pie');
-  pie.innerHTML = `<small>${esCom ? `${revisa ? esc(revisa) : 'Administración'} revisa el borrador y monta la versión final aprobada; nadie aprueba su propio comunicado. ` : ''}Al guardar,
-      la base le pone el número y envía el aviso por correo, igual que la app de correspondencia.</small>
+  pie.innerHTML = `<small>${esCom ? 'La Gerencia revisa el borrador, confirma las áreas alcanzadas y monta la versión final. '
+      : 'No requiere aprobación. '}Al guardar, la base le pone el número${esCom ? ' y le avisa a la Gerencia por correo.' : ' y envía la confirmación por correo.'}</small>
     <span class="corr-pie-acc"><button type="button" class="btn" data-x>Cancelar</button>
       <button type="button" class="btn btn-primary" data-ok>${conf.boton}</button></span>`;
   card.appendChild(pie);
   body.appendChild(card);
   const q = (n) => card.querySelector(`[name="${n}"]`);
+  // Áreas alcanzadas: «Todas» marca o desmarca todas; si se marcan todas a mano, queda marcada
+  const alc = card.querySelector('.corr-alc');
+  const alcMarcadas = () => (alc ? Array.from(alc.querySelectorAll('.corr-alc-l input:checked')).map((x) => x.value) : []);
+  if (alc) {
+    const todas = alc.querySelector('[data-alc-todas]'), cajas = () => Array.from(alc.querySelectorAll('.corr-alc-l input'));
+    todas.addEventListener('change', () => { cajas().forEach((x) => { x.checked = todas.checked; }); });
+    alc.querySelector('.corr-alc-l').addEventListener('change', () => { todas.checked = cajas().every((x) => x.checked); });
+    alc.addEventListener('change', () => { alc.classList.remove('corr-mal'); alc.querySelector('.corr-err')?.remove(); });
+  }
   card.querySelector('[data-x]').addEventListener('click', () => corrVerLista(tipo, { mantener: true }));
   card.querySelectorAll('input, select, textarea').forEach((x) => x.addEventListener('input', () => {
     x.classList.remove('corr-mal'); if (x.nextElementSibling && x.nextElementSibling.classList.contains('corr-err')) x.nextElementSibling.remove();
   }));
+  const correoOk = (s) => /^[^\s@,;<>"']+@[^\s@,;<>"']+\.[^\s@,;<>"']+$/.test(s) && s.length <= 254;
   card.querySelector('[data-ok]').addEventListener('click', async (e) => {
     const bt = e.currentTarget;
     card.querySelectorAll('.corr-err').forEach((x) => x.remove());
     card.querySelectorAll('.corr-mal').forEach((x) => x.classList.remove('corr-mal'));
-    const asunto = q('asunto').value.trim(), area = q('area').value, archivos = dz.archivos();
-    const mal = (el, msg) => { el.classList.add('corr-mal'); el.insertAdjacentElement('afterend', pstEl('small', 'corr-err', msg)); };
+    const v = (n) => (q(n) ? q(n).value.trim() : '');
+    const asunto = v('asunto'), area = q('area').value, archivos = dz.archivos();
+    const mal = (el, msg) => { el.classList.add('corr-mal'); el.insertAdjacentElement(el === alc ? 'beforeend' : 'afterend', pstEl('small', 'corr-err', msg)); };
     if (asunto.length < 3) mal(q('asunto'), asunto ? 'Debe tener al menos 3 caracteres.' : 'Escribe el asunto del radicado.');
+    if (!esCom) {
+      if (v('remitente').length < 2) mal(q('remitente'), 'Escribe quién envía.');
+      if (!correoOk(v('remitente_correo'))) mal(q('remitente_correo'), v('remitente_correo') ? 'Ese correo no es válido.' : 'Escribe el correo del remitente: a él le llega la confirmación.');
+      if (v('destinatario').length < 2) mal(q('destinatario'), 'Escribe a quién va.');
+      if (!correoOk(v('destinatario_correo'))) mal(q('destinatario_correo'), v('destinatario_correo') ? 'Ese correo no es válido.' : 'Escribe el correo del destinatario: le llega la copia.');
+    }
     if (!area) mal(q('area'), 'Elige un área.');
-    if (esCom && !archivos.length) mal(dz.zona, 'Adjunta el borrador del comunicado antes de enviarlo.');
+    if (esCom && !alcMarcadas().length) mal(alc, 'Marca al menos un área alcanzada (o «Todas las áreas»).');
+    if (!archivos.length) mal(dz.zona, esCom ? 'Adjunta el borrador del comunicado antes de enviarlo.' : 'Adjunta el archivo: sin archivo adjunto no se puede guardar.');
     const primero = card.querySelector('.corr-mal');
-    if (primero) { primero.focus(); return; }
+    if (primero) { (primero.matches('fieldset') ? primero.querySelector('input') : primero).focus(); return; }
     const nomArea = (areas.find((a) => a.id === area) || {}).nombre || '';
     const ok = await confirmAction({ title: conf.form, lead: asunto, okLabel: conf.boton,
-      message: `Queda radicado${numero ? ` (si nadie radica antes, con el ${numero})` : ''} en ${nomArea}`
-        + `${archivos.length ? ` con ${archivos.length} adjunto(s)` : ''}, y la base envía el aviso por correo. El número no se puede devolver.`
-        + (esCom ? ` Lo revisa ${revisa || 'un administrador de la correspondencia'}.` : '') });
+      message: esCom
+        ? `Queda radicado${numero ? ` (si nadie radica antes, con el ${numero})` : ''} en ${nomArea} y pasa a la Gerencia para su aprobación.`
+          + ` Áreas alcanzadas: ${corrAlcTxt(alcMarcadas())}. El número no se puede devolver.`
+        : `Queda radicado${numero ? ` (si nadie radica antes, con el ${numero})` : ''} con ${archivos.length} archivo(s), y se envía la confirmación`
+          + ` a ${v('remitente_correo')} con copia a ${v('destinatario_correo')}. El número no se puede devolver.` });
     if (!ok || !corrVivo(tok)) return;
-    bt.disabled = true; bt.textContent = 'Guardando…';
-    const payload = { tipo, asunto, area_actual_id: area, area_origen_id: tipo === 'salida' ? area : null, observaciones: q('obs').value.trim() || null };
-    if (!esCom) { payload.medio_recepcion = q('medio').value; payload[conf.contacto[1]] = q('contacto').value.trim() || null; }
-    let rad = null, error = null;
-    try { ({ data: rad, error } = await sb.from('radicados').insert(payload).select('id,numero_radicado').single()); } catch (err) { error = err; }
-    if (error || !rad) {
+    bt.disabled = true;
+    if (esCom) {
+      bt.textContent = 'Guardando…';
+      const payload = { tipo, asunto, area_actual_id: area, areas_alcanzadas: alcMarcadas(), observaciones: v('obs') || null };
+      let rad = null, error = null;
+      try { ({ data: rad, error } = await sb.from('radicados').insert(payload).select('id,numero_radicado').single()); } catch (err) { error = err; }
+      if (error || !rad) {
+        toast('No se pudo radicar: ' + ((error && error.message) || 'la base no respondió'), 'err');
+        bt.disabled = false; bt.textContent = conf.boton;
+        return;
+      }
+      // El comunicado YA existe: si un archivo falla, se sigue al radicado (volver a enviar el formulario crearía otro)
+      const fallas = [];
+      for (const file of archivos) {
+        bt.textContent = `Subiendo ${file.name}…`;
+        try { await corrSubirAdjunto(rad.id, file, 'borrador'); } catch (err) { fallas.push(file.name); }
+      }
+      toast(fallas.length ? `Comunicado ${rad.numero_radicado} creado, pero no se subió: ${fallas.join(', ')}. Súbelo desde aquí.`
+        : `Comunicado ${rad.numero_radicado} enviado a la Gerencia.`, fallas.length ? 'err' : 'ok');
+      corrVerDetalle(rad.id, { vista: 'lista', tipo });
+      return;
+    }
+    // Entrada o salida: primero los archivos (a la carpeta del radicado nuevo), sus enlaces, y luego el radicado con
+    // todo, en una sola operación de la base. Si algo falla, no queda radicado ni número gastado.
+    const id = corrUuid(), subidos = [];
+    let res = null, error = null;
+    try {
+      for (const file of archivos) {
+        bt.textContent = `Subiendo ${file.name}…`;
+        subidos.push({ ruta: await corrSubirArchivo(id, file), nombre: file.name, mime: file.type || null, tamano: file.size });
+      }
+      bt.textContent = 'Radicando y enviando…';
+      const enl = await corrEnlaces(subidos);
+      ({ data: res, error } = await sb.rpc('corr_radicar', { p_id: id, p_tipo: tipo,
+        p_datos: { asunto, remitente: v('remitente'), remitente_correo: v('remitente_correo'), destinatario: v('destinatario'),
+          destinatario_correo: v('destinatario_correo'), medio: q('medio').value, area_id: area, observaciones: v('obs') || null },
+        p_adjuntos: subidos.map((s, i) => ({ ...s, url: enl[i].url })) }));
+    } catch (err) { error = err; }
+    if (error || !res) {
+      if (subidos.length) { try { await sb.storage.from('adjuntos').remove(subidos.map((s) => s.ruta)); } catch (err) { /* quedan sueltos */ } }
       toast('No se pudo radicar: ' + ((error && error.message) || 'la base no respondió'), 'err');
       bt.disabled = false; bt.textContent = conf.boton;
       return;
     }
-    // El radicado YA existe: si un archivo falla, se sigue al radicado (volver a enviar el formulario crearía otro)
-    const fallas = [];
-    for (const file of archivos) {
-      bt.textContent = `Subiendo ${file.name}…`;
-      try { await corrSubirAdjunto(rad.id, file, esCom ? 'borrador' : null); } catch (err) { fallas.push(file.name); }
-    }
-    toast(fallas.length ? `Radicado ${rad.numero_radicado} creado, pero no se subió: ${fallas.join(', ')}. Súbelo desde aquí.`
-      : `Radicado ${rad.numero_radicado} creado.`, fallas.length ? 'err' : 'ok');
-    corrVerDetalle(rad.id, { vista: 'lista', tipo });
+    toast(res.enviado ? `Radicado ${res.numero_radicado}: confirmación enviada a ${res.para} con copia a ${res.cc}.`
+      : `Radicado ${res.numero_radicado}, pero la confirmación no salió: reenvíala desde aquí.`, res.enviado ? 'ok' : 'err');
+    corrVerDetalle(id, { vista: 'lista', tipo });
   });
   setTimeout(() => { if (corrVivo(tok)) q('asunto').focus(); }, 0);
 }
@@ -40602,20 +40699,25 @@ async function corrVerDetalle(id, volver = null) {
   const tok = corrPrepararVista('detalle', '📬 Radicado', v.vista === 'inicio' ? 'nav-corr-inicio' : 'nav-corr-' + (v.tipo || 'todos'));
   _corr.id = id;
   const body = $('pst-body');
-  let yo, rad = null, movs = [], adjs = [];
+  let yo, rad = null, movs = [], adjs = [], nCorreos = null;
   try {
     yo = await corrYo();
     if (yo) {
       await corrAreas();
       const [a, b, c] = await Promise.all([
-        sb.from('radicados').select('*,area_actual:area_actual_id(id,nombre),area_origen:area_origen_id(id,nombre),creador:creado_por(id,nombre_completo),'
-          + 'revisor:revisor_id(id,nombre_completo)').eq('id', id).maybeSingle(),
+        sb.from('radicados').select('*,area_actual:area_actual_id(id,nombre),area_origen:area_origen_id(id,nombre),creador:creado_por(id,nombre_completo)')
+          .eq('id', id).maybeSingle(),
         sb.from('radicado_movimientos').select('*,area_anterior:area_anterior_id(nombre),area_nueva:area_nueva_id(nombre),usuario:usuario_id(nombre_completo)')
           .eq('radicado_id', id).order('created_at', { ascending: false }),
         sb.from('radicado_adjuntos').select('*').eq('radicado_id', id).order('created_at', { ascending: false }),
       ]);
       for (const r of [a, b, c]) if (r.error) throw r.error;
       rad = a.data; movs = b.data || []; adjs = c.data || [];
+      // Cuántos correos tiene cada área (sin decir cuáles): para la Gerencia al aprobar
+      if (rad && rad.tipo === 'comunicado' && corrAprueba(yo)) {
+        const r = await sb.rpc('corr_areas_correo');
+        if (!r.error) nCorreos = Object.fromEntries((r.data || []).map((x) => [x.area_id, x.correos]));
+      }
     }
   } catch (e) { corrFalla(body, tok, e); return; }
   if (!corrVivo(tok)) return;
@@ -40624,12 +40726,17 @@ async function corrVerDetalle(id, volver = null) {
   if (!yo) { body.appendChild(corrSinPerfil()); return; }
   if (!rad) { body.appendChild(pstEl('div', 'cump-empty', 'Ese radicado no existe o tu perfil de correspondencia no lo puede ver.')); return; }
   const conf = CORR_TIPOS[rad.tipo] || { icon: '📬', uno: rad.tipo, medio: null };
+  const esCom = rad.tipo === 'comunicado';
   $('pst-title').textContent = `${conf.icon} ${rad.numero_radicado || 'Radicado'}`;
   $('pst-sub').textContent = `${conf.uno} · radicado el ${fmtFechaHora(rad.fecha_radicado)}`;
-  // Lo mismo que deja la base (puede_gestionar_radicado): su área, quien lo creó, quien lo revisa o un administrador
-  const puede = yo.rol === 'admin' || rad.area_actual_id === yo.area_id || rad.creado_por === yo.id || (!!rad.revisor_id && rad.revisor_id === yo.id);
+  // Lo mismo que deja la base (puede_gestionar_radicado, sql/239)
+  const puede = yo.rol === 'admin' || (!esCom && corrRadica(yo))
+    || (esCom && (rad.area_actual_id === yo.area_id || rad.creado_por === yo.id || corrAprueba(yo)));
   const recargar = () => { if (corrVivo(tok)) corrVerDetalle(id); };
   const dato = (k, val, ancho = false) => `<div${ancho ? ' class="corr-d-ancho"' : ''}><dt>${k}</dt><dd>${val}</dd></div>`;
+  const conCorreo = (nom, correo) => esc(nom || '—') + (correo ? ` <small>&lt;${esc(correo)}&gt;</small>` : '');
+  const correoTxt = rad.correo_enviado_at ? `✅ Enviado el ${esc(fmtFechaHora(rad.correo_enviado_at))}`
+    : corrSinCorreo(rad) ? '⚠️ <b>No ha salido</b>: reenvíalo abajo' : '';
 
   const cab = pstEl('section', 'pst-card corr-cab');
   cab.innerHTML = `<div class="corr-cab-n"><span class="corr-cab-ic">${conf.icon}</span>
@@ -40639,26 +40746,54 @@ async function corrVerDetalle(id, volver = null) {
       ${dato('Tipo', esc(conf.uno))}
       ${dato('Fecha', esc(fmtFechaHora(rad.fecha_radicado)))}
       ${dato('Área actual', esc((rad.area_actual && rad.area_actual.nombre) || '—'))}
-      ${rad.area_origen ? dato('Área que radica', esc(rad.area_origen.nombre)) : ''}
-      ${rad.remitente ? dato('Remitente', esc(rad.remitente)) : ''}
-      ${rad.destinatario ? dato('Destinatario', esc(rad.destinatario)) : ''}
+      ${rad.area_origen ? dato('Área que envía', esc(rad.area_origen.nombre)) : ''}
+      ${rad.remitente || rad.remitente_correo ? dato('Remitente', conCorreo(rad.remitente, rad.remitente_correo)) : ''}
+      ${rad.destinatario || rad.destinatario_correo ? dato('Destinatario', conCorreo(rad.destinatario, rad.destinatario_correo)) : ''}
       ${conf.medio && rad.medio_recepcion ? dato(conf.medio, esc(CORR_MEDIOS[rad.medio_recepcion] || rad.medio_recepcion)) : ''}
       ${dato('Creado por', esc((rad.creador && rad.creador.nombre_completo) || '—'))}
-      ${rad.tipo === 'comunicado' ? dato('Lo revisa', rad.revisor_id ? esc(corrRevisorTxt(rad)) + ' <small>(jefe inmediato de quien lo creó)</small>'
-        : 'Administración <small>(quien lo creó no tenía jefe inmediato)</small>') : ''}
+      ${esCom ? dato('Lo aprueba', 'La Gerencia') : ''}
+      ${esCom ? dato('Áreas alcanzadas', esc(corrAlcTxt(rad.areas_alcanzadas) || 'Sin marcar: las elige la Gerencia al aprobar'), true) : ''}
+      ${correoTxt ? dato(esCom ? 'Envío a las áreas' : 'Confirmación por correo', correoTxt) : ''}
       ${rad.observaciones ? dato('Observaciones', esc(rad.observaciones), true) : ''}
     </dl>`;
   body.appendChild(cab);
 
-  // 🖊️ Aprobación del comunicado: arriba, que es lo que hay que hacer
-  if (rad.tipo === 'comunicado') {
+  // Los enlaces de los archivos para un correo: los de la versión final si los hay (comunicado), si no, todos
+  const enlacesDe = (lista) => corrEnlaces(lista.map((a) => ({ ruta: a.ruta_storage, nombre: a.nombre_archivo })));
+
+  // 📧 Confirmación de una entrada o salida: quien radica (o el administrador) la reenvía con enlaces nuevos
+  if (!esCom && rad.remitente_correo && (corrRadica(yo) || yo.rol === 'admin')) {
+    const cC = pstEl('section', 'pst-card liq-lista-card corr-correo');
+    cC.innerHTML = `<div class="pst-card-h"><div><h4>📧 Confirmación por correo</h4>
+        <div class="pst-nota">Va a <b>${esc(rad.remitente_correo)}</b> con copia a <b>${esc(rad.destinatario_correo || '—')}</b>:
+        «el correo y su archivo adjunto fueron enviados», con el enlace a ${adjs.length === 1 ? 'el archivo' : `los ${adjs.length} archivos`}
+        (sirve ${CORR_ENLACE_DIAS} días). ${rad.correo_enviado_at ? 'Último envío: ' + esc(fmtFechaHora(rad.correo_enviado_at)) + '.' : '<b>Todavía no ha salido.</b>'}</div></div>
+        <button type="button" class="btn${rad.correo_enviado_at ? '' : ' btn-primary'}" data-reenviar-conf>📧 ${rad.correo_enviado_at ? 'Reenviar' : 'Enviar'} la confirmación</button></div>`;
+    cC.querySelector('[data-reenviar-conf]').addEventListener('click', async (e) => {
+      const bt = e.currentTarget;
+      if (!adjs.length) { toast('El radicado no tiene archivo adjunto.', 'err'); return; }
+      const si = await confirmAction({ title: 'Enviar la confirmación', lead: rad.numero_radicado, okLabel: 'Enviar',
+        message: `Se envía otra vez a ${rad.remitente_correo} con copia a ${rad.destinatario_correo}, con enlaces nuevos a los archivos.` });
+      if (!si || !corrVivo(tok)) return;
+      bt.disabled = true;
+      try {
+        const { data, error } = await sb.rpc('corr_confirmar_envio', { p_id: id, p_enlaces: await enlacesDe(adjs) });
+        if (error) throw error;
+        toast(data && data.enviado ? 'Confirmación enviada.' : 'El servicio de correo no respondió: inténtalo de nuevo.', data && data.enviado ? 'ok' : 'err');
+        recargar();
+      } catch (err) { toast('No se pudo enviar: ' + ((err && err.message) || err), 'err'); bt.disabled = false; }
+    });
+    body.appendChild(cC);
+  }
+
+  // 🖊️ Aprobación del comunicado (solo la Gerencia): arriba, que es lo que hay que hacer
+  if (esCom) {
     const cAp = pstEl('section', 'pst-card liq-lista-card corr-aprob');
-    cAp.innerHTML = '<div class="pst-card-h"><div><h4>🖊️ Aprobación del comunicado</h4></div></div>';
-    const quien = rad.revisor_id ? corrRevisorTxt(rad) : 'un administrador de la correspondencia';
+    cAp.innerHTML = '<div class="pst-card-h"><div><h4>🖊️ Aprobación de la Gerencia</h4></div></div>';
     const esMio = rad.creado_por === yo.id;
     if (rad.estado_aprobacion === 'rechazado' && (esMio || yo.rol === 'admin')) {
       // ↩️ Reenviar a revisión con el MISMO número, con el borrador corregido
-      cAp.appendChild(pstEl('div', 'pst-nota', 'Quedó rechazado (el motivo está en el historial). Sube el borrador corregido y reenvíalo: conserva el mismo número.'));
+      cAp.appendChild(pstEl('div', 'pst-nota', 'La Gerencia lo rechazó (el motivo está en el historial). Sube el borrador corregido y reenvíalo: conserva el mismo número.'));
       const dzR = corrDropzone({ multiple: false, hint: 'PDF o Word' });
       const campos = pstEl('div', 'corr-campos');
       campos.innerHTML = '<div class="corr-adj-t corr-c-ancho">Borrador corregido (opcional)</div>';
@@ -40667,12 +40802,12 @@ async function corrVerDetalle(id, volver = null) {
       const com = document.createElement('textarea'); com.rows = 2; com.maxLength = 1000;
       lc.appendChild(com); campos.appendChild(lc);
       const acc = pstEl('div', 'corr-pie');
-      acc.innerHTML = `<small>Vuelve a quedar pendiente y lo revisa ${esc(quien)}.</small><span class="corr-pie-acc">
-        <button type="button" class="btn btn-primary" data-reenviar>↩️ Reenviar a revisión</button></span>`;
+      acc.innerHTML = `<small>Vuelve a quedar pendiente de la Gerencia.</small><span class="corr-pie-acc">
+        <button type="button" class="btn btn-primary" data-reenviar>↩️ Reenviar a la Gerencia</button></span>`;
       cAp.append(campos, acc);
       acc.querySelector('[data-reenviar]').addEventListener('click', async (e) => {
         const bt = e.currentTarget, fs = dzR.archivos();
-        const si = await confirmAction({ title: 'Reenviar a revisión', lead: rad.numero_radicado, okLabel: 'Reenviar',
+        const si = await confirmAction({ title: 'Reenviar a la Gerencia', lead: rad.numero_radicado, okLabel: 'Reenviar',
           message: `${fs.length ? 'Se sube el borrador corregido y el' : 'El'} comunicado vuelve a quedar pendiente, con el mismo número.` });
         if (!si || !corrVivo(tok)) return;
         bt.disabled = true;
@@ -40680,48 +40815,99 @@ async function corrVerDetalle(id, volver = null) {
           for (const f of fs) await corrSubirAdjunto(id, f, 'borrador');
           const { error } = await sb.rpc('reenviar_comunicado', { p_radicado_id: id, p_comentario: com.value.trim() || null });
           if (error) throw error;
-          toast('Comunicado reenviado a revisión.', 'ok');
+          toast('Comunicado reenviado a la Gerencia.', 'ok');
           recargar();
         } catch (err) {
           toast('No se pudo reenviar: ' + ((err && err.message) || err), 'err');
           bt.disabled = false;
         }
       });
+    } else if (rad.estado_aprobacion === 'aprobado') {
+      cAp.appendChild(pstEl('div', 'pst-vacio', 'La Gerencia lo aprobó.'));
+      // 📧 Reenviar a los jefes de las áreas alcanzadas (la Gerencia o el administrador)
+      if ((corrAprueba(yo) || yo.rol === 'admin') && rad.areas_alcanzadas && rad.areas_alcanzadas.length) {
+        const acc = pstEl('div', 'corr-pie');
+        acc.innerHTML = `<small>${rad.correo_enviado_at ? `Se envió a las áreas alcanzadas el ${esc(fmtFechaHora(rad.correo_enviado_at))}.`
+          : '<b>No ha salido a las áreas</b> (mira el historial: puede faltar el correo del jefe de alguna área).'}</small>
+          <span class="corr-pie-acc"><button type="button" class="btn${rad.correo_enviado_at ? '' : ' btn-primary'}" data-enviar-areas>📧 ${rad.correo_enviado_at ? 'Reenviar' : 'Enviar'} a las áreas</button></span>`;
+        acc.querySelector('[data-enviar-areas]').addEventListener('click', async (e) => {
+          const bt = e.currentTarget;
+          const si = await confirmAction({ title: 'Enviar el comunicado a las áreas', lead: rad.numero_radicado, okLabel: 'Enviar',
+            message: `Se envía a los directores o jefes de: ${corrAlcTxt(rad.areas_alcanzadas)}, con el enlace a la versión final.` });
+          if (!si || !corrVivo(tok)) return;
+          bt.disabled = true;
+          try {
+            const finales = adjs.filter((a) => a.categoria === 'final');
+            const { data, error } = await sb.rpc('corr_enviar_comunicado', { p_id: id, p_enlaces: await enlacesDe(finales.length ? finales : adjs) });
+            if (error) throw error;
+            toast(data && data.enviado ? `Enviado a ${data.correos} correo(s).${data.sin_correo ? ' Sin correo: ' + data.sin_correo + '.' : ''}`
+              : 'No salió: ' + (data && data.sin_correo ? 'ninguna área tiene correo registrado.' : 'el servicio de correo no respondió.'), data && data.enviado ? 'ok' : 'err');
+            recargar();
+          } catch (err) { toast('No se pudo enviar: ' + ((err && err.message) || err), 'err'); bt.disabled = false; }
+        });
+        cAp.appendChild(acc);
+      }
     } else if (rad.estado_aprobacion !== 'pendiente') {
       cAp.appendChild(pstEl('div', 'pst-vacio', `Este comunicado ya quedó: ${corrAprobTxt(rad.estado_aprobacion).toLowerCase()}.`));
     } else if (!corrPuedoDecidir(rad, yo)) {
-      cAp.appendChild(pstEl('div', 'pst-vacio', esMio
-        ? `Está esperando la revisión de ${quien}. Nadie aprueba su propio comunicado.`
-        : `Está pendiente. Lo revisa ${quien} (o un administrador de la correspondencia).`));
+      cAp.appendChild(pstEl('div', 'pst-vacio', esMio ? 'Está esperando la aprobación de la Gerencia.' : 'Está pendiente: lo aprueba la Gerencia.'));
     } else {
-      cAp.appendChild(pstEl('div', 'pst-nota', rad.revisor_id === yo.id ? 'Te toca a ti: eres el jefe inmediato de quien lo creó.'
-        : rad.revisor_id ? `Lo revisa ${quien}; como administrador de la correspondencia también puedes decidir.`
-          : 'Quien lo creó no tiene jefe inmediato: lo revisa administración.'));
-      const dzF = corrDropzone({ multiple: false, hint: 'PDF o Word' });
+      cAp.appendChild(pstEl('div', 'pst-nota', 'Te toca decidir. Confirma o cambia las áreas alcanzadas: al aprobarlo, el comunicado sale al correo de sus directores o jefes.'));
       const campos = pstEl('div', 'corr-campos');
-      campos.innerHTML = '<div class="corr-adj-t corr-c-ancho">Versión final del comunicado (PDF o Word) — para aprobarlo</div>';
+      const marcadas = new Set(rad.areas_alcanzadas || []);
+      const nTxt = (aid) => (nCorreos ? (nCorreos[aid] ? ` <small class="corr-alc-n">✉️ ${nCorreos[aid]}</small>` : ' <small class="corr-alc-sin">sin correo</small>') : '');
+      campos.innerHTML = `<fieldset class="corr-c-ancho corr-alc"><legend>Áreas alcanzadas * <small>(a qué áreas aplica: una, varias o todas)</small></legend>
+          <label class="corr-alc-todas"><input type="checkbox" data-alc-todas> <b>Todas las áreas</b></label>
+          <div class="corr-alc-l">${corrAreasActivas().map((a) => `<label><input type="checkbox" value="${esc(a.id)}"${marcadas.has(a.id) ? ' checked' : ''}> ${esc(a.nombre)}${nTxt(a.id)}</label>`).join('')}</div>
+        </fieldset>
+        <div class="corr-adj-t corr-c-ancho">Versión final del comunicado (PDF o Word) — para aprobarlo</div>`;
+      const dzF = corrDropzone({ multiple: false, hint: 'PDF o Word' });
       campos.appendChild(dzF.el); dzF.el.classList.add('corr-c-ancho');
       const lc = pstEl('label', 'corr-c-ancho', 'Comentario (opcional)');
       const com = document.createElement('textarea'); com.rows = 2; com.maxLength = 1000;
       lc.appendChild(com); campos.appendChild(lc);
+      const alc = campos.querySelector('.corr-alc'), todas = alc.querySelector('[data-alc-todas]');
+      const cajas = () => Array.from(alc.querySelectorAll('.corr-alc-l input'));
+      todas.checked = cajas().length > 0 && cajas().every((x) => x.checked);
+      todas.addEventListener('change', () => { cajas().forEach((x) => { x.checked = todas.checked; }); });
+      alc.querySelector('.corr-alc-l').addEventListener('change', () => { todas.checked = cajas().every((x) => x.checked); });
+      alc.addEventListener('change', () => { alc.classList.remove('corr-mal'); alc.querySelector('.corr-err')?.remove(); });
       const acc = pstEl('div', 'corr-pie');
-      acc.innerHTML = `<small>La decisión y el comentario quedan en el historial.</small><span class="corr-pie-acc">
+      acc.innerHTML = `<small>La decisión y el comentario quedan en el historial. Al aprobar, el comunicado sale al correo de los jefes de las áreas marcadas.</small><span class="corr-pie-acc">
         <button type="button" class="btn corr-rechazar" data-dec="rechazado">Rechazar</button>
-        <button type="button" class="btn btn-primary" data-dec="aprobado">Aprobar y montar el comunicado</button></span>`;
+        <button type="button" class="btn btn-primary" data-dec="aprobado">Aprobar y enviar a las áreas</button></span>`;
       cAp.append(campos, acc);
       acc.querySelectorAll('[data-dec]').forEach((b) => b.addEventListener('click', async () => {
         const dec = b.dataset.dec, fs = dec === 'aprobado' ? dzF.archivos() : [];
+        const sel = cajas().filter((x) => x.checked).map((x) => x.value);
+        if (dec === 'aprobado' && !sel.length) {
+          alc.classList.add('corr-mal'); alc.querySelector('.corr-err')?.remove();
+          alc.appendChild(pstEl('small', 'corr-err', 'Marca al menos un área alcanzada (o «Todas las áreas»).'));
+          alc.querySelector('input').focus(); return;
+        }
         if (dec === 'aprobado' && !fs.length) { toast('Adjunta la versión final del comunicado para aprobarlo.', 'err'); dzF.zona.focus(); return; }
+        const sinCorreo = nCorreos ? corrAreasActivas().filter((a) => sel.includes(a.id) && !nCorreos[a.id]).map((a) => a.nombre) : [];
         const si = await confirmAction({ title: dec === 'aprobado' ? 'Aprobar el comunicado' : 'Rechazar el comunicado', lead: rad.numero_radicado,
-          message: dec === 'aprobado' ? 'Se sube la versión final y el comunicado queda aprobado.' : 'El comunicado queda rechazado.',
-          okLabel: dec === 'aprobado' ? 'Aprobar' : 'Rechazar', danger: dec === 'rechazado' });
+          message: dec === 'aprobado'
+            ? `Se sube la versión final, queda aprobado y se envía a los directores o jefes de: ${corrAlcTxt(sel)}.`
+              + (sinCorreo.length ? ` Ojo: ${sinCorreo.join(', ')} no tiene(n) correo registrado y no le(s) llega.` : '')
+            : 'El comunicado queda rechazado y vuelve a quien lo creó.',
+          okLabel: dec === 'aprobado' ? 'Aprobar y enviar' : 'Rechazar', danger: dec === 'rechazado' });
         if (!si || !corrVivo(tok)) return;
         acc.querySelectorAll('button').forEach((x) => { x.disabled = true; });
         try {
-          for (const f of fs) await corrSubirAdjunto(id, f, 'final');
-          const { error } = await sb.rpc('decidir_comunicado', { p_radicado_id: id, p_decision: dec, p_comentario: com.value.trim() || null });
+          let enl = null;
+          if (dec === 'aprobado') {
+            const rutas = [];
+            for (const f of fs) rutas.push({ ruta: await corrSubirAdjunto(id, f, 'final'), nombre: f.name });
+            enl = await corrEnlaces(rutas);
+          }
+          const { data, error } = await sb.rpc('decidir_comunicado', { p_radicado_id: id, p_decision: dec, p_comentario: com.value.trim() || null,
+            p_areas: dec === 'aprobado' ? sel : null, p_enlaces: enl });
           if (error) throw error;
-          toast(dec === 'aprobado' ? 'Comunicado aprobado.' : 'Comunicado rechazado.', 'ok');
+          toast(dec === 'rechazado' ? 'Comunicado rechazado.'
+            : data && data.correo_enviado_at ? 'Comunicado aprobado y enviado a las áreas.' : 'Comunicado aprobado, pero no salió a las áreas: mira el historial.',
+            dec === 'aprobado' && !(data && data.correo_enviado_at) ? 'err' : 'ok');
           recargar();
         } catch (err) {
           toast('No se pudo registrar la decisión: ' + ((err && err.message) || err), 'err');
@@ -40732,7 +40918,8 @@ async function corrVerDetalle(id, volver = null) {
     body.appendChild(cAp);
   }
 
-  // 📎 Adjuntos
+  // 📎 Adjuntos (de una entrada o salida, el único no se borra: sin archivo no hay radicado)
+  const borrable = esCom || adjs.length > 1;
   const cAdj = pstEl('section', 'pst-card liq-lista-card');
   cAdj.innerHTML = `<div class="pst-card-h"><div><h4>📎 Adjuntos (${adjs.length})</h4>
       <div class="pst-nota">Se abren en otra pestaña con un enlace que dura 5 minutos.</div></div></div>
@@ -40742,7 +40929,7 @@ async function corrVerDetalle(id, volver = null) {
         : a.categoria === 'borrador' ? ' <span class="chip chip-gray">Borrador</span>' : '';
       return `<li><span class="corr-adj-n">${t.icono} <button type="button" class="lnk" data-abrir="${esc(a.id)}">${esc(a.nombre_archivo)}</button>
           <small>${t.etiqueta}${a.tamano_bytes ? ' · ' + corrTamano(a.tamano_bytes) : ''} · ${esc(fmtFechaHora(a.created_at))}</small>${cat}</span>
-        ${puede ? `<button type="button" class="lnk mal" data-borrar="${esc(a.id)}">Eliminar</button>` : ''}</li>`;
+        ${puede && borrable ? `<button type="button" class="lnk mal" data-borrar="${esc(a.id)}">Eliminar</button>` : ''}</li>`;
     }).join('')}</ul>` : '<div class="pst-vacio">Sin adjuntos.</div>'}`;
   cAdj.addEventListener('click', async (e) => {
     const ab = e.target.closest('[data-abrir]');
@@ -40834,20 +41021,21 @@ async function corrVerAdmin() {
   if (!isAdmin()) return;
   const tok = corrPrepararVista('admin', '⚙️ Áreas y usuarios de la correspondencia', 'nav-corr-admin');
   const body = $('pst-body');
-  let yo, perfiles = [], erp = [], rads = [], sug = [], sugErr = '';
+  let yo, perfiles = [], erp = [], rads = [], correos = [], sug = [], sugErr = '';
   try {
     _corr.areas = null;
     yo = await corrYo();
     if (yo) {
       await corrAreas();
-      [perfiles, erp, rads] = await Promise.all([
-        corrTodo('profiles', 'id,nombre_completo,rol,area_id,jefe_id'),
-        corrTodo('perfiles', 'id,rol,activo'),
-        corrTodo('radicados', 'area_actual_id'),
-      ]);
-      // El jefe que sugiere el Perfil (cargo y área). Si no llega, la pantalla sigue sin sugerencias.
       if (yo.rol === 'admin') {
-        const r = await sb.rpc('corr_jefes_perfil');
+        [perfiles, erp, rads, correos] = await Promise.all([
+          corrTodo('profiles', 'id,nombre_completo,rol,area_id,radica_correspondencia,es_aprobador_comunicados'),
+          corrTodo('perfiles', 'id,rol,activo'),
+          corrTodo('radicados', 'area_actual_id'),
+          sb.from('corr_area_correos').select('area_id,correos').then((r) => { if (r.error) throw r.error; return r.data || []; }),
+        ]);
+        // El correo que sugiere el Perfil para cada área (el de mayor cargo). Si no llega, se escriben a mano.
+        const r = await sb.rpc('corr_correos_perfil');
         if (r.error) sugErr = r.error.message || String(r.error); else sug = r.data || [];
       }
     }
@@ -40863,27 +41051,107 @@ async function corrVerAdmin() {
   const recargar = () => { if (corrVivo(tok)) corrVerAdmin(); };
   const porArea = (lista, k) => lista.reduce((m, x) => { if (x[k]) m[x[k]] = (m[x[k]] || 0) + 1; return m; }, {});
   const usan = porArea(perfiles, 'area_id'), tienen = porArea(rads, 'area_actual_id');
+  const correoOk = (s) => /^[^\s@,;<>"']+@[^\s@,;<>"']+\.[^\s@,;<>"']+$/.test(s) && s.length <= 254;
+  const correosDe = Object.fromEntries(correos.map((c) => [c.area_id, c.correos || []]));
+  const sugDe = sug.reduce((m, s) => { (m[s.area_id] = m[s.area_id] || []).push(s); return m; }, {});
+  // Lo que el Perfil sugiere y el área todavía no tiene
+  const sugFaltan = (aid) => (sugDe[aid] || []).filter((s) => s.correo && !(correosDe[aid] || []).includes(s.correo));
 
-  // 🏢 Áreas
+  // 🏢 Áreas, con los correos de su director o jefe (a ellos les llegan los comunicados aprobados)
   const cA = pstEl('section', 'pst-card liq-lista-card');
+  const filaArea = (a) => {
+    const lista = correosDe[a.id] || [], faltan = sugFaltan(a.id);
+    return `<tr data-area-id="${esc(a.id)}"><td><b>${esc(a.nombre)}</b></td>
+      <td>${a.activo ? '<span class="chip chip-green">Activa</span>' : '<span class="chip chip-gray">Inactiva</span>'}</td>
+      <td>${pstNum(usan[a.id] || 0)}</td><td>${pstNum(tienen[a.id] || 0)}</td>
+      <td class="corr-a-correos"><div class="corr-a-f"><input type="text" data-correos value="${esc(lista.join(', '))}" maxlength="2600"
+          placeholder="${a.activo ? 'Sin correo: no le llegan los comunicados' : ''}" aria-label="Correos del director o jefe de ${esc(a.nombre)}">
+        <button type="button" class="btn btn-sm" data-guardar-correos>Guardar</button></div>
+        ${faltan.map((s) => `<small class="corr-sug">Perfil: ${esc(s.cargo || 'sin cargo')} → <button type="button" class="lnk" data-usar-correo="${esc(s.correo)}">Usar ${esc(s.correo)}</button></small>`).join('')}
+        ${!lista.length && a.activo ? '<small class="corr-sug corr-sug-sin">⚠️ Sin correo: los comunicados no le llegan.</small>' : ''}</td>
+      <td><button type="button" class="lnk${a.activo ? ' mal' : ''}" data-area="${esc(a.id)}">${a.activo ? 'Desactivar' : 'Activar'}</button></td></tr>`;
+  };
+  const pendientesSug = () => corrAreasActivas().filter((a) => !(correosDe[a.id] || []).length && sugFaltan(a.id).length);
   cA.innerHTML = `<div class="pst-card-h"><div><h4>🏢 Áreas</h4>
-      <div class="pst-nota">Un área inactiva no sale para radicar ni para pasarle un radicado; lo que ya tiene sigue ahí.</div></div></div>
-    <div class="liq-tabla-wrap"><table class="liq-rev corr-tabla corr-areas"><thead><tr><th>Área</th><th>Estado</th><th>Usuarios</th><th>Radicados que tiene</th><th></th></tr></thead><tbody>
-      ${(_corr.areas || []).map((a) => `<tr><td><b>${esc(a.nombre)}</b></td>
-        <td>${a.activo ? '<span class="chip chip-green">Activa</span>' : '<span class="chip chip-gray">Inactiva</span>'}</td>
-        <td>${pstNum(usan[a.id] || 0)}</td><td>${pstNum(tienen[a.id] || 0)}</td>
-        <td><button type="button" class="lnk${a.activo ? ' mal' : ''}" data-area="${esc(a.id)}">${a.activo ? 'Desactivar' : 'Activar'}</button></td></tr>`).join('')}
+      <div class="pst-nota">Un área inactiva no sale para radicar ni para pasarle un radicado; lo que ya tiene sigue ahí.
+      <b>Correos del director o jefe</b>: a ellos les llega el comunicado que la Gerencia aprueba para su área (varios separados por coma).
+      Debajo sale el correo que sugiere el Perfil por el cargo.</div></div>
+      <button type="button" class="btn btn-primary" data-usar-todos hidden></button></div>
+    ${sugErr ? `<div class="pst-nota corr-err">No se pudieron leer los correos del Perfil (${esc(sugErr)}); se escriben a mano.</div>` : ''}
+    <div class="liq-tabla-wrap"><table class="liq-rev corr-tabla corr-areas"><thead><tr><th>Área</th><th>Estado</th><th>Usuarios</th><th>Radicados que tiene</th>
+      <th>Correos del director o jefe <small>(reciben los comunicados)</small></th><th></th></tr></thead><tbody>
+      ${(_corr.areas || []).map(filaArea).join('')}
     </tbody></table></div>
     <div class="corr-admin-f"><input type="text" class="corr-area-nueva" maxlength="120" placeholder="Nombre de la nueva área" aria-label="Nombre de la nueva área">
       <button type="button" class="btn btn-primary" data-agregar>Agregar área</button></div>`;
-  cA.querySelectorAll('[data-area]').forEach((b) => b.addEventListener('click', async () => {
+  const btTodos = cA.querySelector('[data-usar-todos]');
+  const pintarTodos = () => {
+    const n = pendientesSug().length;
+    btTodos.hidden = !n;
+    btTodos.textContent = `📇 Poner los correos del Perfil (${pstNum(n)} área${n === 1 ? '' : 's'})`;
+    btTodos.title = 'A las áreas activas SIN correo se les pone el que sugiere el Perfil. Las que ya tienen no se tocan.';
+  };
+  pintarTodos();
+  // Guarda la lista de una área y confirma lo que dejó la base (la base la ordena y le quita repetidos)
+  const guardarCorreos = async (aid, lista) => {
+    const { data, error } = await sb.from('corr_area_correos').upsert({ area_id: aid, correos: lista }, { onConflict: 'area_id' }).select('area_id,correos');
+    if (error) throw error;
+    if (!data || !data.length) throw new Error('la base no dejó guardar');
+    correosDe[aid] = data[0].correos || [];
+  };
+  const leerLista = (txt) => String(txt || '').split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const repintarFila = (aid) => {
+    const a = (_corr.areas || []).find((x) => x.id === aid), tr = cA.querySelector(`tr[data-area-id="${aid}"]`);
+    if (a && tr) tr.outerHTML = filaArea(a);
+    pintarTodos();
+  };
+  cA.addEventListener('click', async (e) => {
+    const tr = e.target.closest('tr[data-area-id]');
+    const bG = e.target.closest('[data-guardar-correos]'), bU = e.target.closest('[data-usar-correo]');
+    if (tr && (bG || bU)) {
+      const aid = tr.dataset.areaId, inp = tr.querySelector('[data-correos]');
+      let lista = leerLista(inp.value);
+      if (bU) lista = [...lista, bU.dataset.usarCorreo];
+      const malos = lista.filter((c) => !correoOk(c));
+      if (malos.length) { toast(`Ese correo no es válido: ${malos.join(', ')}`, 'err'); inp.focus(); return; }
+      lista = [...new Set(lista)];
+      if (lista.length > 10) { toast('Máximo 10 correos por área.', 'err'); inp.focus(); return; }
+      (bG || bU).disabled = true;
+      try {
+        await guardarCorreos(aid, lista);
+        const a = (_corr.areas || []).find((x) => x.id === aid);
+        toast(`${(a && a.nombre) || 'Área'}: ${lista.length ? pstNum(lista.length) + ' correo(s) guardado(s)' : 'sin correo'}.`, 'ok');
+        repintarFila(aid);
+      } catch (err) { toast('No se pudo guardar: ' + ((err && err.message) || err), 'err'); (bG || bU).disabled = false; }
+      return;
+    }
+    const b = e.target.closest('[data-area]'); if (!b) return;
     const a = (_corr.areas || []).find((x) => x.id === b.dataset.area); if (!a) return;
     b.disabled = true;
     const { data, error } = await sb.from('areas').update({ activo: !a.activo }).eq('id', a.id).select('id,activo');
     if (error || !data || !data.length) { toast('No se pudo cambiar el área: ' + ((error && error.message) || 'sin permiso'), 'err'); b.disabled = false; return; }
     toast(`${a.nombre}: ${a.activo ? 'desactivada' : 'activada'}.`, 'ok');
     recargar();
-  }));
+  });
+  // Enter en la casilla de correos = Guardar
+  cA.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || !e.target.matches('[data-correos]')) return;
+    e.preventDefault(); e.target.closest('tr').querySelector('[data-guardar-correos]').click();
+  });
+  btTodos.addEventListener('click', async () => {
+    const pend = pendientesSug(); if (!pend.length) return;
+    const si = await confirmAction({ title: 'Poner los correos del Perfil', lead: `${pstNum(pend.length)} área(s) sin correo`, okLabel: 'Ponerlos',
+      message: 'A cada área activa sin correo se le pone el del director o jefe que sugiere el Perfil. Las que ya tienen correo no se tocan. Después se corrige área por área.' });
+    if (!si || !corrVivo(tok)) return;
+    btTodos.disabled = true;
+    let bien = 0; const fallas = [];
+    for (const a of pend) {
+      try { await guardarCorreos(a.id, sugFaltan(a.id).map((s) => s.correo)); bien++; repintarFila(a.id); } catch (err) { fallas.push(a.nombre); }
+    }
+    toast(fallas.length ? `Se pusieron ${bien}; no se pudo con: ${fallas.join(', ')}` : `Listo: ${bien} área(s) con correo.`, fallas.length ? 'err' : 'ok');
+    btTodos.disabled = false;
+    pintarTodos();
+  });
   cA.querySelector('[data-agregar]').addEventListener('click', async (e) => {
     const inp = cA.querySelector('.corr-area-nueva'), nombre = inp.value.trim().replace(/\s+/g, ' ');
     if (nombre.length < 2) { toast('Escribe el nombre del área (al menos 2 letras).', 'err'); inp.focus(); return; }
@@ -40900,123 +41168,79 @@ async function corrVerAdmin() {
 
   // 👤 Usuarios: todos los del ERP tienen perfil aquí (se crea solo); los que USAN la correspondencia son los que tienen área
   const rolErp = Object.fromEntries(erp.map((p) => [p.id, p]));
-  const porId = Object.fromEntries(perfiles.map((p) => [p.id, p]));
-  const sugDe = Object.fromEntries(sug.map((s) => [s.profile_id, s]));
-  const nombre = (id) => (porId[id] && porId[id].nombre_completo) || '(sin nombre)';
   const sinTildes = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const lista = perfiles.slice().sort((x, y) => String(x.nombre_completo || '').localeCompare(String(y.nombre_completo || ''), 'es'));
-  // Quién puede ser jefe: los que usan la correspondencia (con área o administradores), los que el Perfil sugiere y los que ya lo son
-  const esJefe = (id) => perfiles.some((p) => p.jefe_id === id);
-  const candidatos = () => lista.filter((p) => p.area_id || p.rol === 'admin' || esJefe(p.id) || sug.some((s) => s.jefe_profile_id === p.id));
-  const pendientesPerfil = () => lista.filter((p) => !p.jefe_id && sugDe[p.id] && sugDe[p.id].jefe_profile_id && porId[sugDe[p.id].jefe_profile_id]);
   const cU = pstEl('section', 'pst-card liq-lista-card');
   cU.innerHTML = `<div class="pst-card-h"><div><h4>👤 Usuarios de la correspondencia</h4>
-      <div class="pst-nota">Cada usuario del ERP tiene perfil aquí (se crea solo). El administrador ve todo; un usuario ve los radicados
-      de su área, los que creó y los comunicados que le toca revisar. <b>Los comunicados los revisa el jefe inmediato</b> de quien
-      los crea (sin jefe, administración); debajo de cada uno sale el jefe que sugiere el Perfil por su cargo y área.
-      Los cambios se guardan al elegirlos.</div></div>
-      <button type="button" class="btn btn-primary corr-u-aplicar" data-aplicar hidden></button></div>
-    ${sugErr ? `<div class="pst-nota corr-err">No se pudo leer la jerarquía del Perfil (${esc(sugErr)}); el jefe se puede asignar a mano.</div>` : ''}
+      <div class="pst-nota">Cada usuario del ERP tiene perfil aquí (se crea solo). El administrador ve todo; un usuario ve los comunicados
+      de su área y los que creó. <b>📮 Radica entradas y salidas</b>: solo esas cuentas radican y ven la correspondencia de entrada y salida.
+      <b>🖊️ Aprueba comunicados</b>: la Gerencia, la única que aprueba o rechaza los comunicados. Los cambios se guardan al marcarlos.</div></div></div>
     <div class="corr-admin-f"><input type="search" class="corr-u-q" placeholder="Buscar por nombre" aria-label="Buscar usuario por nombre">
       <label class="liq-chk"><input type="checkbox" class="corr-u-todos"> Ver también los que no tienen área (afiliados, despachadores…)</label></div>
     <div class="liq-tabla-wrap"><table class="liq-rev corr-tabla corr-usuarios"><thead><tr><th>Nombre</th><th>En el ERP</th><th>Área</th><th>Rol</th>
-      <th>Jefe inmediato <small>(revisa sus comunicados)</small></th></tr></thead><tbody></tbody></table></div>
+      <th>📮 Radica entradas y salidas</th><th>🖊️ Aprueba comunicados <small>(Gerencia)</small></th></tr></thead><tbody></tbody></table></div>
     <div class="pst-nota corr-u-cuenta"></div>`;
-  const tb = cU.querySelector('tbody'), btAplicar = cU.querySelector('[data-aplicar]');
-  // Lo que dice el Perfil de esa persona y el jefe que sugiere
-  const sugerencia = (p) => {
-    const s = sugDe[p.id];
-    if (!s) return sug.length ? '<small class="corr-sug">Sin dato en el Perfil.</small>' : '';
-    const de = s.enlace === 'area' ? `Cuenta del área ${esc(s.area_perfil || '')}` : `Perfil: ${esc(s.cargo || 'sin cargo')} (${esc(s.area_perfil || 'sin área')})`;
-    let j;
-    if (!s.jefe_cargo) j = ' · es la cabeza: lo revisa administración';
-    else if (s.jefe_profile_id && porId[s.jefe_profile_id]) {
-      j = s.jefe_profile_id === p.jefe_id ? ` · jefe: ${esc(s.jefe_cargo)} ✓`
-        : ` · jefe: ${esc(s.jefe_cargo)} → <button type="button" class="lnk" data-usar="${esc(s.jefe_profile_id)}">Usar a ${esc(nombre(s.jefe_profile_id))}</button>`;
-    } else j = ` · jefe: ${esc(s.jefe_cargo)}${s.jefe_area ? ' (' + esc(s.jefe_area) + ')' : ''}, <span class="corr-sug-sin">sin cuenta en la correspondencia</span>`;
-    return `<small class="corr-sug">${de}${j}</small>`;
-  };
+  const tb = cU.querySelector('tbody');
   const pintar = () => {
     const qv = sinTildes(cU.querySelector('.corr-u-q').value.trim());
     const todos = cU.querySelector('.corr-u-todos').checked;
-    const vis = lista.filter((p) => (todos || p.area_id || p.rol === 'admin' || p.jefe_id || esJefe(p.id))
+    const vis = lista.filter((p) => (todos || p.area_id || p.rol === 'admin' || p.radica_correspondencia || p.es_aprobador_comunicados)
       && (!qv || sinTildes(p.nombre_completo).includes(qv)));
-    const cand = candidatos();
     tb.innerHTML = vis.map((p) => {
       const e = rolErp[p.id], yoMismo = p.id === yo.id;
-      const opcJefe = cand.filter((c) => c.id !== p.id);
-      if (p.jefe_id && !opcJefe.some((c) => c.id === p.jefe_id) && porId[p.jefe_id]) opcJefe.push(porId[p.jefe_id]);
       return `<tr data-id="${esc(p.id)}"><td><b>${esc(p.nombre_completo || '(sin nombre)')}</b>${yoMismo ? ' <small>(tú)</small>' : ''}</td>
         <td><small>${e ? esc(CORR_ROL_ERP[e.rol] || e.rol || '') + (e.activo === false ? ' · inactivo' : '') : '—'}</small></td>
         <td><select data-c="area_id" aria-label="Área"><option value="">(sin área)</option>${(_corr.areas || []).map((a) =>
           `<option value="${esc(a.id)}"${a.id === p.area_id ? ' selected' : ''}>${esc(a.nombre)}${a.activo ? '' : ' (inactiva)'}</option>`).join('')}</select></td>
         <td><select data-c="rol" aria-label="Rol"${yoMismo ? ' disabled title="No puedes quitarte a ti mismo el rol de administrador"' : ''}>
           <option value="usuario"${p.rol !== 'admin' ? ' selected' : ''}>Usuario</option><option value="admin"${p.rol === 'admin' ? ' selected' : ''}>Administrador</option></select></td>
-        <td class="corr-jefe"><select data-c="jefe_id" aria-label="Jefe inmediato"><option value="">(sin jefe: lo revisa administración)</option>${opcJefe.map((c) => {
-          const ar = (_corr.areas || []).find((a) => a.id === c.area_id);
-          return `<option value="${esc(c.id)}"${c.id === p.jefe_id ? ' selected' : ''}>${esc(c.nombre_completo || '(sin nombre)')}${ar ? ' — ' + esc(ar.nombre) : ''}</option>`;
-        }).join('')}</select>${sugerencia(p)}</td></tr>`;
-    }).join('') || '<tr class="corr-vacio"><td colspan="5">Nadie con ese nombre.</td></tr>';
+        <td class="corr-u-perm"><label><input type="checkbox" data-c="radica_correspondencia"${p.radica_correspondencia ? ' checked' : ''}> Radica</label></td>
+        <td class="corr-u-perm"><label><input type="checkbox" data-c="es_aprobador_comunicados"${p.es_aprobador_comunicados ? ' checked' : ''}> Aprueba</label></td></tr>`;
+    }).join('') || '<tr class="corr-vacio"><td colspan="6">Nadie con ese nombre.</td></tr>';
     cU.querySelector('.corr-u-cuenta').textContent = `${pstNum(vis.length)} de ${pstNum(lista.length)} perfiles`
       + ` · ${pstNum(lista.filter((p) => p.area_id).length)} con área · ${pstNum(lista.filter((p) => p.rol === 'admin').length)} administrador(es)`
-      + ` · ${pstNum(lista.filter((p) => p.jefe_id).length)} con jefe inmediato`;
-    const pend = pendientesPerfil();
-    btAplicar.hidden = !pend.length;
-    btAplicar.textContent = `🧭 Poner el jefe del Perfil (${pstNum(pend.length)})`;
-    btAplicar.title = `A ${pstNum(pend.length)} persona(s) sin jefe inmediato se le pone el jefe que sugiere el Perfil por su cargo y área`;
+      + ` · ${pstNum(lista.filter((p) => p.radica_correspondencia).length)} radica(n) entradas y salidas`
+      + ` · ${pstNum(lista.filter((p) => p.es_aprobador_comunicados).length)} aprueba(n) comunicados`;
   };
   cU.querySelector('.corr-u-q').addEventListener('input', pintar);
   cU.querySelector('.corr-u-todos').addEventListener('change', pintar);
   // Guarda un cambio y confirma que la base lo dejó (sin permiso, la base deja el valor como estaba sin decir nada)
   const guardar = async (p, k, val) => {
-    const { data, error } = await sb.from('profiles').update({ [k]: val }).eq('id', p.id).select('id,rol,area_id,jefe_id');
+    const { data, error } = await sb.from('profiles').update({ [k]: val }).eq('id', p.id)
+      .select('id,rol,area_id,radica_correspondencia,es_aprobador_comunicados');
     if (error) throw error;
     const r = data && data[0];
     if (!r || (r[k] ?? null) !== (val ?? null)) throw new Error('la base no dejó hacer el cambio');
     p[k] = r[k];
     if (p.id === yo.id) _corr.yo = undefined;
   };
+  const AVISO = {
+    rol: ['Hacer administrador de la correspondencia', 'Sí, darlo',
+      'Va a ver y manejar TODOS los radicados, las áreas, los correos de los jefes y los usuarios de la correspondencia.'],
+    radica_correspondencia: ['📮 Radicar entradas y salidas', 'Sí, darlo',
+      'Va a radicar y ver TODA la correspondencia de entrada y salida, y desde su radicado sale el correo de confirmación al remitente.'],
+    es_aprobador_comunicados: ['🖊️ Aprobar comunicados', 'Sí, darlo',
+      'Va a aprobar o rechazar los comunicados, elegir a qué áreas llegan y le llega el aviso de cada comunicado nuevo. Es el permiso de la Gerencia.'],
+  };
   tb.addEventListener('change', async (e) => {
     const el = e.target.closest('[data-c]'); if (!el) return;
     const p = lista.find((x) => x.id === el.closest('tr').dataset.id); if (!p) return;
-    const k = el.dataset.c, val = el.value || null;
-    const deshacer = () => { el.value = p[k] || (k === 'rol' ? 'usuario' : ''); };
-    if (k === 'rol' && val === 'admin') {
-      const si = await confirmAction({ title: 'Hacer administrador de la correspondencia', lead: p.nombre_completo || '', okLabel: 'Sí, darlo',
-        message: 'Va a ver y manejar TODOS los radicados, las áreas y los usuarios de la correspondencia, y podrá decidir cualquier comunicado que no sea suyo.' });
+    const k = el.dataset.c, chk = el.type === 'checkbox';
+    const val = chk ? el.checked : (el.value || null);
+    const deshacer = () => { if (chk) el.checked = !!p[k]; else el.value = p[k] || (k === 'rol' ? 'usuario' : ''); };
+    if ((k === 'rol' && val === 'admin') || (chk && val && AVISO[k])) {
+      const [title, okLabel, message] = AVISO[k];
+      const si = await confirmAction({ title, lead: p.nombre_completo || '', okLabel, message });
       if (!si) { deshacer(); return; }
     }
     el.disabled = true;
     try {
       await guardar(p, k, val);
-      toast(k === 'jefe_id' ? (val ? `Jefe inmediato: ${nombre(val)}.` : 'Sin jefe: sus comunicados los revisa administración.') : 'Guardado.', 'ok');
+      toast(chk ? `${p.nombre_completo || 'Usuario'}: ${val ? 'ya' : 'ya no'} ${k === 'radica_correspondencia' ? 'radica entradas y salidas' : 'aprueba comunicados'}.` : 'Guardado.', 'ok');
     } catch (err) {
       deshacer();
       toast('No se pudo guardar: ' + ((err && err.message) || err), 'err');
     } finally { if (!(k === 'rol' && p.id === yo.id)) el.disabled = false; }
-    pintar();
-  });
-  // «Usar a …»: el jefe que sugiere el Perfil para esa persona
-  tb.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-usar]'); if (!b) return;
-    const p = lista.find((x) => x.id === b.closest('tr').dataset.id); if (!p) return;
-    b.disabled = true;
-    try { await guardar(p, 'jefe_id', b.dataset.usar); toast(`Jefe inmediato: ${nombre(b.dataset.usar)}.`, 'ok'); }
-    catch (err) { toast('No se pudo guardar: ' + ((err && err.message) || err), 'err'); }
-    pintar();
-  });
-  btAplicar.addEventListener('click', async () => {
-    const pend = pendientesPerfil(); if (!pend.length) return;
-    const si = await confirmAction({ title: 'Poner el jefe que dice el Perfil', lead: `${pstNum(pend.length)} persona(s) sin jefe inmediato`, okLabel: 'Ponerlos',
-      message: 'A cada una se le pone el jefe que sugiere el Perfil por su cargo y área. A quien ya tiene jefe no se le cambia. Después se puede corregir uno por uno.' });
-    if (!si || !corrVivo(tok)) return;
-    btAplicar.disabled = true;
-    let bien = 0; const fallas = [];
-    for (const p of pend) {
-      try { await guardar(p, 'jefe_id', sugDe[p.id].jefe_profile_id); bien++; } catch (err) { fallas.push(p.nombre_completo || p.id); }
-    }
-    toast(fallas.length ? `Se pusieron ${bien}; no se pudo con: ${fallas.join(', ')}` : `Listo: ${bien} persona(s) con jefe inmediato.`, fallas.length ? 'err' : 'ok');
-    btAplicar.disabled = false;
     pintar();
   });
   pintar();
