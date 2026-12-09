@@ -87,6 +87,8 @@
       <span class="topbar-logo"><img src="icons/logo.png" alt="APL" /></span>
       <span id="app-ver" class="app-ver"></span>
       <span class="spacer"></span>
+      <!-- Pantalla completa (auditores y administración, en computador): esconde las pestañas y la barra del navegador -->
+      <button id="fullscreen-btn" class="icon-btn fs-btn" type="button" title="Pantalla completa" aria-label="Pantalla completa" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="fs-in" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="fs-out" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>
       <span id="gps-status" class="gps-status" title="Estado del GPS"></span>
       <span id="net-status" class="net-status"></span>
       <span id="user-email" class="user-email"></span>
@@ -119,6 +121,11 @@
             <span id="filters" class="filters"></span>
             <input type="search" id="search" placeholder="Buscar…" />
             <button id="refresh-btn" class="btn">↻</button>
+            <!-- ▦ Escoger qué columnas ver en Despachos y tablas (auditores y administración, en computador) -->
+            <span id="cols-wrap" class="filter-check cols-wrap" hidden>
+              <button id="cols-btn" class="btn cols-btn" type="button" title="Escoger qué columnas ver">▦ Columnas</button>
+              <div id="cols-panel" class="filter-check-panel cols-panel" hidden></div>
+            </span>
             <button id="syncfleet-btn" class="btn" hidden>🔄 Sincronizar flota</button>
             <button id="synccond-btn" class="btn" hidden>🔄 Sincronizar conductores</button>
             <button id="dispatch-btn" class="btn" hidden>🛰️ Despachar</button>

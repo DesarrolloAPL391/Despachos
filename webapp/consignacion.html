@@ -14,6 +14,8 @@
     La deuda lo persigue en el bus que sea; la colilla no se sube "para un día": el servidor la
     reparte del día más viejo al más nuevo y le dice qué paga. La colilla se lee con OCR en el
     mismo celular (js/colilla-ocr.js) y la confirmación final la da el extracto del banco.
+    Una colilla POR CADA consignación (09/12/2026, sql/237): si pagó día por día sube cada una; si consignó todo
+    junto, sube esa sola. Si ya envió una del mismo día y el mismo valor, confirma «es otra consignación».
   -->
   <style>
     :root {
@@ -46,6 +48,9 @@
            font-weight: 800; cursor: pointer; background: var(--rojo); color: #fff; font-family: inherit; }
     .btn:disabled { opacity: .5; }
     .btn-sec { background: #fff; color: var(--txt); border: 1px solid var(--borde); font-weight: 600; margin-top: 8px; }
+    /* «o elegir de la galería»: la segunda opción, más chica que el botón de la cámara (09/12) */
+    .btn-gal { display: block; width: 100%; margin-top: 2px; padding: 12px; border: 0; background: none; cursor: pointer;
+               color: var(--muted); font-size: 14.5px; font-weight: 600; font-family: inherit; text-decoration: underline; text-underline-offset: 3px; }
     .err { color: var(--mal); font-size: 14px; margin-top: 8px; min-height: 18px; font-weight: 600; }
     .hint { color: var(--muted); font-size: 13px; margin-top: 8px; line-height: 1.4; }
     .hola { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
@@ -108,12 +113,34 @@
     .ver.PARCIAL { background: var(--warnbg); border: 1px solid #f5d7a8; color: #7c2d12; }
     .ver.DE_MAS { background: var(--infobg); border: 1px solid #c8ddfd; color: #1e3a8a; }
     .ver.ERR, .ver.DUP { background: var(--malbg); border: 1px solid #f3c0c0; color: #7f1d1d; }
+    /* Ya envió una igual (mismo día y valor): puede ser OTRA consignación y él lo confirma (sql/237) */
+    .ver.IGUAL { background: var(--warnbg); border: 1px solid #f5d7a8; color: #7c2d12; }
+    .btn-otra { width: 100%; margin-top: 12px; padding: 13px; border: 2px solid var(--warn); border-radius: 12px; background: #fff;
+                color: #7c2d12; font-size: 15.5px; font-weight: 800; cursor: pointer; font-family: inherit; }
+    .ver .otra { display: inline-block; margin-bottom: 6px; font-size: 12.5px; font-weight: 800; padding: 3px 9px; border-radius: 99px;
+                 background: #fff; color: var(--warn); border: 1px solid #f5d7a8; }
+    #mis-colillas .liq .d b { font-size: 14px; }
     .paga { margin: 10px 0 2px; background: #fff; border-radius: 10px; padding: 4px 12px; color: var(--txt); }
     .paga .liq .d { color: var(--muted); }
     .banco { margin-top: 10px; font-size: 14px; padding: 10px 12px; border-radius: 10px; background: #fff; border: 1px dashed currentColor; }
     .gracias { text-align: center; }
     .tick { font-size: 52px; }
     .legal { text-align: center; color: var(--muted); font-size: 12px; margin-top: 18px; line-height: 1.5; }
+    /* ✨ Novedades (v399, sql/237): sale UNA vez por celular; «✨ Qué cambió» la vuelve a abrir */
+    .cnov { position: fixed; inset: 0; z-index: 50; background: rgba(28,28,28,.55); display: flex; align-items: flex-end;
+            justify-content: center; padding: 12px; }
+    .cnov[hidden] { display: none; }
+    .cnov-card { background: #fff; width: 100%; max-width: 480px; max-height: calc(100vh - 24px); overflow-y: auto;
+                 border-radius: 18px; padding: 20px 18px 16px; box-shadow: 0 18px 40px rgba(0,0,0,.25); }
+    .cnov-card h2 { margin: 0 0 4px; font-size: 20px; }
+    .cnov-card .sub { margin: 0 0 12px; }
+    .cnov-item { display: flex; gap: 12px; padding: 11px 0; border-top: 1px solid var(--borde); font-size: 14.5px; line-height: 1.42; }
+    .cnov-item .ic { font-size: 24px; line-height: 1.1; flex: 0 0 30px; text-align: center; }
+    .cnov-item b { display: block; font-size: 15px; margin-bottom: 2px; }
+    .cnov-card .btn { margin-top: 10px; }
+    .legal .cnov-abrir { border: 0; background: none; color: var(--info); font: inherit; font-weight: 700; text-decoration: underline;
+                         cursor: pointer; padding: 6px; }
+    @media (min-width: 520px) { .cnov { align-items: center; } }
     @media (max-width: 380px) { .leido { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -146,11 +173,17 @@
       <div id="lista-debe"></div>
       <button class="btn" id="b-pagar-todo" hidden>Pagar todo</button>
       <p class="hint" id="t-pagar">Toca <b>Pagar</b> y te decimos cuánto y cómo consignar. Lo que pagues se descuenta de aquí
-        cuando la empresa recibe el reporte del banco, normalmente al día hábil siguiente.</p>
-      <h3>¿Pagaste y te sigue saliendo?</h3>
-      <p class="hint">Espera al día hábil siguiente. Si todavía te sale como deuda, sube la foto de la colilla para que la empresa lo revise.</p>
-      <button class="btn btn-sec" id="b-subir">📷 Subir la foto de la colilla</button>
-      <input type="file" id="archivo" accept="image/*" hidden />
+        cuando subes la colilla o cuando la empresa recibe el reporte del banco, normalmente al día hábil siguiente.</p>
+      <h3>¿Ya consignaste? Sube la colilla</h3>
+      <p class="hint">Sube <b>una foto por cada consignación</b> que hiciste. Si consignaste todo junto en una sola, sube solo esa.</p>
+      <button class="btn btn-sec" id="b-subir">📷 Tomar la foto de la colilla</button>
+      <button type="button" class="btn-gal" data-galeria>🖼️ o elegir una foto de la galería</button>
+      <!-- Dos entradas (09/12): en Android 14+ Chrome abre solo la GALERÍA si el input no trae capture.
+           «capture» abre la cámara directo; la galería queda aparte (pantallazos de transferencias). -->
+      <input type="file" id="archivo" accept="image/*" capture="environment" hidden />
+      <input type="file" id="archivo-gal" accept="image/*" hidden />
+      <!-- Las colillas que ya envió: para que suba una por consignación sin repetir (sql/237) -->
+      <div id="mis-colillas" hidden></div>
       <button class="btn btn-sec" id="b-salir" style="margin-top:14px">Es otra persona</button>
     </section>
 
@@ -177,7 +210,8 @@
         <div class="err" id="e3"></div>
         <button class="btn" id="b-enviar" style="margin-top:12px" disabled>Enviar colilla</button>
       </div>
-      <button class="btn btn-sec" id="b-otra-foto">Tomar otra foto</button>
+      <button class="btn btn-sec" id="b-otra-foto">📷 Tomar otra foto</button>
+      <button type="button" class="btn-gal" data-galeria>🖼️ o elegir otra de la galería</button>
       <button class="btn btn-sec" id="b-volver3">Volver a mi cuenta</button>
     </section>
 
@@ -186,7 +220,11 @@
       <div class="tick" id="g-ico">✅</div>
       <h2 id="g-tit">Colilla enviada</h2>
       <p class="sub" id="g-txt"></p>
-      <button class="btn" id="b-otra">Volver a mi cuenta</button>
+      <p class="hint" id="g-mas">¿Hiciste otra consignación? Sube también su colilla: una por cada consignación.
+        Si consignaste todo junto en una sola, ya terminaste.</p>
+      <button class="btn" id="b-otra-cons">📷 Subir la colilla de otra consignación</button>
+      <button type="button" class="btn-gal" data-galeria>🖼️ o elegir de la galería</button>
+      <button class="btn btn-sec" id="b-otra">Volver a mi cuenta</button>
     </section>
 
     <!-- PASO 5 · cuánto y cómo pagar (no cobra nada: le dice qué consignar en el banco) -->
@@ -202,14 +240,37 @@
       <button class="btn" id="b-copiar-valor">📋 Copiar el valor</button>
       <button class="btn btn-sec" id="b-copiar-ref">📋 Copiar la referencia</button>
       <div class="copiado" id="pg-copiado"></div>
-      <p class="hint">Consigna <b>exactamente este valor</b> con tu cédula como referencia. Se descuenta de lo que debes
-        cuando la empresa recibe el reporte del banco, normalmente al día hábil siguiente.</p>
+      <p class="hint">Consigna <b>exactamente este valor</b> con tu cédula como referencia. Cuando consignes, sube aquí la
+        foto de la colilla.</p>
+      <button class="btn btn-sec" id="b-ya-consigne">📷 Ya consigné: subir la colilla</button>
+      <button type="button" class="btn-gal" data-galeria>🖼️ o elegir de la galería</button>
       <button class="btn btn-sec" id="b-volver5">Volver a lo que debo</button>
     </section>
 
-    <p class="legal">Lo que consignas se descuenta cuando la empresa recibe el reporte del banco. La foto de la
-      colilla solo hace falta si pagaste y te sigue saliendo como deuda.<br />Autobuses El Poblado Laureles S.A.</p>
+    <p class="legal">Sube una colilla por cada consignación; si consignaste todo junto, una sola. La empresa las
+      confirma con el reporte del banco.<br /><button type="button" class="cnov-abrir" id="cnov-abrir">✨ Qué cambió</button>
+      <br />Autobuses El Poblado Laureles S.A.</p>
   </main>
+
+  <!-- ✨ Novedades para el conductor (v399): sale sola la primera vez en cada celular -->
+  <div class="cnov" id="cnov" role="dialog" aria-modal="true" aria-labelledby="cnov-t" hidden>
+    <div class="cnov-card">
+      <h2 id="cnov-t">✨ Novedades en tus consignaciones</h2>
+      <p class="sub">Así funciona desde ahora:</p>
+      <div class="cnov-item"><span class="ic">📷</span><div><b>Una colilla por cada consignación</b>
+        Si consignaste día por día, sube la foto de cada colilla. Si consignaste todo junto en una sola, sube solo esa.</div></div>
+      <div class="cnov-item"><span class="ic">➕</span><div><b>¿Dos consignaciones iguales el mismo día?</b>
+        Si ya enviaste una del mismo valor y del mismo día, te preguntamos. Si de verdad es otra consignación, toca
+        <b style="display:inline">«Sí, es otra consignación»</b>. No envíes dos veces la misma colilla.</div></div>
+      <div class="cnov-item"><span class="ic">🖼️</span><div><b>Cámara o galería</b>
+        Puedes tomar la foto en ese momento o escoger una que ya tengas en la galería.</div></div>
+      <div class="cnov-item"><span class="ic">🧾</span><div><b>Ves lo que ya enviaste</b>
+        Debajo de «Sube la colilla» salen las colillas que ya mandaste, con su fecha y su valor.</div></div>
+      <div class="cnov-item"><span class="ic">🏦</span><div><b>Se descuenta de lo que debes</b>
+        Al subir la colilla, y la empresa lo confirma con el reporte del banco.</div></div>
+      <button type="button" class="btn" id="cnov-ok">Entendido</button>
+    </div>
+  </div>
 
   <script type="module">
     import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -226,6 +287,24 @@
 
     let CED = '', MOVIL = '', NOMBRE = '';
     let LEIDO = null, FOTO = null, VALOR_OCR = null, _t = null;
+    // OTRA: confirmó que esta colilla es OTRA consignación del mismo día y valor que una ya enviada (sql/237).
+    // ULT: la última revisión del servidor, para volver a pintarla al confirmar.
+    let OTRA = false, ULT = null;
+
+    // ---------- ✨ Novedades (v399): sola la primera vez en cada celular; «✨ Qué cambió» la vuelve a abrir ----------
+    // Si se cambia el contenido, subir CNOV_VER para que a todos les vuelva a salir.
+    const CNOV_VER = '1';
+    const cnovVisto = () => { try { return localStorage.getItem('cnov-visto') === CNOV_VER; } catch (_) { return true; } };
+    const cnovAbrir = () => { $('cnov').hidden = false; $('cnov-ok').focus(); };
+    const cnovCerrar = () => {
+      $('cnov').hidden = true;
+      try { localStorage.setItem('cnov-visto', CNOV_VER); } catch (_) { /* sin almacenamiento: vuelve a salir */ }
+    };
+    $('cnov-ok').addEventListener('click', cnovCerrar);
+    $('cnov-abrir').addEventListener('click', cnovAbrir);
+    $('cnov').addEventListener('click', (e) => { if (e.target === $('cnov')) cnovCerrar(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('cnov').hidden) cnovCerrar(); });
+    if (!cnovVisto()) setTimeout(cnovAbrir, 400);
 
     // ---------- Paso 1 ----------
     $('b1').addEventListener('click', entrar);
@@ -300,6 +379,14 @@
       $('t-pagar').hidden = !(debe > 0 && deben.length);
       $('b-pagar-todo').hidden = !(debe > 0 && VARIOS);
       $('b-pagar-todo').textContent = `Pagar todo: ${plata(debe)}`;
+      // Las colillas que ya envió (solo fecha y valor: lo que diga el banco no se le muestra, decisión del 04/12)
+      const cols = (c.abonos || []).filter((a) => a.clase === 'colilla');
+      $('mis-colillas').hidden = !cols.length;
+      $('mis-colillas').innerHTML = cols.length
+        ? `<p class="hint" style="margin:14px 0 2px"><b>Colillas que ya enviaste</b></p>` + cols.map((a) => `<div class="liq">
+            <div class="f">${esc(fcorta(a.fecha))}</div><div class="d"><b>${plata(a.valor)}</b></div>
+            <span class="chip info">📷 Enviada</span></div>`).join('')
+        : '';
     }
 
     // ---------- Paso 5: cuánto y cómo consignar ----------
@@ -341,21 +428,26 @@
 
     $('b-salir').addEventListener('click', () => { CED = MOVIL = NOMBRE = ''; $('cedula').value = $('movil').value = ''; paso(1); });
     $('b-subir').addEventListener('click', () => $('archivo').click());
+    // Una colilla por cada consignación: desde «cómo pagar» y al terminar de enviar una, se sigue con la siguiente
+    $('b-ya-consigne').addEventListener('click', () => $('archivo').click());
+    $('b-otra-cons').addEventListener('click', () => $('archivo').click());
 
     // ---------- Paso 3: la foto y su lectura ----------
     $('b-otra-foto').addEventListener('click', () => $('archivo').click());
+    document.querySelectorAll('[data-galeria]').forEach((b) => b.addEventListener('click', () => $('archivo-gal').click()));
     $('b-volver3').addEventListener('click', volverACuenta);
-    $('archivo').addEventListener('change', async (e) => {
+    ['archivo', 'archivo-gal'].forEach((id) => $(id).addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
       e.target.value = '';
       if (file) await procesarFoto(file);
-    });
+    }));
 
     async function procesarFoto(file) {
       paso(3);
       $('prev').src = URL.createObjectURL(file);
       $('leyendo').hidden = false; $('resultado').hidden = true;
       $('e3').textContent = ''; $('veredicto').innerHTML = ''; $('b-enviar').disabled = true;
+      OTRA = false; ULT = null;
       $('ley-txt').textContent = 'Preparando el lector…'; $('ley-barra').style.width = '5%';
       try {
         FOTO = await fotoParaGuardar(file);
@@ -393,9 +485,10 @@
       const n = aPesos($('valor').value);
       // Si el valor no es el que leyó el OCR, se avisa: queda marcado para revisarlo.
       $('valor-marca').hidden = !(n && n !== VALOR_OCR);
+      OTRA = false;   // otro valor = otra comparación: la confirmación de «es otra consignación» no se arrastra
       clearTimeout(_t); _t = setTimeout(analizar, 500);
     });
-    $('fecha').addEventListener('change', () => { $('fecha-marca').hidden = true; analizar(); });
+    $('fecha').addEventListener('change', () => { $('fecha-marca').hidden = true; OTRA = false; analizar(); });
 
     // El servidor reparte la colilla en la cartera (nunca se decide en el celular).
     async function analizar() {
@@ -411,10 +504,22 @@
           return;
         }
         $('e3').textContent = '';
+        ULT = data;
         pintarVeredicto(data);
-        $('b-enviar').disabled = !!data.duplicada;
+        $('b-enviar').disabled = !!data.duplicada && !(puedeSerOtra(data.duplicada) && OTRA);
       } catch (e) { $('e3').textContent = 'Sin conexión. Intenta otra vez.'; }
     }
+
+    // Ya hay una colilla suya del mismo día y el mismo valor. Si el número de comprobante no prueba que es la
+    // MISMA, puede ser otra consignación (pagan un día por transacción) y él lo confirma. Si la base todavía no
+    // manda `mismo_comprobante` (antes de sql/237), se trata como repetida, igual que siempre.
+    const puedeSerOtra = (dup) => !!dup && dup.otra_persona === false && dup.mismo_comprobante === false;
+    $('veredicto').addEventListener('click', (e) => {
+      if (!e.target.closest('#b-es-otra') || !ULT) return;
+      OTRA = true;
+      pintarVeredicto(ULT);
+      $('b-enviar').disabled = false;
+    });
 
     function listaPaga(cubre) {
       if (!cubre || !cubre.length) return '';
@@ -428,7 +533,18 @@
       let cls = d.veredicto, t = '', txt = '';
       const n = (d.cubre || []).length;
       const paga = n ? `Esta consignación de ${plata(d.valor)} paga ${n === 1 ? 'este día' : `estos ${n} días`}:` : '';
-      if (d.duplicada) {
+      const igual = puedeSerOtra(d.duplicada);
+      if (igual && !OTRA) {
+        const k = Number(d.duplicada.iguales) || 1;
+        $('veredicto').innerHTML = `<div class="ver IGUAL"><div class="t">⚠️ Ya enviaste ${k > 1 ? k + ' colillas' : 'una colilla'}
+            de ${plata(d.valor)} del ${esc(fcorta(d.fecha))}</div>
+          ${k > 1 ? 'La primera' : 'La'} enviaste el ${esc(d.duplicada.enviada)}.
+          <b>Si esta es otra consignación</b> (otro recibo por el mismo valor), confírmalo.
+          Si es la misma colilla, no la envíes otra vez.
+          <button type="button" class="btn-otra" id="b-es-otra">Sí, es otra consignación</button></div>`;
+        return;
+      }
+      if (d.duplicada && !igual) {
         cls = 'DUP'; t = '❌ Esta colilla ya está enviada';
         txt = d.duplicada.otra_persona ? 'La envió otra persona. Si es tuya, pide ayuda en la oficina.'
           : `La enviaste el ${esc(d.duplicada.enviada)}. No se puede contar dos veces.`;
@@ -440,8 +556,9 @@
           + (n ? `<br>Lo que sobra paga solo lo próximo que se te liquide.` : ' Pagan solos lo próximo que se te liquide.');
       }
       const banco = '🏦 La empresa la confirma con el reporte del banco.';
-      $('veredicto').innerHTML = `<div class="ver ${cls}"><div class="t">${t}</div>${txt}
-        ${d.duplicada ? '' : listaPaga(d.cubre) + `<div class="banco">${banco}</div>`}</div>`;
+      const otra = igual && OTRA ? `<span class="otra">➕ Otra consignación del ${esc(fcorta(d.fecha))}</span>` : '';
+      $('veredicto').innerHTML = `<div class="ver ${cls}">${otra}<div class="t">${t}</div>${txt}
+        ${d.duplicada && !igual ? '' : listaPaga(d.cubre) + `<div class="banco">${banco}</div>`}</div>`;
     }
 
     // ---------- Enviar ----------
@@ -453,16 +570,22 @@
           fecha: $('fecha').value, valor,
           valor_a_mano: !VALOR_OCR || valor !== VALOR_OCR,
           referencia: LEIDO.referencia || '', comprobante: LEIDO.comprobante || '', banco: LEIDO.banco || '',
-          ocr_texto: LEIDO.texto || '', ocr_confianza: LEIDO.confianza || 0, foto: FOTO } });
+          ocr_texto: LEIDO.texto || '', ocr_confianza: LEIDO.confianza || 0, foto: FOTO,
+          otra_consignacion: OTRA } });
         if (error) throw error;
         if (!data || !data.ok) { $('e3').textContent = (data && data.error) || 'No se pudo enviar.'; return; }
         const n = (data.cubre || []).length;
-        $('g-ico').textContent = data.veredicto === 'PARCIAL' ? '⚠️' : '✅';
-        $('g-tit').textContent = data.veredicto === 'PARCIAL' ? 'Colilla enviada, pero todavía debes' : 'Colilla enviada';
+        const debe = data.veredicto === 'PARCIAL';
+        $('g-ico').textContent = debe ? '⚠️' : '✅';
+        $('g-tit').textContent = debe ? 'Colilla enviada, pero todavía debes' : 'Colilla enviada';
         $('g-txt').textContent = (n ? `Pagó ${n} día(s). ` : '')
-          + (data.veredicto === 'PARCIAL' ? `Te quedan por pagar ${plata(data.debe)}. `
+          + (debe ? `Te quedan por pagar ${plata(data.debe)}. `
             : data.veredicto === 'DE_MAS' ? `Te quedan ${plata(data.a_favor)} a favor. ` : 'Quedaste al día. ')
           + 'La empresa la confirma con el reporte del banco.';
+        // Si todavía debe, lo natural es subir la colilla de la siguiente consignación: ese botón es el destacado
+        $('b-otra-cons').className = debe ? 'btn' : 'btn btn-sec';
+        $('b-otra').className = debe ? 'btn btn-sec' : 'btn';
+        $('b-otra').style.marginTop = debe ? '' : '10px';
         paso(4);
       } catch (e) { $('e3').textContent = 'Sin conexión. Intenta otra vez.'; }
       finally { $('b-enviar').textContent = 'Enviar colilla'; }

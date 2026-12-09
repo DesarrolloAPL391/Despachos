@@ -100,6 +100,9 @@
     .tag.vencido { background: #fee2e2; color: #b91c1c; }
     .sop.falta { border-color: #fca5a5; background: #fffafa; }
     .file-l { display: inline-flex; gap: 6px; align-items: center; border: 1px dashed #d4c4c4; border-radius: 10px; padding: 8px 12px; cursor: pointer; font-size: 14px; font-weight: 600; color: #444; background: #fafafa; margin-top: 8px; }
+    /* 📷 cámara directo + 📎 archivo o galería (09/12): en Android 14+ sin «capture» solo salía la galería */
+    .file-w { display: flex; flex-wrap: wrap; gap: 0 8px; }
+    .file-l.cam { border-style: solid; border-color: #ED1C24; color: #B70E14; background: #fff5f5; }
     .adj { display: flex; justify-content: space-between; align-items: center; gap: 10px; border: 1px solid var(--borde); border-radius: 10px; padding: 6px 10px; margin-top: 6px; font-size: 13px; background: #fff; }
     .adj button { border: 0; background: none; font-size: 18px; cursor: pointer; color: #b3121b; }
     .vacio { color: var(--muted); font-size: 14px; }
@@ -398,7 +401,7 @@
             const vencido = s.vence && s.vence < hoyIso();
             return `<div class="sop falta"><div class="t">${esc(s.txt)}</div>
               <span class="tag ${vencido ? 'vencido' : 'despues'}">${s.vence ? (vencido ? 'Se venció el ' : 'Entrégalo hasta el ') + esc(fLarga(s.vence)) : 'Pendiente'}</span><br>
-              <label class="file-l">📷 Entregar<input type="file" hidden accept="image/*,application/pdf" data-mia="${i}" data-req="${esc(s.k)}"></label></div>`;
+              ${botonesSoporte(`data-mia="${i}" data-req="${esc(s.k)}"`, '📷 Tomar foto', '📎 Archivo o galería')}</div>`;
           }).join('')}
         </div>`;
       }).join('');
@@ -410,7 +413,7 @@
       const r = await leerSoporte(f);
       if (r.error) return mostrarError($('err-mias'), r.error);
       if (!r.a) return;
-      const lab = inp.parentElement; lab.firstChild.textContent = 'Subiendo… ';
+      const lab = inp.parentElement, antes = lab.firstChild.textContent; lab.firstChild.textContent = 'Subiendo… ';
       try {
         const d = await subir(p.radicado, k, r.a);
         if (!d.ok) throw new Error(d.error || 'No se pudo subir.');
@@ -418,7 +421,7 @@
         mostrarError($('err-mias'), '');
         pintarMias();
       } catch (ex) {
-        lab.firstChild.textContent = '📷 Entregar';
+        lab.firstChild.textContent = antes;
         mostrarError($('err-mias'), (ex && ex.message) || 'No se pudo subir. Intenta de nuevo.');
       }
     });
@@ -473,6 +476,13 @@
       repone = b.dataset.rep; pintarRepone();
     });
 
+    // Dos botones por soporte (09/12): 📷 abre la CÁMARA directo («capture»; en Android 14+ sin él Chrome solo
+    // mostraba la galería) y 📎 deja escoger un PDF o una foto guardada. Los dos llevan los mismos data-*.
+    function botonesSoporte(datos, tCam, tArch) {
+      return `<div class="file-w"><label class="file-l cam">${tCam}<input type="file" hidden accept="image/*" capture="environment" ${datos}></label>`
+        + `<label class="file-l">${tArch}<input type="file" hidden accept="image/*,application/pdf" ${datos}></label></div>`;
+    }
+
     // ---- 5 · Un renglón por soporte, cada uno con su botón ----
     function pintarSoportes() {
       const R = reglas();
@@ -496,7 +506,7 @@
           <div class="t">${esc(s.txt)}</div>${tag}
           ${lista.map((a, i) => `<div class="adj"><span>📎 ${esc(a.nombre.slice(0, 34))} · ${Math.round(a.archivo.length / 1400)} KB</span>
             <button type="button" title="Quitar" data-quitar="${esc(s.k)}" data-i="${i}">✕</button></div>`).join('')}
-          ${lista.length < 3 ? `<label class="file-l">📷 ${lista.length ? 'Agregar otra' : 'Adjuntar'}<input type="file" hidden accept="image/*,application/pdf" data-req="${esc(s.k)}"></label>` : ''}
+          ${lista.length < 3 ? botonesSoporte(`data-req="${esc(s.k)}"`, lista.length ? '📷 Tomar otra foto' : '📷 Tomar foto', lista.length ? '📎 Otro archivo' : '📎 Archivo o galería') : ''}
         </div>`;
       }).join('');
     }

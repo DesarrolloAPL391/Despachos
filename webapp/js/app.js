@@ -677,9 +677,11 @@ $('logout-btn').addEventListener('click', async () => {
 
 // ---------- navegación ----------
 function buildSidebar() {
+  aplicarMenuOculto();   // ☰ en el computador: menú oculto o a la vista, como lo dejó (auditores y administración)
   const nav = $('sidebar'); nav.innerHTML = '';
   // Vigilante: una sola pantalla
   if (isVigilante()) { addNavAction(nav, '🚪', 'Portería', openPorteria, 'nav-porteria'); return; }
+  if (vistaAmplia()) { addNavPlegar(nav); aplicarMenuOculto(); }   // «« Ocultar el menú» arriba de todo (en el celular no sale)
   const vis = visibleTables();
   // Tablas de configuración/catálogo van DENTRO de submenús (no sueltas arriba)
   const TBL_GROUP = {
@@ -697,6 +699,11 @@ function buildSidebar() {
   // ✅ Revisión de viajes (sql/206): los completos se revisan solos; incompletos y vigilante, el monitor. Administración y monitores.
   if (puedeVerRevision()) addNavAction(gDe, '✅', 'Revisión de viajes', openRevViajes, 'nav-revviajes');
   if (currentView === 'revviajes') $('nav-revviajes')?.classList.add('active');
+  // 📊 Cumplimiento de revisiones (09/12, LOCAL): ¿los monitores revisan lo que les toca y a tiempo? Solo administración.
+  if (efIsAdmin()) addNavAction(gDe, '📊', 'Cumplimiento de revisiones', openRevCumplimiento, 'nav-revcump');
+  if (currentView === 'revcump') $('nav-revcump')?.classList.add('active');
+  // 📘 Cómo revisar los viajes (09/12, LOCAL): la guía paso a paso, para volverla a consultar. Administración y monitores.
+  if (puedeVerRevision()) addNavAction(gDe, '📘', 'Cómo revisar los viajes', () => grvAbrir(), 'nav-grv');
   // acciones especiales (no son tablas), organizadas en SUBMENÚS plegables
   if (isAdmin() || CTX?.rol === 'despachador' || CTX?.rol === 'afiliado') addNavNotif(nav);
   if (!isGestionHumana() && !isCoordinador()) addNavAction(nav, '🗺️', 'Mapa', showMapView, 'nav-mapa'); // acceso rápido, fuera de grupos
@@ -1067,7 +1074,134 @@ function cerrarPanelesFlotantes() {
   const dm = $('doc-modal'); if (dm) dm.hidden = true;
   ['desbloq-modal', 'docblk-modal', 'dbrev-modal', 'restrstats-modal', 'perfil-act-modal', 'perfil-link-modal', 'lic-modal', 'licsub-modal', 'asp-modal', 'aspdet-modal', 'asp-link-modal', 'evr-prog-modal', 'evr-ger-modal', 'msj-nuevo-modal', 'msj-panel'].forEach((id) => { const e = $(id); if (e) e.hidden = true; });
 }
-$('menu-toggle').addEventListener('click', () => setMenu(!$('sidebar').classList.contains('open')));
+// ---- 🖥️ Más espacio para la auditoría (09/12/2026) ----
+// En el computador, ☰ OCULTA el menú lateral (antes no hacía nada ahí) y se recuerda en este equipo; ⛶ pone la
+// pantalla completa; y en Despachos y tablas, «▦ Columnas» deja escoger qué columnas ver. Monitores y administración.
+// En el celular nada cambia: ☰ sigue abriendo el menú deslizable.
+// (Sin constantes sueltas: buildSidebar puede llamar esto antes de que el módulo termine de cargar.)
+function esEscritorio() { return window.matchMedia('(min-width: 761px)').matches; }
+function vistaAmplia() { return efIsAdmin() || efIsAuditor(); }
+function leerLS(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function guardarLS(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* navegador sin almacenamiento */ } }
+function aplicarMenuOculto() {
+  const app = document.getElementById('app');
+  const ocultar = vistaAmplia() && leerLS('apl_menu_oculto') === '1';
+  app.classList.toggle('menu-oculto', ocultar);
+  if (!ocultar && esEscritorio() && $('sidebar').classList.contains('open')) closeMenu();   // salió del modo amplio con el menú encima
+  const b = $('menu-toggle');
+  if (b) {
+    const t = vistaAmplia() && esEscritorio() ? (ocultar ? 'Abrir el menú (para cambiar de tabla)' : 'Ocultar el menú (más espacio)') : 'Menú';
+    b.title = t; b.setAttribute('aria-label', t);
+  }
+  // El botón a la vista, arriba del menú (09/12: con solo el ☰ nadie sabía que el menú se podía esconder)
+  const p = $('nav-plegar');
+  if (p) {
+    p.innerHTML = ocultar
+      ? '<span>📌</span> Dejar el menú fijo'
+      : '<span>«</span> Ocultar el menú <small>más espacio para la tabla</small>';
+    p.title = ocultar ? 'El menú vuelve a quedar fijo a la izquierda' : 'Esconde este menú y la tabla usa todo el ancho. Para cambiar de tabla: «☰ Menú» arriba a la izquierda.';
+  }
+  const fs = $('fullscreen-btn'); if (fs) fs.hidden = !(vistaAmplia() && document.fullscreenEnabled);
+}
+function menuOcultoPoner(ocultar) {
+  guardarLS('apl_menu_oculto', ocultar ? '1' : null);
+  aplicarMenuOculto();
+  if (ocultar) toast('Menú oculto · para cambiar de tabla toque «☰ Menú» arriba a la izquierda');
+  window.dispatchEvent(new Event('resize'));   // el mapa y el desplegado de la fila se acomodan al ancho nuevo
+}
+function addNavPlegar(nav) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.id = 'nav-plegar'; b.className = 'nav-plegar';
+  b.onclick = () => { const app = document.getElementById('app'); closeMenu(); menuOcultoPoner(!app.classList.contains('menu-oculto')); };
+  nav.appendChild(b);
+}
+$('menu-toggle').addEventListener('click', () => {
+  // Computador con el menú a la vista: ☰ lo oculta. Con el menú oculto, ☰ lo abre ENCIMA de la tabla y se cierra al
+  // escoger (así se cambia de tabla sin perder el ancho). En el celular, el menú deslizable de siempre.
+  if (esEscritorio() && vistaAmplia() && !document.getElementById('app').classList.contains('menu-oculto')) { menuOcultoPoner(true); return; }
+  setMenu(!$('sidebar').classList.contains('open'));
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('sidebar').classList.contains('open') && document.getElementById('app').classList.contains('menu-oculto')) closeMenu();
+});
+$('fullscreen-btn').addEventListener('click', () => {
+  const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  if (p && p.catch) p.catch(() => toast('Este navegador no dejó poner la pantalla completa (pruebe con F11)', 'err'));
+});
+document.addEventListener('fullscreenchange', () => {
+  const b = $('fullscreen-btn'); if (!b) return;
+  const on = !!document.fullscreenElement;
+  b.classList.toggle('on', on);
+  const t = on ? 'Salir de la pantalla completa (Esc)' : 'Pantalla completa';
+  b.title = t; b.setAttribute('aria-label', t);
+});
+
+// ▦ Columnas: qué columnas ver en Despachos y tablas de puesto. Se guarda en este equipo (una sola elección para
+// todas las tablas de puesto, otra para Despachos). No cambia lo que se descarga en Excel.
+let _colsBase = [];      // columnas que la tabla mostraría sin la elección (las lista el panel)
+let _ultRender = null;   // lo último que se pintó: para repintar al escoger, sin volver a consultar
+const COLS_CONTROL = ['hora', 'despachado_en', 'ruta.nombre', 'veh.numero', '✅ Revisión', '🚨 Vigilante', 'cond.nombre', 'estado_despacho', 'estado'];
+function colId(c) { return String(c.key || c.path || c.label); }
+function colsElegibles(cfg) { return !!(cfg && cfg.dispatchable) && vistaAmplia(); }
+// ▤ Filas compactas (09/12, «¿en la fila no se puede compactar más la información?»): por defecto en Despachos y tablas para
+// monitores y administración (solo en el computador: el CSS va con min-width). Se apaga en ▦ Columnas y queda en el equipo.
+function filasCompactas(cfg) { return colsElegibles(cfg) && leerLS('apl_filas_holgadas') !== '1'; }
+function colsClave() { return 'apl_cols_ocultas:' + (current === 'despachos' ? 'despachos' : 'puesto'); }
+function colsOcultas(cfg) {
+  if (!colsElegibles(cfg) || !esEscritorio()) return new Set();
+  try { const a = JSON.parse(leerLS(colsClave()) || '[]'); return new Set(Array.isArray(a) ? a.map(String) : []); } catch { return new Set(); }
+}
+function colsGuardar(ocultas) { guardarLS(colsClave(), ocultas.size ? JSON.stringify(Array.from(ocultas)) : null); }
+function colsRepintar() {
+  const u = _ultRender;
+  if (u && u.tabla === current) renderTable(u.cfg, u.rows, u.count, u.diaSel); else loadData();
+}
+function colsBoton(nVis, nTot) {
+  const b = $('cols-btn'); if (!b) return;
+  b.textContent = nVis < nTot ? `▦ Columnas · ${nVis} de ${nTot}` : '▦ Columnas';
+  b.classList.toggle('cols-on', nVis < nTot);
+}
+function colsPanelArmar() {
+  const panel = $('cols-panel'); if (!panel) return;
+  const ocultas = colsOcultas(TABLES[current]);
+  panel.innerHTML = `<div class="cols-cab"><b>Columnas a la vista</b>
+      <button type="button" class="link-btn" data-cols="control" title="Hora, ruta, móvil, revisión, vigilante, conductor, despacho y novedad">Solo lo del control</button>
+      <button type="button" class="link-btn" data-cols="todas">Todas</button></div>
+    <label class="check-item cols-compacta" title="Menos margen, botones más pequeños y la revisión, el vigilante y las horas en un solo renglón: caben casi el doble de viajes en la pantalla. Lo completo sale al pasar el mouse o al tocar.">
+      <input type="checkbox" data-compacta${filasCompactas(TABLES[current]) ? ' checked' : ''}> <span>▤ <b>Filas compactas</b> · todo en un renglón</span></label>
+    <div class="cols-lista">${_colsBase.map((c) => {
+      const id = colId(c), lbl = c.key === 'hora' && h3Activo(TABLES[current]) ? '⏱ Horas' : c.label;
+      return `<label class="check-item"><input type="checkbox" value="${esc(id)}"${ocultas.has(id) ? '' : ' checked'}> <span>${esc(lbl)}</span></label>`;
+    }).join('')}</div>
+    <p class="cols-nota">Queda guardado en este computador. El Excel sale completo.</p>`;
+  panel.querySelector('[data-compacta]').addEventListener('change', (e) => {
+    guardarLS('apl_filas_holgadas', e.target.checked ? null : '1');
+    $('data-table').classList.toggle('dsp-compacta', e.target.checked);
+    window.dispatchEvent(new Event('resize'));   // el desplegado de la fila se acomoda
+  });
+  panel.querySelectorAll('.cols-lista input[type=checkbox]').forEach((cb) => cb.addEventListener('change', () => {
+    const oc = colsOcultas(TABLES[current]);
+    if (cb.checked) oc.delete(cb.value); else oc.add(cb.value);
+    if (_colsBase.every((c) => oc.has(colId(c)))) { cb.checked = true; toast('Deje al menos una columna'); return; }
+    colsGuardar(oc); colsRepintar();
+  }));
+  panel.querySelectorAll('[data-cols]').forEach((b) => b.addEventListener('click', () => {
+    const oc = new Set(b.dataset.cols === 'control' ? _colsBase.map(colId).filter((id) => !COLS_CONTROL.includes(id)) : []);
+    colsGuardar(oc); colsRepintar(); colsPanelArmar();
+  }));
+}
+$('cols-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const panel = $('cols-panel'), abrir = panel.hidden;
+  document.querySelectorAll('.filter-check-panel, .cal-panel').forEach((p) => { p.hidden = true; });
+  if (abrir) {
+    colsPanelArmar(); panel.hidden = false;
+    // abre hacia la derecha si cabe; si no, hacia la izquierda (que nunca quede cortado por el borde)
+    const r = $('cols-btn').getBoundingClientRect(), cabe = r.left + panel.offsetWidth <= window.innerWidth - 8;
+    panel.style.left = cabe ? '0' : 'auto'; panel.style.right = cabe ? 'auto' : '0';
+  }
+});
+$('cols-panel').addEventListener('click', (e) => e.stopPropagation());
 $('scrim').addEventListener('click', closeMenu);
 $('app-ver').textContent = APP_VERSION;
 
@@ -1117,8 +1251,11 @@ function selectTable(name, filtroInicial) {
   $('count-btn').hidden = !TABLES[name].dispatchable || afiliadoSoloLectura();  // Contador: en tablas de despacho (no al afiliado)
   soloPendientes = false;                                              // al cambiar de tabla, ver todas
   revFiltroTabla.estado = ''; revFiltroTabla.por = ''; revFiltroTabla.ult = null;   // y el filtro de la revisión
+  revLoteReiniciar('tabla');                                                          // y «☑ Revisar varios»
   $('pend-btn').hidden = !TABLES[name].dispatchable || afiliadoSoloLectura();   // "Solo pendientes": en tablas de despacho (no al afiliado)
   $('pend-btn').classList.remove('on'); $('pend-btn').textContent = '⏳ Solo pendientes';
+  $('cols-wrap').hidden = !colsElegibles(TABLES[name]); $('cols-panel').hidden = true; $('data-table').classList.remove('dsp-compacta');   // ▦ Columnas (monitores y administración)
+  _ultRender = null; _colsBase = [];
   // Asistencia: los botones de marcación los maneja la tarjeta dinámica (abajo), no la barra
   $('marcar-in-btn').hidden = true;
   $('marcar-out-btn').hidden = true;
@@ -3811,9 +3948,10 @@ function srCeldaFila(row) {
   b.className = 'sr-motivo';
   if (!l.length) return b;
   const u = l[0];
-  b.innerHTML = `<span class="sr-tx">🛰️ SONAR: ${esc(u.motivo)}</span>`
-    + `<span class="sr-meta">${l.length > 1 ? `${l.length} intentos · ` : ''}${esc(srHora(u.creado_en))}${u.mid ? ' · GPS ' + esc(u.mid) : ''}</span>`;
-  b.title = 'Lo que respondió SONAR cuando se intentó despachar. Toca para ver todos los intentos.';
+  const meta = `${l.length > 1 ? `${l.length} intentos · ` : ''}${srHora(u.creado_en)}${u.mid ? ' · GPS ' + u.mid : ''}`;
+  b.innerHTML = `<span class="sr-tx">🛰️ SONAR: ${esc(u.motivo)}</span><span class="sr-meta">${esc(meta)}</span>`;
+  // con la fila compacta va en un renglón con «…»: el motivo completo, al pasar el mouse
+  b.title = `🛰️ SONAR: ${u.motivo}\n${meta}\n\nLo que respondió SONAR cuando se intentó despachar. Toca para ver todos los intentos.`;
   b.onclick = (ev) => { ev.stopPropagation(); srVerIntentos(row); };
   return b;
 }
@@ -5928,34 +6066,46 @@ async function loadData() {
   const useClientSearch = diaSel && !!term;
   const from = page * PAGE_SIZE, to = from + PAGE_SIZE - 1;
 
-  let qy = sb.from(current).select(selectDe(cfg), { count: 'exact' })
-    .order(cfg.defaultOrder.col, { ascending: cfg.defaultOrder.asc, nullsFirst: false });
-  if (cfg.defaultOrder.then) { // orden secundario (ej. desempatar por hora dentro del mismo día)
-    qy = qy.order(cfg.defaultOrder.then.col, { ascending: cfg.defaultOrder.then.asc, nullsFirst: false });
-  }
-  qy = diaSel ? qy.range(0, 4999) : qy.range(from, to); // día completo trae todo; si no, paginado
-
-  qy = applyQueryFilters(qy, { skipSearch: useClientSearch });
-
-  // Vista previa (admin simulando): se filtran las tablas a las rutas del usuario simulado.
-  // Sin rutas → no ve nada. Despachador: Despachos + Resumen. Auditor: Despachos + tablas de puesto.
-  if (PREVIEW) {
-    const ids = PREVIEW.ids || [];
-    const filtrarPrev = PREVIEW.rol === 'auditor'
-      ? (current === 'despachos' || puestoTables.includes(current))
-      : (current === 'despachos' || current === 'resumen');
-    if (filtrarPrev) qy = ids.length ? qy.in('ruta_id', ids) : qy.eq('ruta_id', -1);
-  }
-
   // Parque automotor: el despachador (y el admin en vista previa) solo ve los carros de SU(S)
   // grupo(s) del parque (derivados de sus rutas vía ruta_grupos). La columna 'ruta' del parque
   // es el nombre del grupo (ej. "Laureles"). El admin sin vista previa los ve todos.
-  if (current === 'parque_automotor' && filtraComoDespachador()) {
-    const grupos = [...gruposDeMisRutas(await loadRutaGrupos())];
+  const grupos = current === 'parque_automotor' && filtraComoDespachador() ? [...gruposDeMisRutas(await loadRutaGrupos())] : [];
+  const armarQy = () => {
+    let qy = sb.from(current).select(selectDe(cfg), { count: 'exact' })
+      .order(cfg.defaultOrder.col, { ascending: cfg.defaultOrder.asc, nullsFirst: false });
+    if (cfg.defaultOrder.then) { // orden secundario (ej. desempatar por hora dentro del mismo día)
+      qy = qy.order(cfg.defaultOrder.then.col, { ascending: cfg.defaultOrder.then.asc, nullsFirst: false });
+    }
+    qy = applyQueryFilters(qy, { skipSearch: useClientSearch });
+    // Vista previa (admin simulando): se filtran las tablas a las rutas del usuario simulado.
+    // Sin rutas → no ve nada. Despachador: Despachos + Resumen. Auditor: Despachos + tablas de puesto.
+    if (PREVIEW) {
+      const ids = PREVIEW.ids || [];
+      const filtrarPrev = PREVIEW.rol === 'auditor'
+        ? (current === 'despachos' || puestoTables.includes(current))
+        : (current === 'despachos' || current === 'resumen');
+      if (filtrarPrev) qy = ids.length ? qy.in('ruta_id', ids) : qy.eq('ruta_id', -1);
+    }
     if (grupos.length) qy = qy.in('ruta', grupos);
-  }
+    return qy;
+  };
 
-  const { data, error, count } = await qy;
+  let data, error, count;
+  if (diaSel) {
+    // Día completo: el API entrega MÁXIMO 1.000 filas por consulta (max_rows) aunque se pidan más, sin avisar. El 09/12
+    // Despachos tenía 1.010 viajes del día y los últimos 10 no salían (la barra decía «Todos 1.000»). Se pide por
+    // páginas de 1.000, desempatando por la llave para que ninguna fila se repita ni se pierda entre páginas.
+    data = [];
+    for (let desde = 0; desde < 5000; desde += 1000) {
+      const r = await armarQy().order(cfg.pk || 'id', { ascending: true }).range(desde, desde + 999);
+      if (r.error) { error = r.error; break; }
+      if (desde === 0) count = r.count;
+      const lote = r.data || [];
+      data.push(...lote);
+      if (lote.length < 1000 || data.length >= (r.count || 0)) break;
+      if (reqTabla !== current || reqPage !== page) return;
+    }
+  } else ({ data, error, count } = await armarQy().range(from, to));
   // El usuario cambió de tabla o de página mientras respondía esta consulta: descartar
   // la respuesta vieja para no pintar datos de otra vista sobre la actual.
   if (reqTabla !== current || reqPage !== page) return;
@@ -5991,10 +6141,11 @@ async function loadData() {
     if (reqTabla !== current || reqPage !== page) return;
   } else _vigFilas.clear();
   // ✅ La revisión de estos viajes (sql/208): administración y monitores.
+  // 🛰️ y la salida verificada por GPS (sql/235), en paralelo: es una consulta chica
   if (cfg.dispatchable && puedeVerRevision()) {
-    try { await revFilasCargar(rows); } catch { _revFilas.clear(); }
+    try { await Promise.all([revFilasCargar(rows), salGpsCargar(rows)]); } catch { _revFilas.clear(); }
     if (reqTabla !== current || reqPage !== page) return;
-  } else _revFilas.clear();
+  } else { _revFilas.clear(); _salGps.clear(); }
   // 🛰️ Por qué SONAR rechazó los PENDIENTE SONAR de estas filas (sql/216)
   if (cfg.dispatchable && puedeVerRechazosSonar()) {
     try { await srFilasCargar(current, rows); } catch { _srFilas.clear(); }
@@ -6114,19 +6265,36 @@ function actualizarProximoBar(cfg, pend, diaSel) {
 
 function renderTable(cfg, rows, count, diaSel = false) {
   const head = $('thead-row'); head.innerHTML = '';
+  // ⏱ Las 3 horas en una sola celda + tocar la fila despliega el detalle (09/12/2026; por ahora solo administración)
+  const h3 = h3Activo(cfg);
+  const dsp = dspActivo(cfg);   // tocar la fila: administración y monitores (09/12)
+  const dspFilas = new Map();   // id de la fila -> { tr, row }: para volver a desplegar la que estaba abierta
   // Columnas de auditoría (auditCol) y sensibles (despHide, ej. cédula/código del conductor):
   // solo las ven el admin y el auditor; al despachador se le ocultan.
-  const cols = cfg.columns.filter((c) =>
+  const colsTodas = cfg.columns.filter((c) =>
     !(c.auditCol && !efIsAdmin() && !efIsAuditor()) &&
     !(c.revision && !puedeVerRevision()) &&     // ✅ Revisión: administración y monitores
     !(c.despHide && !efIsAdmin() && !efIsAuditor()) &&
     !(c.privado && !puedeVerDatosAfiliado()) && // datos personales del dueño del vehículo
-    !(c.soloControl && !puedeVerPuntualidad()));  // puntualidad del ingreso (no la ve el despachador)
+    !(c.soloControl && !puedeVerPuntualidad()) &&  // puntualidad del ingreso (no la ve el despachador)
+    !(c.horaReal && h3));                        // con ⏱ Horas, la hora real va dentro de esa celda
+  // ▦ Columnas: las que el monitor escondió en este equipo (nunca todas)
+  _ultRender = { tabla: current, cfg, rows, count, diaSel };
+  _colsBase = colsTodas;
+  const colsOcu = colsOcultas(cfg);
+  let cols = colsOcu.size ? colsTodas.filter((c) => !colsOcu.has(colId(c))) : colsTodas;
+  if (!cols.length) cols = colsTodas;
+  if (colsElegibles(cfg)) colsBoton(cols.length, colsTodas.length);
+  $('data-table').classList.toggle('dsp-compacta', filasCompactas(cfg));
   // En móvil solo se muestran las columnas marcadas con m:true (si la tabla define alguna)
   const hasMobile = cols.some((c) => c.m);
   cols.forEach((c) => {
     const th = document.createElement('th');
-    th.textContent = c.label;
+    th.textContent = h3 && c.key === 'hora' ? '⏱ Horas' : c.label;
+    if (h3 && c.key === 'hora') {
+      th.title = 'PROG. = la hora de la tabla.\nSALIDA GPS (verde) = verificada: el GPS marcó en SONAR que el bus salió de la geocerca de salida.\n'
+        + 'SALIDA con borde punteado = sin GPS: es la hora del despacho, no está verificada.\nDESPACHÓ = cuándo lo registraron en SONAR.';
+    }
     if (hasMobile && !c.m) th.className = 'col-hide';
     head.appendChild(th);
   });
@@ -6182,6 +6350,11 @@ function renderTable(cfg, rows, count, diaSel = false) {
         }
         tr.appendChild(td);
         continue;
+      }
+      // ⏱ Programada · Salida · Despachó y si cumplió (solo administración por ahora)
+      if (h3 && c.key === 'hora') {
+        td.dataset.label = '⏱ Horas'; td.classList.add('h3-td');
+        td.appendChild(h3Celda(row)); tr.appendChild(td); continue;
       }
       // Hora REAL de despacho (despachado_en → hora Colombia) + diferencia en minutos vs la hora
       // enviada (row.hora). Ej: despachó 13:50 para una hora de 14:00 → "13:50  −10m". Auditoría.
@@ -6437,10 +6610,22 @@ function renderTable(cfg, rows, count, diaSel = false) {
       tr.classList.add('tr-pend');
       pend.push({ tr, hora: String(row.hora || '').slice(0, 5), row });
     }
+    if (dsp) {
+      dspPrepararFila(tr, row); dspFilas.set(String(row.id), { tr, row });
+      // sin la celda ⏱ (monitores) la flechita ▾ va junto a la hora: avisa que la fila se toca para ver todo
+      if (!h3) { const tdH = [...tr.children].find((x) => x.dataset.label === 'Hora'); if (tdH) tdH.insertAdjacentHTML('beforeend', ' <span class="dsp-chev" aria-hidden="true" title="Toque la fila para ver todo el viaje y el control">▾</span>'); }
+    }
     body.appendChild(tr);
   }
 
   actualizarProximoBar(cfg, pend, diaSel);
+  // La fila que estaba desplegada se vuelve a desplegar al recargar (guardar, filtrar, ↻) si sigue en la lista
+  if (h3) h3RelojAndar();
+  if (dsp) {
+    const [tb, id] = String(_dsp.abierto || '').split('|');
+    const f = tb === current ? dspFilas.get(id) : null;
+    if (f) dspDesplegar(f.tr, f.row, { abrir: true }); else _dsp.abierto = null;
+  }
 
   const total = count;
   if (diaSel) { // día completo: sin paginación, se ve toda la programación del día
@@ -6455,7 +6640,33 @@ function renderTable(cfg, rows, count, diaSel = false) {
     $('prev-btn').disabled = page === 0;
     $('next-btn').disabled = end >= total;
   }
+  thAcompanar();
 }
+
+// 📌 Los títulos de la tabla acompañan al bajar (pedido 09/12: «que el monitor no se pierda»). La página crece con el menú
+// y con las filas, así que el scroll es de la PÁGINA y el sticky del <th> (que se pega a #table-wrap) no hacía nada. Se le da
+// al <th> sticky el tope = lo que la tabla ya se fue por debajo de la barra roja: queda pegado justo debajo de ella y no pasa
+// del final de la tabla. Si #table-wrap tuviera scroll propio, la cuenta da lo mismo.
+let _thRaf = 0;
+function thAcompanar() {
+  _thRaf = 0;
+  const tbl = $('data-table'), wrap = $('table-wrap');
+  if (!tbl || !wrap || !wrap.offsetParent) return;             // tabla oculta (mapa, tableros…)
+  let tope = 0;                                                 // lo que tapan arriba la barra roja y la banda de «Ver como»
+  document.querySelectorAll('.topbar, .preview-banner').forEach((e) => {
+    const r = e.getBoundingClientRect();
+    if (r.height && r.top <= 1) tope = Math.max(tope, r.bottom);
+  });
+  // El sticky cuenta desde DENTRO del borde de #table-wrap (clientTop); hacia abajo se redondea para no dejar rendija
+  const y = Math.max(0, Math.floor(tope - wrap.getBoundingClientRect().top - wrap.clientTop));
+  const v = y ? y + 'px' : '';
+  if (tbl.style.getPropertyValue('--th-y') !== v) {
+    if (v) tbl.style.setProperty('--th-y', v); else tbl.style.removeProperty('--th-y');
+    tbl.classList.toggle('th-flota', !!v);
+  }
+}
+document.addEventListener('scroll', () => { if (!_thRaf) _thRaf = requestAnimationFrame(thAcompanar); }, { capture: true, passive: true });
+window.addEventListener('resize', () => { if (!_thRaf) _thRaf = requestAnimationFrame(thAcompanar); });
 
 // ---------- editor ----------
 async function loadFkOptions(fk) {
@@ -11336,19 +11547,21 @@ async function avisarLicenciaConductor(drId, boxId, btnId) {
     const inactivo = data.activo === false ? '<br><span class="lic-inact">⚠️ Figura INACTIVO en Gestión Humana.</span>' : '';
     const boton = `<button type="button" class="lic-subir" data-dr="${esc(pedido)}" data-nombre="${nombre}">📎 Subir licencia renovada</button>`
       + ' <button type="button" class="lic-guia">❓ Cómo se hace</button>';
+    // 09/12: el aviso rojo se confundía con un bloqueo. Si llegó hasta aquí, NO está bloqueado (el bloqueo sale arriba).
+    const puede = `<div class="lic-desp">✅ <b>Puedes despachar.</b> Este aviso no bloquea el despacho${cuenta ? ' por ahora' : ''}.</div>`;
     if (sol && sol.estado === 'PENDIENTE') {
       box.className = 'field full sonar-info licwarn lic-rev';
-      box.innerHTML = `⏳ <b>Licencia renovada en revisión</b> · ${nombre}<br>La licencia ${data.nivel === 'vencida' ? 'está vencida' : 'está por vencer'} (${fecha}). `
+      box.innerHTML = `⏳ <b>Licencia renovada en revisión</b> · ${nombre}${puede}La licencia ${data.nivel === 'vencida' ? 'está vencida' : 'está por vencer'} (${fecha}). `
         + `Ya se subió la foto y operaciones la está revisando.${inactivo}`;
     } else if (data.nivel === 'vencida') {
       box.className = 'field full sonar-info licwarn lic-venc';
-      box.innerHTML = `🪪 <b>LICENCIA DE CONDUCCIÓN VENCIDA</b> · ${nombre}<br>Venció el <b>${fecha}</b> (${esc(licDiasTxt(data.dias))}).${cuenta} `
+      box.innerHTML = `🪪 <b>LICENCIA DE CONDUCCIÓN VENCIDA</b> · ${nombre}${puede}Venció el <b>${fecha}</b> (${esc(licDiasTxt(data.dias))}).${cuenta} `
         + `Pídele al conductor la licencia renovada y súbela.${inactivo}`
         + (sol && sol.estado === 'RECHAZADO' ? `<br>✖️ La foto anterior fue rechazada: <i>${esc(sol.motivo_rechazo || '')}</i>` : '')
         + `<br>${boton}`;
     } else {
       box.className = 'field full sonar-info licwarn lic-prox';
-      box.innerHTML = `🪪 <b>Licencia por vencer</b> · ${nombre}<br>La licencia ${esc(licDiasTxt(data.dias))} (<b>${fecha}</b>). `
+      box.innerHTML = `🪪 <b>Licencia por vencer</b> · ${nombre}${puede}La licencia ${esc(licDiasTxt(data.dias))} (<b>${fecha}</b>). `
         + `Pídele al conductor que la renueve y sube la nueva.${inactivo}`
         + (sol && sol.estado === 'RECHAZADO' ? `<br>✖️ La foto anterior fue rechazada: <i>${esc(sol.motivo_rechazo || '')}</i>` : '')
         + `<br>${boton}`;
@@ -11570,8 +11783,11 @@ function openLicSubir(drId, nombre, after) {
             ${licCaraSvg(c.k, true)}
             <div><b>${c.t}</b><small>${c.d}</small></div>
             <span class="spacer"></span>
-            <label class="btn btn-sm" for="lic-f-${c.k}">Tomar foto</label></div>
-          <input type="file" id="lic-f-${c.k}" accept="image/*" hidden>
+            <span class="lic-btns"><label class="btn btn-sm" for="lic-f-${c.k}">📷 Tomar foto</label>
+              <label class="lic-gal" for="lic-g-${c.k}">o de la galería</label></span></div>
+          <!-- 09/12: en Android 14+ sin «capture» Chrome abría SOLO la galería. 📷 = cámara directo; la galería aparte -->
+          <input type="file" id="lic-f-${c.k}" accept="image/*" capture="environment" hidden>
+          <input type="file" id="lic-g-${c.k}" accept="image/*" hidden>
           <div class="lic-prev" data-prev="${c.k}"><span class="muted">Sin foto</span></div>
         </div>`).join('')}
         <label class="field full"><span>Observación (opcional)</span>
@@ -11609,12 +11825,12 @@ function openLicSubir(drId, nombre, after) {
   err.hidden = true;
 
   LIC_CARAS.forEach((c) => {
-    const inp = m.querySelector('#lic-f-' + c.k);
+    const ins = [m.querySelector('#lic-f-' + c.k), m.querySelector('#lic-g-' + c.k)];   // cámara y galería
     const prev = m.querySelector(`[data-prev="${c.k}"]`);
     fotos[c.k] = null;
-    inp.value = '';
+    ins.forEach((inp) => { inp.value = ''; });
     prev.innerHTML = '<span class="muted">Sin foto</span>';
-    inp.onchange = async (ev) => {
+    ins.forEach((inp) => inp.onchange = async (ev) => {
       const f = ev.target.files && ev.target.files[0];
       if (!f) return;
       prev.innerHTML = '<span class="muted">Preparando la foto…</span>';
@@ -11628,7 +11844,7 @@ function openLicSubir(drId, nombre, after) {
         prev.innerHTML = '<span class="iv-warn">No se pudo leer la imagen. Toma la foto otra vez.</span>';
       }
       pintarPasos();
-    };
+    });
   });
   pintarPasos();
 
@@ -11703,7 +11919,7 @@ function openGuiaLicencias(tab) {
     m.querySelector('.iv-modal-body').innerHTML = `
       ${puedeVerAmbas ? `<div class="pact-tabs lg-tabs">
         <button type="button" class="btn btn-sm${desp ? ' btn-primary' : ''}" data-lg="despachador">🚏 El despachador</button>
-        <button type="button" class="btn btn-sm${desp ? '' : ' btn-primary'}" data-lg="operaciones">🪪 Operaciones</button>
+        <button type="button" class="btn btn-sm${desp ? '' : ' btn-primary'}" data-lg="operaciones">🪪 Operaciones y seguridad vial</button>
       </div>` : ''}
       ${desp ? `
         ${licCarasHtml()}
@@ -11725,7 +11941,15 @@ function openGuiaLicencias(tab) {
         <div class="lic-caras-dib lic-caras-una"><figure>${licCaraSvg('respaldo')}
           <figcaption><b>Esta es la foto que hay que abrir</b>La fecha está en la última columna
             de la tabla de categorías.</figcaption></figure></div>
+        <div class="lg-caja lg-azul">
+          <b>¿El despachador no la ha subido?</b>
+          <p>Súbela tú: en la 🔔 (arriba), sección 🪪, busca al conductor y toca <b>📎 Subir</b>.
+          <b>📷 Tomar foto</b> abre la cámara: primero el frente y luego el respaldo. Después la apruebas aquí mismo.
+          La fecha nueva solo se registra al aprobar unas fotos subidas.</p>
+        </div>
         <ol class="lg-pasos">
+          <li><b>Entra a 🚫 Restricciones y documentos → 🪪 Licencias de conductores → ⏳ Pendientes</b><span>El número
+            rojo del menú dice cuántas hay por revisar.</span></li>
           <li><b>Abre 🔍 Respaldo (la fecha)</b><span>Es la foto donde está la tabla de categorías con
             las vigencias. <b>La fecha de vencimiento no está en el frente.</b></span></li>
           <li><b>Compara la categoría</b><span>La que aparece en la licencia contra la que tiene
@@ -11735,6 +11959,8 @@ function openGuiaLicencias(tab) {
           <li><b>Aprobar o rechazar</b><span><b>Aprobar</b> actualiza el perfil de la persona y deja
             registrada la fecha de actualización. <b>Rechazar</b> pide el motivo, y el despachador lo ve
             en el aviso la próxima vez que despache a ese conductor.</span></li>
+          <li><b>Listo: al despachador se le quita el aviso</b><span>Desde el momento en que apruebas. Lo
+            aprobado queda firme: la sincronización con la hoja de Gestión Humana ya no lo devuelve a la fecha vieja.</span></li>
         </ol>
         <div class="lg-caja lg-azul">
           <b>Qué cambió</b>
@@ -11750,7 +11976,8 @@ function openGuiaLicencias(tab) {
         </div>
         <div class="lg-caja">
           <b>Lo que no cambió</b>
-          <p>La licencia vencida <b>sigue sin bloquear el despacho</b>: es solo una alerta. Y los
+          <p>La licencia vencida <b>sigue sin bloquear el despacho</b>: es solo una alerta (el aviso le dice al despachador
+          «✅ Puedes despachar»). Y los
           despachadores nunca ven datos personales del conductor — solo el nombre, la fecha y la categoría.</p>
         </div>`}`;
 
@@ -15769,6 +15996,10 @@ const AVISO_ACCION = {
   'LICENCIAS-2026-10': { l: '❓ Cómo se hace', fn: () => openGuiaLicencias('despachador') },
   'TALLER-2026-09': { alCerrar: () => { if (puedeVerTaller()) openTaller('taller'); } },
   'REVISION-VIAJES-2026-11': { alCerrar: () => { if (puedeVerRevision()) openRevViajes(); } },   // sql/209
+  // sql/238 (v399): novedades de la revisión → al aceptar se abre la guía «📘 Cómo revisar los viajes»
+  'REVISION-NOVEDADES-2026-12': { alCerrar: () => { if (puedeVerRevision()) grvAbrir(); } },
+  // sql/238 (v399): la licencia aprobada ya no la pisa la hoja de GH (sql/236) → guía en la pestaña de quien aprueba
+  'LICENCIAS-APROBADAS-2026-12': { l: '❓ Cómo se revisa y se aprueba', fn: () => openGuiaLicencias('operaciones') },
 };
 
 async function revisarAvisos() {
@@ -21382,6 +21613,12 @@ function pfRender(row, hist, sin) {
   const avisos = [
     inactivo ? `<div class="pf-aviso gris">Persona <b>INACTIVA</b>${row.fecha_retiro ? ` desde el ${esc(fechaLegible(row.fecha_retiro))}` : ''}${row.novedad_retiro ? ` · ${esc(row.novedad_retiro)}` : ''}.</div>` : '',
     licVencida && row.tipo === 'CONDUCTOR' ? `<div class="pf-aviso rojo">🪪 La licencia está <b>vencida</b> (${esc(fechaLegible(licVence))}).</div>` : '',
+    // 🪪 La renovó seguridad vial u operaciones en la app (fotos aprobadas en 🪪 Licencias de conductores): la ficha ya
+    // tiene el vencimiento nuevo y la hoja de GH no la devuelve a la fecha vieja (sql/236). LOCAL 09/12: solo administración.
+    row.licencia_actualizada_en && licVence && !licVencida && isAdmin()
+      ? `<div class="pf-aviso verde">🪪 Licencia <b>renovada en la app</b> el ${esc(fechaLegible(row.licencia_actualizada_en))}: seguridad vial u
+        operaciones revisaron las fotos y la ficha quedó con el vencimiento nuevo (<b>${esc(fechaLegible(licVence))}</b>).
+        La hoja de Gestión Humana ya no la devuelve a la fecha vieja.</div>` : '',
     porCorregir ? `<div class="pf-aviso ambar">📝 Campos por corregir: <b>${esc(porCorregir)}</b></div>` : '',
     hvFalta.length ? `<div class="pf-aviso ambar">📋 Hoja de vida FO-GH-03 incompleta, falta: <b>${esc(hvFalta.join(', '))}</b>.
       ${isTalentoHumano() ? '<button type="button" class="pf-link" data-hvlink>🔗 Enviarle su link personal para que la llene</button>' : ''}</div>` : '',
@@ -31821,10 +32058,10 @@ async function sinExportarLista(titulo, filas) {
 
 ['pst-estado', 'pst-tipo', 'pst-area'].forEach((id) => $(id)?.addEventListener('change', renderPerfilStats));
 ['sst-anio', 'sst-mes', 'sst-gravedad', 'sst-resp'].forEach((id) => $(id)?.addEventListener('change', renderSiniestrosStats));
-$('pst-recargar')?.addEventListener('click', () => (currentView === 'revviajes' ? revRecargar() : currentView === 'correspondencia' ? corrRecargar() : currentView === 'liquidaciones' ? liqRecargar()
+$('pst-recargar')?.addEventListener('click', () => (currentView === 'revviajes' ? revRecargar() : currentView === 'revcump' ? rcuCargar() : currentView === 'correspondencia' ? corrRecargar() : currentView === 'liquidaciones' ? liqRecargar()
   : currentView === 'mora' ? (_liqCarCache.clear(), cargarMora()) : currentView === 'cartera' ? cargarCartera() : currentView === 'pqrstats' ? cargarPqrsfStats()
   : currentView === 'sinstats' ? cargarSiniestrosStats() : cargarPerfilStats()));
-$('pst-excel')?.addEventListener('click', () => (currentView === 'revviajes' ? revExcel() : currentView === 'mora' ? exportarMora() : currentView === 'cartera' ? exportarCartera() : currentView === 'pqrstats' ? exportarPqrsfStats()
+$('pst-excel')?.addEventListener('click', () => (currentView === 'revviajes' ? revExcel() : currentView === 'revcump' ? rcuExcel() : currentView === 'mora' ? exportarMora() : currentView === 'cartera' ? exportarCartera() : currentView === 'pqrstats' ? exportarPqrsfStats()
   : currentView === 'sinstats' ? exportarSiniestrosStats() : exportarPerfilStats()));
 // Cambiar de año o de mes vuelve a pedir el resumen: el recorte lo hace el servidor
 ['pqs-anio', 'pqs-mes'].forEach((id) => $(id)?.addEventListener('change', () => {
@@ -37757,7 +37994,9 @@ const REV_POR = {
 };
 const REV_GRUPOS = [['PENDIENTE', '📝 Por revisar', 'pendiente'], ['REVISADO', '✅ Revisados', 'revisado'],
   ['AUTO', '🤖 Se revisaron solos', 'auto'], ['SIN', '⏳ En curso', 'sin']];
-const _rev = { fecha: null, grupo: 'PENDIENTE', d: null, ruta: '', por: '', q: '', tok: 0, v: null, corregir: false, dias: null };
+// abierto: el viaje desplegado debajo de su fila (pedido 09/12: «tocar y que se vea», sin ventana); panel: dónde se pinta
+const _rev = { fecha: null, grupo: 'PENDIENTE', d: null, ruta: '', por: '', q: '', tok: 0, v: null, corregir: false, dias: null,
+  abierto: null, panel: null, irAlAbierto: false };
 
 async function openRevViajes() {
   if (!puedeVerRevision()) return;
@@ -37770,6 +38009,7 @@ async function openRevViajes() {
   window.scrollTo(0, 0);
   if (!_rev.fecha) _rev.fecha = hoyServidor();
   _rev.dias = null;                          // los días con pendientes se vuelven a contar
+  revLoteReiniciar('pantalla');              // «☑ Revisar varios» arranca apagado
   await revCargar();
 }
 function revRecargar() { _rev.dias = null; return revCargar(); }
@@ -37802,11 +38042,12 @@ async function revClasificar() {
   _rev.dias = null; _rev.grupo = 'PENDIENTE';
   await revCargar();
 }
-async function revCargar() {
+// op.quieto: después de guardar, recarga sin el «Cargando…» (la página no salta) y deja desplegado el viaje que siga abierto
+async function revCargar(op = {}) {
   const body = $('pst-body');
   const tok = ++_rev.tok;
   const vivo = () => currentView === 'revviajes' && _rev.tok === tok;
-  body.innerHTML = '<div class="loading">Cargando los viajes…</div>';
+  if (!op.quieto) { _rev.abierto = null; body.innerHTML = '<div class="loading">Cargando los viajes…</div>'; }
   let d = null;
   try {
     const r = await sb.rpc('revision_viajes_dia', { p_fecha: _rev.fecha, p_grupo: _rev.grupo });
@@ -37865,6 +38106,7 @@ function revPintar() {
       ${_rev.grupo === 'PENDIENTE' ? `<label class="rev-f">Por qué <select id="rev-por"><option value="">Todo</option>${Object.entries(REV_POR).map(([k, v]) =>
     `<option value="${k}"${_rev.por === k ? ' selected' : ''}>${v[0]} ${esc(v[1])}</option>`).join('')}</select></label>` : ''}
       <input type="search" id="rev-q" class="car-buscar" placeholder="Buscar móvil, placa o conductor…" value="${esc(_rev.q)}">
+      <button type="button" class="btn btn-sm grv-abrir" data-grv-abrir title="Guía paso a paso: cómo revisar los viajes">📘 Cómo revisar</button>
     </div>
     ${dias.length ? `<div class="rev-dias"><span>Días con viajes por revisar (${pstNum(dias.reduce((a, [, n]) => a + n, 0))}):</span>${dias.map(([f, n]) =>
     `<button type="button" class="rev-dia${f === _rev.fecha ? ' on' : ''}" data-fecha="${esc(f)}">${esc(f.slice(8, 10) + '/' + f.slice(5, 7))} <b>${pstNum(n)}</b></button>`).join('')}</div>` : ''}
@@ -37873,6 +38115,7 @@ function revPintar() {
     ${fuera ? '<div class="rev-aviso">👁️ Vista previa: la lista trae solo las rutas de este monitor; los números de arriba y los días son de todas las rutas.</div>' : ''}
     <div class="rev-tabs" role="tablist">${REV_GRUPOS.map(([k, t, c]) =>
     `<button type="button" class="rev-tab${_rev.grupo === k ? ' on' : ''}" data-grupo="${k}" role="tab" aria-selected="${_rev.grupo === k}">${k === 'SIN' && revPasado() ? '⏳ Sin clasificar' : t} <b>${pstNum(s[c] || 0)}</b></button>`).join('')}</div>
+    <div class="revl-zona" id="revl-zona" hidden></div>
     <div class="pst-tabla-wrap" id="rev-tabla"></div>
     <div class="pst-nota rev-pie">Los viajes despachados directo en SONAR (no desde la app) llegan con la consulta de la noche: el día queda
       completo a la 1:10 a. m. · De cada viaje por revisar se trae de SONAR qué puntos marcó (cada 5 min).</div>`;
@@ -37887,6 +38130,8 @@ function revPintar() {
     revCargar();
   }));
   card.querySelector('[data-clasificar]')?.addEventListener('click', revClasificar);
+  grvAutoAbrir();   // 📘 la guía, sola, la primera vez que un monitor abre la revisión en este equipo
+  card.querySelector('#revl-zona').addEventListener('click', (e) => revLoteClic(e, 'pantalla', revPintarTabla, () => revCargar({ quieto: true })));
   card.querySelectorAll('[data-grupo]').forEach((b) => b.addEventListener('click', () => {
     if (_rev.grupo === b.dataset.grupo) return;
     _rev.grupo = b.dataset.grupo; _rev.por = '';
@@ -37921,39 +38166,107 @@ function revVigCorto(v) {
   }).join('') || '<small class="rev-nada">—</small>';
 }
 function revRevisionCorta(v) {
-  if (v.revision === 'PENDIENTE') return '<button type="button" class="btn btn-sm btn-primary" data-rev-abrir>📝 Revisar</button>';
+  // toda la fila despliega; el botón solo dice que se puede (y cambia a «Ocultar» cuando está abierta)
+  const ver = '<small class="rev-ver"><span class="rev-ver-a">▾ Ver detalle</span><span class="rev-ver-c">▴ Ocultar</span></small>';
+  if (v.revision === 'PENDIENTE') return '<span class="btn btn-sm btn-primary rev-btn" aria-hidden="true"><span class="rev-ver-a">📝 Revisar ▾</span><span class="rev-ver-c">▴ Ocultar</span></span>';
   if (v.revision === 'REVISADO') {
     const dd = REV_DECISION[v.decision];
-    return `${dd ? `<span class="chip ${dd[2]}">${dd[0]} ${esc(dd[1])}</span>` : ''}<small>${esc(REV_MOTIVO_TXT[v.motivo] || v.motivo || 'Revisado')}${v.quien ? ' · ' + esc(v.quien) : ''}</small>`;
+    return `${dd ? `<span class="chip ${dd[2]}">${dd[0]} ${esc(dd[1])}</span>` : ''}<small>${esc(REV_MOTIVO_TXT[v.motivo] || v.motivo || 'Revisado')}${v.quien ? ' · ' + esc(v.quien) : ''}</small>${ver}`;
   }
-  if (v.revision === 'AUTO') return `<span class="chip chip-green">🤖 Solo</span><small>${esc(v.auto || '')}</small>`;
-  return revPasado() ? '<span class="chip chip-gray">Sin clasificar</span>' : '<span class="chip chip-indigo">En curso</span>';
+  if (v.revision === 'AUTO') return `<span class="chip chip-green">🤖 Solo</span><small>${esc(v.auto || '')}</small>${ver}`;
+  return (revPasado() ? '<span class="chip chip-gray">Sin clasificar</span>' : '<span class="chip chip-indigo">En curso</span>') + ver;
 }
 function revPintarTabla() {
   const box = $('rev-tabla'); if (!box) return;
   const vs = revFiltrados();
+  // ☑ Revisar varios: solo en «Por revisar»; se eligen entre los que se ven (ruta, por qué y búsqueda de arriba)
+  const L = _revLote;
+  if (L.on && (L.ctx !== 'pantalla' || _rev.grupo !== 'PENDIENTE')) { L.on = false; L.sel.clear(); }
+  const lote = L.on;
+  if (lote) revLoteCandidatos(vs);
+  const zona = $('revl-zona');
+  if (zona) {
+    const hay = _rev.grupo === 'PENDIENTE' && vs.some((v) => v.revision === 'PENDIENTE');
+    zona.hidden = !lote && !hay;
+    zona.innerHTML = lote ? `<div class="revf-bar-por revl-barra" id="revl-barra">${revLoteHtml()}</div>`
+      : hay ? '<button type="button" class="btn btn-sm btn-sec revl-on" data-lote-on title="Elegir varios y revisarlos de una vez con la misma respuesta. Cada uno queda a su nombre, con la fecha y la hora.">☑ Revisar varios</button>' : '';
+  }
   if (!(_rev.d?.viajes || []).length) {
     const vacio = { PENDIENTE: '✅ No hay viajes por revisar este día.', REVISADO: 'Todavía no se ha revisado ningún viaje este día.',
       AUTO: 'Ningún viaje se ha revisado solo este día.', SIN: revPasado() ? 'No hay viajes sin clasificar.' : 'No hay viajes en curso.' };
     box.innerHTML = `<div class="pst-vacio">${vacio[_rev.grupo] || 'Sin viajes.'}</div>`;
     return;
   }
-  box.innerHTML = `<table class="pst-tabla rev-tabla"><thead><tr><th>Hora</th><th>Ruta</th><th>Móvil</th><th>Conductor</th>
+  box.innerHTML = `<table class="pst-tabla rev-tabla"><thead><tr>${lote ? '<th class="revl-th" title="Seleccionar">☑</th>' : ''}<th>Hora</th><th>Ruta</th><th>Móvil</th><th>Conductor</th>
       <th>Lo que dijo SONAR</th><th>Lo que vio el vigilante</th><th>Revisión</th></tr></thead><tbody>
-    ${vs.map((v) => `<tr class="pst-clic rev-fila" tabindex="0" data-id="${esc(v.id)}">
+    ${vs.map((v) => `<tr class="pst-clic rev-fila" tabindex="0" data-id="${esc(v.id)}" aria-expanded="false" title="Toca para ver el detalle aquí mismo">
+        ${lote ? `<td class="revl-td">${v.revision === 'PENDIENTE' ? revLoteCasilla(v) : ''}</td>` : ''}
         <td><b>${esc(v.hora || '')}</b></td><td>${esc(v.ruta || '')}</td><td><b>${esc(v.movil || '')}</b></td>
         <td class="rev-cond">${esc(v.conductor || '')}</td>
         <td class="rev-txt rev-son">${revSonarCorto(v)}</td>
         <td class="rev-txt rev-vig">${revVigCorto(v)}</td>
         <td class="rev-txt rev-rev">${revRevisionCorta(v)}</td></tr>`).join('')
-      || '<tr><td colspan="7" class="pst-vacio">Ningún viaje con esos filtros.</td></tr>'}
+      || `<tr><td colspan="${lote ? 8 : 7}" class="pst-vacio">Ningún viaje con esos filtros.</td></tr>`}
     </tbody></table>`;
+  // la casilla: tocarla (o su celda) elige el viaje sin desplegarlo
+  box.querySelectorAll('td.revl-td').forEach((td) => td.addEventListener('click', (e) => {
+    if (revLoteClic(e, 'pantalla', revPintarTabla, () => revCargar({ quieto: true }))) return;
+    e.stopPropagation();
+    const i = td.querySelector('input[data-lote]'); if (i && !i.disabled) i.click();
+  }));
   box.querySelectorAll('.rev-fila').forEach((tr) => {
-    const abrir = () => revAbrir(tr.dataset.id);
-    tr.addEventListener('click', abrir);
-    tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrir(); } });
+    const tocar = () => revDesplegar(tr.dataset.id);
+    tr.addEventListener('click', tocar);
+    tr.addEventListener('keydown', (e) => { if (e.target === tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tocar(); } });
   });
+  _rev.panel = null;
+  // el que estaba desplegado sigue desplegado (al filtrar, al buscar o después de guardar)
+  if (_rev.abierto && vs.some((v) => String(v.id) === String(_rev.abierto))) {
+    revDesplegar(_rev.abierto, { abrir: true, ir: _rev.irAlAbierto });
+  } else _rev.abierto = null;
+  _rev.irAlAbierto = false;
 }
+
+// ---- El viaje desplegado DEBAJO de su fila (pedido 09/12/2026: «que se pueda desplegar la revisión sin tocar ese botón,
+// que es muy de clic y clic: tocar y que se vean las novedades organizadas y claras»). Un solo viaje abierto a la vez;
+// tocar la misma fila lo cierra. Desde las tablas de despacho sigue siendo la ventana (revAbrirViaje).
+function revDesplegar(id, op = {}) {
+  const box = $('rev-tabla'); if (!box) return;
+  const ya = box.querySelector('tr.rev-det');
+  const mismo = !!ya && ya.dataset.id === String(id);
+  if (ya) {
+    const f = ya.previousElementSibling;
+    if (f) { f.classList.remove('rev-abierta'); f.setAttribute('aria-expanded', 'false'); }
+    ya.remove();
+  }
+  _rev.panel = null;
+  if (mismo && !op.abrir) { _rev.abierto = null; return; }
+  const tr = [...box.querySelectorAll('tr.rev-fila')].find((x) => x.dataset.id === String(id));
+  const v = (_rev.d?.viajes || []).find((x) => String(x.id) === String(id));
+  if (!tr || !v) { _rev.abierto = null; return; }
+  _rev.abierto = String(id);
+  tr.classList.add('rev-abierta'); tr.setAttribute('aria-expanded', 'true');
+  const det = document.createElement('tr');
+  det.className = 'rev-det'; det.dataset.id = String(id);
+  det.innerHTML = `<td colspan="${box.querySelectorAll('thead th').length || 7}"><div class="rev-panel"><div class="revc-body"></div></div></td>`;
+  tr.after(det);
+  const panel = det.querySelector('.rev-panel');
+  revEnlazar(panel);
+  _rev.panel = panel; _rev.v = v; _rev.corregir = false; _rev.alGuardar = null;
+  revAnchoPanel();
+  revPintarViaje();
+  // que se vea: si el detalle queda por debajo de la pantalla (o la fila quedó arriba), la fila sube al principio
+  const r = det.getBoundingClientRect(), rf = tr.getBoundingClientRect();
+  if (op.ir || rf.top < 0 || (!op.abrir && r.bottom > window.innerHeight)) tr.scrollIntoView({ block: 'start', behavior: op.ir ? 'auto' : 'smooth' });
+}
+// En el celular la tabla es más ancha que la pantalla: el detalle se queda del ancho de lo que se ve (sticky a la izquierda)
+function revAnchoPanel() {
+  const box = $('rev-tabla');
+  if (box) box.style.setProperty('--rev-ancho', `${box.clientWidth}px`);
+}
+window.addEventListener('resize', () => { if (currentView === 'revviajes') revAnchoPanel(); });
+// Cerrar el que está desplegado
+function revPlegar() { if (_rev.abierto) revDesplegar(_rev.abierto); }
 
 // ---- El viaje: lo que dijo SONAR, lo que vio el vigilante y qué pasó ----
 function revModal() {
@@ -37967,38 +38280,48 @@ function revModal() {
     <div class="revc-body"></div>
   </div>`;
   m.addEventListener('click', (e) => {
-    if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
+    if (e.target === m || e.target.closest('[data-x]')) m.hidden = true;
+  });
+  revEnlazar(m);
+  document.body.appendChild(m);
+  return m;
+}
+// Dónde está el viaje que se está revisando: desplegado en la pantalla o en la ventana (desde las tablas de despacho)
+const revEnFila = () => !!(_rev.panel && _rev.panel.isConnected);
+const revRaiz = () => (revEnFila() ? _rev.panel : revModal());
+// Los botones y el formulario del viaje (los mismos en la fila desplegada y en la ventana)
+function revEnlazar(raiz) {
+  raiz.addEventListener('click', (e) => {
     const caso = e.target.closest('[data-caso-ver]');
     if (caso) { revVerCaso(Number(caso.dataset.casoVer)); return; }
     if (e.target.closest('[data-eventos]')) { revEventos(); return; }
     if (e.target.closest('[data-corregir]')) { _rev.corregir = true; revPintarViaje(); return; }
+    if (e.target.closest('[data-rev-plegar]')) { revPlegar(); return; }
     const g = e.target.closest('[data-guardar]');
     if (g) revGuardar(g.dataset.guardar === 'sig');
   });
-  m.addEventListener('change', (e) => {
+  raiz.addEventListener('change', (e) => {
     if (e.target.id === 'revc-motivo') {
       // el motivo propone la decisión (si todavía no la han tocado)
       const dec = REV_MOTIVO_DEC[e.target.value];
-      const marcada = m.querySelector('input[name="revc-dec"]:checked');
+      const marcada = raiz.querySelector('input[name="revc-dec"]:checked');
       if (dec && (!marcada || marcada.dataset.auto === '1')) {
-        const r = m.querySelector(`input[name="revc-dec"][value="${dec}"]`);
+        const r = raiz.querySelector(`input[name="revc-dec"][value="${dec}"]`);
         if (r) { r.checked = true; r.dataset.auto = '1'; }
         revProponerCasos(dec);
       }
     } else if (e.target.name === 'revc-dec') {
-      m.querySelectorAll('input[name="revc-dec"]').forEach((x) => { x.dataset.auto = ''; });
+      raiz.querySelectorAll('input[name="revc-dec"]').forEach((x) => { x.dataset.auto = ''; });
       revProponerCasos(e.target.value);
     } else if (e.target.name && e.target.name.startsWith('revc-cd-')) {
       e.target.closest('[data-caso]').dataset.tocado = '1';
     }
     revCasosPintar();
   });
-  document.body.appendChild(m);
-  return m;
 }
 // La decisión del viaje se propone en los casos que el monitor no ha tocado
 function revProponerCasos(dec) {
-  const m = revModal();
+  const m = revRaiz();
   m.querySelectorAll('[data-caso]').forEach((box) => {
     if (box.dataset.tocado === '1') return;
     const r = box.querySelector(`input[value="${dec}"]`);
@@ -38007,7 +38330,7 @@ function revProponerCasos(dec) {
 }
 // "¿Quién incumplió?" solo en un adelantamiento confirmado
 function revCasosPintar() {
-  revModal().querySelectorAll('[data-caso]').forEach((box) => {
+  revRaiz().querySelectorAll('[data-caso]').forEach((box) => {
     const dec = box.querySelector('input[type="radio"]:checked')?.value;
     const resp = box.querySelector('[data-resp]');
     if (resp) resp.hidden = dec !== 'CONFIRMADO';
@@ -38020,7 +38343,7 @@ function revAbrir(id) {
 }
 // alGuardar: desde una fila de Despachos o de una tabla de puesto, al guardar se recarga esa tabla (sin «Guardar y seguir»)
 function revAbrirViaje(v, alGuardar) {
-  _rev.v = v; _rev.corregir = false; _rev.alGuardar = alGuardar || null;
+  _rev.v = v; _rev.corregir = false; _rev.alGuardar = alGuardar || null; _rev.panel = null;
   revModal().hidden = false;
   revPintarViaje();
 }
@@ -38044,7 +38367,15 @@ function revSonarHtml(v) {
       const f = x.faltan || [];
       if (f.length) {
         const finales = x.total && f.every((p, k) => p.i === x.total - f.length + k);
-        li.push(`${finales ? '<b>No llegó al final.</b> ' : ''}No pasó por: ${f.map((p) => `<b>${esc(p.i + 1)}</b>${p.n ? ' ' + esc(p.n) : ''}`).join(', ')}.`);
+        const nom = (p) => `<b>${esc(p.i + 1)}</b>${p.n ? ' ' + esc(p.n) : ''}`;
+        if (f.length <= 5) li.push(`${finales ? '<b>No llegó al final.</b> ' : ''}No pasó por: ${f.map(nom).join(', ')}.`);
+        else {
+          // muchos: en una frase lo grueso y la lista completa plegada (la tira de arriba ya los muestra)
+          li.push(`${finales ? `<b>No llegó al final:</b> le faltaron del punto ${esc(f[0].i + 1)} al ${esc(f[f.length - 1].i + 1)}.`
+            : `No pasó por <b>${esc(f.length)}</b> puntos.`}
+            <details class="revp-lista"><summary>Ver los ${esc(f.length)} puntos por los que no pasó</summary>
+            <ul>${f.map((p) => `<li>${nom(p)}</li>`).join('')}</ul></details>`);
+        }
       }
       if (x.ultimo) {
         const at = x.atraso_fin;
@@ -38055,8 +38386,27 @@ function revSonarHtml(v) {
     if (x.salio_ruta) li.push('⚠️ SONAR marcó que <b>se salió de la ruta</b>.');
     if (x.cancelo_usuario) li.push('Lo canceló un usuario en SONAR.');
   }
-  return `<ul>${li.map((t) => `<li>${t}</li>`).join('')}</ul>
+  return `${revTiraPuntos(x)}<ul>${li.map((t) => `<li>${t}</li>`).join('')}</ul>
     <button type="button" class="btn btn-sm btn-sec" data-eventos ${v.mid ? '' : 'disabled'}>🔎 Eventos del bus en SONAR</button>`;
+}
+// Los puntos de control de la ruta en una tira: ✓ los que marcó, ✗ por los que no pasó (el nombre al pasar el mouse).
+// SONAR cuenta desde 0; a la gente se le dice desde 1. Solo con el detalle de puntos y una ruta de tamaño normal.
+function revTiraPuntos(x) {
+  const tot = Number(x && x.total) || 0;
+  if (!x || x.estado === 'SIN_ITINERARIO' || x.estado === 'NO_ENCONTRADO' || !tot || tot > 80) return '';
+  const falta = new Map((x.faltan || []).map((p) => [Number(p.i), p.n || '']));
+  const ult = x.ultimo ? Number(x.ultimo.i) : null;
+  let h = '';
+  for (let i = 0; i < tot; i++) {
+    const no = falta.has(i), es = i === ult;
+    const t = `Punto ${i + 1}${no ? (falta.get(i) ? ' · ' + falta.get(i) : '') + ': no pasó'
+      : es ? (x.ultimo.n ? ' · ' + x.ultimo.n : '') + ': el último que marcó' : ': lo marcó'}`;
+    h += `<span class="revp ${no ? 'revp-no' : 'revp-si'}${es ? ' revp-ult' : ''}" title="${esc(t)}">${i + 1}</span>`;
+  }
+  const n = tot - falta.size;
+  return `<div class="revp-cab"><b>Puntos de control</b><span>${esc(n)} de ${esc(tot)} marcados</span></div>
+    <div class="revp-tira" role="img" aria-label="${esc(`Marcó ${n} de ${tot} puntos; no pasó por ${falta.size}`)}">${h}</div>
+    <div class="revp-ley"><span><i class="revp revp-si">✓</i> lo marcó</span><span><i class="revp revp-no">✗</i> no pasó</span>${ult != null ? '<span><i class="revp revp-si revp-ult"> </i> el último que marcó</span>' : ''}</div>`;
 }
 // 🚨 Un caso del vigilante, con lo que el monitor responde de él
 function revCasoHtml(c, v, editable) {
@@ -38085,11 +38435,13 @@ function revCasoHtml(c, v, editable) {
   </div>`;
 }
 function revPintarViaje() {
-  const m = revModal(), v = _rev.v, body = m.querySelector('.revc-body');
-  if (!v) return;
+  const m = revRaiz(), v = _rev.v, body = m.querySelector('.revc-body');
+  if (!v || !body) return;
+  const enFila = revEnFila();   // desplegado en la pantalla (la fila de arriba ya dice hora, ruta, móvil y conductor)
   const admin = efIsAdmin();   // en «Ver como auditor», como lo ve el monitor
   const editable = v.revision === 'PENDIENTE' || (admin && v.revision === 'REVISADO' && _rev.corregir);
-  m.querySelector('[data-tit]').textContent = `${v.ruta || '—'} · móvil ${v.movil || '—'} · ${v.hora || ''}`;
+  const tit = m.querySelector('[data-tit]');
+  if (tit) tit.textContent = `${v.ruta || '—'} · móvil ${v.movil || '—'} · ${v.hora || ''}`;
   const casos = v.casos || [];
   const sig = !_rev.alGuardar && _rev.grupo === 'PENDIENTE' && v.revision === 'PENDIENTE';
   let respuesta;
@@ -38105,8 +38457,9 @@ function revPintarViaje() {
       ${casos.some((c) => !c.decision && !c.ruido) ? '<div class="pst-nota">La misma nota queda en los casos del vigilante de este viaje.</div>' : ''}
       ${PREVIEW ? '<div class="rev-aviso">👁️ Estás en «Ver como»: si guardas, la revisión queda hecha de verdad y a tu nombre.</div>' : ''}
       <div class="revc-pie"><span class="pst-nota" data-msg></span><span class="spacer"></span>
-        ${sig ? '<button type="button" class="btn btn-sec" data-guardar="sig">Guardar y seguir ›</button>' : ''}
-        <button type="button" class="btn btn-primary" data-guardar="uno">Guardar revisión</button></div>
+        ${sig ? `<button type="button" class="btn btn-sec" data-guardar="uno">Guardar ${enFila ? 'y cerrar' : 'revisión'}</button>
+        <button type="button" class="btn btn-primary" data-guardar="sig" title="Guarda y despliega el siguiente por revisar">Guardar y seguir ›</button>`
+    : '<button type="button" class="btn btn-primary" data-guardar="uno">Guardar revisión</button>'}</div>
     </section>`;
   } else if (v.revision === 'REVISADO') {
     const dd = REV_DECISION[v.decision];
@@ -38122,9 +38475,14 @@ function revPintarViaje() {
       ? '<section class="revc-sec"><h4>⏳ Sin clasificar</h4><div class="pst-nota">Este día no se ha clasificado: un administrador lo clasifica con «⚙️ Clasificar este día».</div></section>'
       : '<section class="revc-sec"><h4>⏳ En curso</h4><div class="pst-nota">Se revisa cuando SONAR cierre el viaje (la revisión automática corre cada 10 minutos).</div></section>';
   }
+  const porChips = (v.por || []).map((p) => `<span class="chip chip-amber">${(REV_POR[p] || ['', p])[0]} ${esc((REV_POR[p] || ['', p])[1])}</span>`).join(' ');
   body.innerHTML = `
-    <div class="revc-cab">${esc(fechaLegible(v.fecha))} · salió ${esc(v.hora || '—')} · ${esc(v.conductor || 'conductor sin nombre')}${v.placa ? ` · ${esc(v.placa)}` : ''}
-      ${(v.por || []).length ? `<div class="revc-por">${v.por.map((p) => `<span class="chip chip-amber">${(REV_POR[p] || ['', p])[0]} ${esc((REV_POR[p] || ['', p])[1])}</span>`).join(' ')}</div>` : ''}</div>
+    ${enFila
+    ? `<div class="revc-cab rev-panel-cab">${porChips ? `<span class="rev-panel-por"><b>Por qué está aquí:</b> ${porChips}</span>` : ''}
+        <span class="rev-panel-dato">${esc(fechaLegible(v.fecha))}${v.placa ? ` · placa ${esc(v.placa)}` : ''}</span>
+        <span class="spacer"></span><button type="button" class="btn btn-sm btn-sec" data-rev-plegar>▴ Ocultar</button></div>`
+    : `<div class="revc-cab">${esc(fechaLegible(v.fecha))} · salió ${esc(v.hora || '—')} · ${esc(v.conductor || 'conductor sin nombre')}${v.placa ? ` · ${esc(v.placa)}` : ''}
+      ${porChips ? `<div class="revc-por">${porChips}</div>` : ''}</div>`}
     <div class="revc-grid">
       <section class="revc-sec"><h4>🛰️ Lo que dijo SONAR</h4>${revSonarHtml(v)}</section>
       <section class="revc-sec"><h4>🚨 Lo que vio el vigilante</h4>${casos.length ? casos.map((c) => revCasoHtml(c, v, editable)).join('')
@@ -38138,10 +38496,11 @@ function revPintarViaje() {
 function revVerCaso(id) {
   const vm = vigCasoModal();
   document.body.appendChild(vm);            // que quede encima de este
-  const viaje = _rev.v && _rev.v.id, alg = _rev.alGuardar;
+  const viaje = _rev.v && _rev.v.id, alg = _rev.alGuardar, enFila = revEnFila();
   _vig.alGuardar = alg
     ? async () => { await alg(); const nv = _revFilas.get(String(viaje)); if (nv && !revModal().hidden) revAbrirViaje(nv, alg); }
-    : async () => { await revCargar(); if (viaje && !revModal().hidden) revAbrir(viaje); };
+    : enFila ? async () => { await revCargar({ quieto: true }); }   // el viaje sigue desplegado, ya con el caso respondido
+      : async () => { await revCargar(); if (viaje && !revModal().hidden) revAbrir(viaje); };
   openVigCaso(id);
 }
 function revEventos() {
@@ -38151,7 +38510,8 @@ function revEventos() {
 }
 
 async function revGuardar(seguir) {
-  const m = revModal(), v = _rev.v; if (!v) return;
+  const m = revRaiz(), v = _rev.v; if (!v) return;
+  const enFila = revEnFila();
   const msg = m.querySelector('[data-msg]');
   const motivo = m.querySelector('#revc-motivo')?.value || '';
   const dec = m.querySelector('input[name="revc-dec"]:checked')?.value || '';
@@ -38180,6 +38540,13 @@ async function revGuardar(seguir) {
     if (!data?.ok) throw new Error(data?.error || 'no se pudo');
     toast(data.casos ? `Revisión guardada (y ${data.casos} caso(s) del vigilante).` : 'Revisión guardada.', 'ok');
     if (_rev.alGuardar) { m.hidden = true; await _rev.alGuardar(); return; }   // desde una fila: se recarga esa tabla
+    if (enFila) {
+      // en la pantalla: se despliega el siguiente por revisar (o, si se corrigió uno revisado, ese mismo con lo nuevo)
+      _rev.abierto = siguiente ? String(siguiente.id) : _rev.grupo !== 'PENDIENTE' ? String(v.id) : null;
+      _rev.irAlAbierto = !!siguiente;
+      await revCargar({ quieto: true });
+      return;
+    }
     await revCargar();
     if (siguiente && (_rev.d?.viajes || []).some((x) => x.id === siguiente.id)) revAbrir(siguiente.id);
     else m.hidden = true;
@@ -38187,6 +38554,646 @@ async function revGuardar(seguir) {
     msg.textContent = 'No se pudo: ' + (e.message || e);
     m.querySelectorAll('[data-guardar]').forEach((b) => { b.disabled = false; });
   }
+}
+
+// ---- ☑ Revisar VARIOS viajes de una vez (pedido 09/12/2026: «faltaron todos estos despachos por revisar: una acción de
+// seleccionar varios para revisarlos de golpe; debe quedar con las acciones de ellos, hora y fecha») ----
+// Cada viaje se guarda con revisar_viaje, la MISMA función de uno por uno: queda a nombre de quien lo revisa (auditor_email)
+// con la fecha y la hora en que lo guardó (auditado_en), con las mismas reglas (solo «Por revisar», solo sus rutas).
+// Los que tienen casos del vigilante SIN responder (que no son ruido) no entran: cada caso se responde aparte (es la
+// verificación del vigilante). Se usa en Despachos / tablas de puesto (casilla en la celda ✅ Revisión) y en ✅ Revisión de viajes.
+const revLoteCasosPend = (v) => (v.casos || []).some((c) => !c.decision && !c.ruido);
+const revLotePuede = (v) => !!v && v.revision === 'PENDIENTE' && !revLoteCasosPend(v);
+// on: se ven las casillas · sel: ids (itl_id) elegidos · cands: los que se pueden elegir en lo que se ve · vig: los que van uno por uno
+const _revLote = { on: false, sel: new Set(), cands: new Map(), vig: 0, ctx: '' };
+function revLoteReiniciar(ctx) { Object.assign(_revLote, { on: false, cands: new Map(), vig: 0, ctx: ctx || '' }); _revLote.sel.clear(); }
+// Lo que se puede elegir en lo que se ve ahora (y lo elegido que ya no se ve, se suelta)
+function revLoteCandidatos(viajes) {
+  const L = _revLote;
+  L.cands = new Map(viajes.filter(revLotePuede).map((v) => [String(v.id), v]));
+  L.vig = viajes.filter((v) => v && v.revision === 'PENDIENTE' && revLoteCasosPend(v)).length;
+  for (const id of [...L.sel]) if (!L.cands.has(id)) L.sel.delete(id);
+}
+function revLoteHtml() {
+  const L = _revLote, n = L.sel.size, m = L.cands.size;
+  return `<span class="revl-n">☑ <b>${pstNum(n)}</b> seleccionado${n === 1 ? '' : 's'}</span>
+    <button type="button" class="rev-dia" data-lote-todos${m && n < m ? '' : ' disabled'}>Seleccionar todos los que se pueden (${pstNum(m)})</button>
+    ${n ? '<button type="button" class="rev-dia" data-lote-ninguno>Quitar la selección</button>' : ''}
+    <button type="button" class="btn btn-sm btn-primary" data-lote-revisar${n ? '' : ' disabled'}>📝 Revisar ${n === 1 ? '1 viaje' : n ? `los ${pstNum(n)}` : 'los seleccionados'}</button>
+    <button type="button" class="btn btn-sm btn-sec" data-lote-salir>✕ Salir</button>
+    ${L.vig ? `<small class="revl-vig" title="Los casos del vigilante se responden uno por uno: es la verificación de que el vigilante cumpla su función.">🚨 ${pstNum(L.vig)} con casos del vigilante sin responder: esos van uno por uno</small>` : ''}`;
+}
+// Repinta la barra de selección y las casillas (sin volver a pintar la tabla)
+function revLotePintar() {
+  const c = $('revl-barra'); if (c) c.innerHTML = revLoteHtml();
+  document.querySelectorAll('input[data-lote]').forEach((x) => { x.checked = _revLote.sel.has(x.dataset.lote); });
+}
+// La casilla de un viaje (en la celda de Despachos o en la fila de la pantalla)
+function revLoteCasilla(v) {
+  const id = String(v.id), puede = revLotePuede(v);
+  return `<label class="revl-chk" title="${esc(puede ? 'Seleccionar para revisar varios de una vez' : 'Tiene casos del vigilante sin responder: se revisa uno por uno')}">`
+    + `<input type="checkbox" data-lote="${esc(id)}"${_revLote.sel.has(id) ? ' checked' : ''}${puede ? '' : ' disabled'} aria-label="Seleccionar este viaje"></label>`;
+}
+// Clics de la barra y de las casillas. ctx: 'tabla' (Despachos y tablas de puesto) o 'pantalla' (✅ Revisión de viajes);
+// repintar: vuelve a pintar la tabla (para mostrar u ocultar las casillas); alTerminar: recarga lo que se ve al guardar.
+function revLoteClic(e, ctx, repintar, alTerminar) {
+  const L = _revLote, t = e.target;
+  if (L.ctx !== ctx) { L.on = false; L.sel.clear(); L.ctx = ctx; }
+  if (t.matches && t.matches('input[data-lote]')) {
+    e.stopPropagation();
+    if (t.checked && L.cands.has(t.dataset.lote)) L.sel.add(t.dataset.lote); else L.sel.delete(t.dataset.lote);
+    revLotePintar(); return true;
+  }
+  if (t.closest && t.closest('.revl-chk')) { e.stopPropagation(); return true; }   // tocar alrededor de la casilla no despliega la fila
+  const b = t.closest && t.closest('button'); if (!b) return false;
+  if (b.hasAttribute('data-lote-on')) { L.on = true; L.sel.clear(); repintar(); return true; }
+  if (b.hasAttribute('data-lote-salir')) { L.on = false; L.sel.clear(); repintar(); return true; }
+  if (b.hasAttribute('data-lote-todos')) { L.cands.forEach((_, id) => L.sel.add(id)); revLotePintar(); return true; }
+  if (b.hasAttribute('data-lote-ninguno')) { L.sel.clear(); revLotePintar(); return true; }
+  if (b.hasAttribute('data-lote-revisar')) {
+    const viajes = [...L.sel].map((id) => L.cands.get(id)).filter(revLotePuede);
+    if (viajes.length) revLoteAbrir(viajes, alTerminar);
+    return true;
+  }
+  return false;
+}
+function revLoteModal() {
+  let m = $('revl-modal');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'revl-modal'; m.className = 'modal'; m.hidden = true;
+  m.innerHTML = `<div class="modal-card revc-card revl-card">
+    <div class="modal-head"><h3 data-tit>Revisar varios</h3><span class="spacer"></span>
+      <button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
+    <div class="revc-body"></div></div>`;
+  m.addEventListener('click', (e) => {
+    if (m.dataset.guardando === '1') return;   // mientras guarda no se cierra
+    if (e.target === m || e.target.closest('[data-x]')) m.hidden = true;
+  });
+  m.addEventListener('change', (e) => {
+    const msg = m.querySelector('[data-msg]'); if (msg && m.dataset.guardando !== '1') msg.textContent = '';
+    if (e.target.id !== 'revl-motivo') return;
+    const dec = REV_MOTIVO_DEC[e.target.value];
+    const marcada = m.querySelector('input[name="revl-dec"]:checked');
+    if (dec && (!marcada || marcada.dataset.auto === '1')) {
+      const r = m.querySelector(`input[name="revl-dec"][value="${dec}"]`);
+      if (r) { r.checked = true; r.dataset.auto = '1'; }
+    }
+  });
+  m.addEventListener('input', (e) => { if (e.target.name === 'revl-dec') m.querySelectorAll('input[name="revl-dec"]').forEach((x) => { x.dataset.auto = ''; }); });
+  document.body.appendChild(m);
+  return m;
+}
+// La ventana: el resumen de los elegidos y UNA respuesta para todos
+function revLoteAbrir(viajes, alTerminar) {
+  const m = revLoteModal(), body = m.querySelector('.revc-body');
+  const vs = viajes.slice().sort((a, b) => `${a.fecha} ${a.hora || ''}`.localeCompare(`${b.fecha} ${b.hora || ''}`));
+  const n = vs.length;
+  const fechas = [...new Set(vs.map((v) => v.fecha))].map((f) => fechaLegible(f));
+  const rutas = [...new Set(vs.map((v) => v.ruta).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+  const porN = {};
+  vs.forEach((v) => (v.por || []).forEach((p) => { porN[p] = (porN[p] || 0) + 1; }));
+  m.querySelector('[data-tit]').textContent = `☑ Revisar ${n} viaje${n === 1 ? '' : 's'} de una vez`;
+  body.innerHTML = `
+    <div class="revc-cab">${esc(fechas.join(', '))} · ${n === 1 ? '1 viaje' : `${pstNum(n)} viajes`} · de ${esc(vs[0].hora || '—')} a ${esc(vs[n - 1].hora || '—')}
+      · ruta${rutas.length === 1 ? '' : 's'} ${esc(rutas.join(', ') || '—')}
+      <div class="revc-por">${Object.entries(porN).map(([p, k]) => `<span class="chip chip-amber">${(REV_POR[p] || ['', p])[0]} ${esc((REV_POR[p] || ['', p])[1])} · ${pstNum(k)}</span>`).join(' ')}</div></div>
+    <details class="revl-lista"><summary>${n === 1 ? 'Ver el viaje' : `Ver los ${pstNum(n)} viajes`}</summary>
+      <table class="pst-tabla"><thead><tr><th>Fecha</th><th>Hora</th><th>Ruta</th><th>Móvil</th><th>Conductor</th><th>Lo que dijo SONAR</th></tr></thead><tbody>
+      ${vs.map((v) => `<tr><td>${esc(fechaLegible(v.fecha))}</td><td>${esc(v.hora || '')}</td><td>${esc(v.ruta || '')}</td><td><b>${esc(v.movil || '')}</b></td>
+        <td>${esc(v.conductor || '')}</td><td class="rev-txt">${revSonarCorto(v)}</td></tr>`).join('')}</tbody></table></details>
+    <section class="revc-sec revc-form">
+      <h4>📝 ¿Qué pasó? <small>(la misma respuesta para todos)</small></h4>
+      <label class="rev-f">Motivo <select id="revl-motivo"><option value="">— Elige qué pasó —</option>${REV_MOTIVOS.map(([k, t]) =>
+    `<option value="${k}">${esc(t)}</option>`).join('')}</select></label>
+      <div class="revc-opts"><span>¿Es falta del conductor?</span>${Object.entries(REV_DECISION).map(([k, t]) =>
+    `<label><input type="radio" name="revl-dec" value="${k}"> ${t[0]} ${esc(t[1])}</label>`).join('')}</div>
+      <label class="rev-f">Nota (obligatoria) <textarea id="revl-nota" rows="3" maxlength="700"
+        placeholder="Cuenta qué pasó con estos viajes: qué se verificó en SONAR o con el despacho…"></textarea></label>
+      <div class="pst-nota">Cada viaje queda revisado <b>a su nombre, con la fecha y la hora</b> en que lo guarda, y en la nota queda que fue
+        una revisión en grupo. Si alguno fue distinto, quítelo de la selección y revíselo aparte.</div>
+      ${PREVIEW ? '<div class="rev-aviso">👁️ Estás en «Ver como»: si guardas, la revisión queda hecha de verdad y a tu nombre.</div>' : ''}
+      <div class="revl-prog" hidden><i></i></div>
+      <div class="revl-res" hidden></div>
+      <div class="revc-pie"><span class="pst-nota" data-msg></span><span class="spacer"></span>
+        <button type="button" class="btn btn-sec" data-x>Cancelar</button>
+        <button type="button" class="btn btn-primary" data-lote-guardar>💾 ${n === 1 ? 'Guardar' : `Guardar los ${pstNum(n)}`}</button></div>
+    </section>`;
+  m.dataset.guardando = '';
+  m.querySelectorAll('.modal-head [data-x]').forEach((x) => { x.disabled = false; });   // la vez pasada quedó apagado al guardar
+  m.hidden = false;
+  body.querySelector('[data-lote-guardar]').onclick = () => revLoteGuardar(vs, alTerminar);
+  setTimeout(() => body.querySelector('#revl-motivo')?.focus(), 0);
+}
+async function revLoteGuardar(vs, alTerminar) {
+  const m = revLoteModal(), msg = m.querySelector('[data-msg]');
+  const motivo = m.querySelector('#revl-motivo').value;
+  const dec = m.querySelector('input[name="revl-dec"]:checked')?.value || '';
+  const nota = m.querySelector('#revl-nota').value.trim();
+  if (!motivo) { msg.textContent = 'Elige qué pasó.'; return; }
+  if (!dec) { msg.textContent = 'Di si es falta del conductor, si se justifica o si no pasó.'; return; }
+  if (nota.length < 10) { msg.textContent = 'Escribe qué pasó (mínimo 10 letras).'; return; }
+  const n = vs.length;
+  const notaFinal = `${nota} · (revisión en grupo de ${n} viaje${n === 1 ? '' : 's'})`;
+  const prog = m.querySelector('.revl-prog'), barra = prog.querySelector('i');
+  m.dataset.guardando = '1';
+  m.querySelectorAll('button, select, textarea, input').forEach((x) => { x.disabled = true; });
+  prog.hidden = false;
+  const fallas = []; let hechos = 0, k = 0;
+  const pintarProg = () => { barra.style.width = `${Math.round((100 * (hechos + fallas.length)) / n)}%`; msg.textContent = `Guardando ${pstNum(hechos + fallas.length)} de ${pstNum(n)}…`; };
+  pintarProg();
+  // de a 3 a la vez: cada uno es una revisión completa (todo o nada por viaje)
+  const trabajar = async () => {
+    while (k < n) {
+      const v = vs[k++];
+      try {
+        const { data, error } = await sb.rpc('revisar_viaje', { p_itl_id: Number(v.id), p_motivo: motivo, p_decision: dec, p_nota: notaFinal, p_casos: [] });
+        if (error) throw error;
+        if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+        hechos++;
+      } catch (e) { fallas.push({ v, error: e.message || String(e) }); }
+      pintarProg();
+    }
+  };
+  await Promise.all([trabajar(), trabajar(), trabajar()]);
+  m.dataset.guardando = '';
+  _revLote.sel.clear(); _revfDias.t = 0;
+  try { if (alTerminar) await alTerminar(); } catch (_) { /* la tabla se recarga con ↻ */ }
+  if (!fallas.length) {
+    m.hidden = true;
+    toast(`✅ ${pstNum(hechos)} viaje${hechos === 1 ? '' : 's'} revisado${hechos === 1 ? '' : 's'} a su nombre.`, 'ok');
+    return;
+  }
+  // lo que no se pudo, con el porqué (los demás sí quedaron)
+  prog.hidden = true;
+  const res = m.querySelector('.revl-res');
+  res.hidden = false;
+  res.innerHTML = `<p>${hechos ? `✅ <b>${pstNum(hechos)}</b> ${hechos === 1 ? 'quedó revisado' : 'quedaron revisados'}. ` : ''}⚠️ <b>${pstNum(fallas.length)}</b> ${fallas.length === 1 ? 'no se pudo' : 'no se pudieron'}:</p>
+    <ul>${fallas.map(({ v, error }) => `<li><b>${esc(v.hora || '')} · ${esc(v.ruta || '')} · ${esc(v.movil || '')}</b>: ${esc(error)}</li>`).join('')}</ul>`;
+  msg.textContent = '';
+  m.querySelector('[data-lote-guardar]').hidden = true;
+  const cerrar = m.querySelector('.revc-pie [data-x]'); cerrar.disabled = false; cerrar.textContent = 'Cerrar';
+  m.querySelectorAll('.modal-head [data-x]').forEach((x) => { x.disabled = false; });
+  toast(`${hechos ? `${pstNum(hechos)} revisado${hechos === 1 ? '' : 's'} · ` : ''}${pstNum(fallas.length)} ${fallas.length === 1 ? 'no se pudo' : 'no se pudieron'}`, 'warn');
+}
+
+// ---- ⏱ Las 3 horas del viaje y el detalle desplegado en la fila (Despachos y tablas de puesto) ----
+// Pedido del 09/12/2026: «que aparezcan las 3 horas … la que falta es la hora de programación del vehículo; sería bueno
+// saber si cumplió o no cumplió … y que se mejore la vista de darle clic y ver las cosas bien, mejorando la cantidad de clics».
+//   Programada = hora_programada (la de la tabla) · Salida = hora (la del despacho: el despachador la puede mover) ·
+//   Despachó = despachado_en (cuando tocó Despachar). CUMPLIÓ = salió a la hora programada ± H3_GRACIA, y la salida que
+//   cuenta es la MÁS TARDÍA entre la hora de salida y cuando lo despacharon (no sale antes de que lo despachen).
+// Tocar la fila despliega debajo todo el viaje (horas, móvil y conductor, SONAR, revisión y vigilante, novedad) con los
+// botones de la fila CON NOMBRE. Una a la vez; tocar otra vez o «▴ Ocultar» la cierra.
+// Por ahora SOLO administración (regla del 22/10: lo nuevo se ve primero en local y solo el admin).
+const H3_GRACIA = 5;                // minutos de gracia: la misma del cumplimiento (_CUMP_GRACIA)
+const h3Activo = (cfg) => !!(cfg && cfg.dispatchable && efIsAdmin());
+// 👁 Tocar la fila despliega TODO el viaje: administración y, desde el 09/12/2026, también los monitores (pedido: «darle clic y
+// que me muestre todo súper detallado, y lo de control que deben poner, que les salga ya organizado»). La celda ⏱ sigue solo admin.
+const dspActivo = (cfg) => !!(cfg && cfg.dispatchable && (efIsAdmin() || efIsAuditor()));
+// 📋 El control del monitor dentro del desplegado: lo guarda quien de verdad puede (monitor o administración, también en «Ver como»)
+const dspPuedeControl = (cfg) => dspActivo(cfg) && (isAdmin() || isAuditor()) && (cfg.fields || []).some((f) => f.audit);
+let _h3Fmt = null;   // un solo formateador para todo el día (son cientos de filas)
+const h3Hm = (d) => {
+  if (!_h3Fmt) _h3Fmt = new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  return _h3Fmt.format(d);
+};
+// Minutos «absolutos» (desde 1970) de una fecha + hora de Colombia (UTC−5 todo el año): así un viaje de las 23:50
+// despachado a las 00:05 del día siguiente da 15 min y no −1.425.
+function h3Min(fecha, hhmm) {
+  const f = String(fecha || '').slice(0, 10), m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || ''));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f) || !m) return null;
+  const t = Date.parse(`${f}T${m[1].padStart(2, '0')}:${m[2]}:00-05:00`);
+  return isNaN(t) ? null : Math.round(t / 60000);
+}
+const h3Dur = (n) => (n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${n % 60} min` : ''}`);
+const h3Dif = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n);
+// k → [ícono, clase]. ok/mal: ya salió (cumplió o no) · esp/hora/tarde: todavía no sale (cambian solos con el reloj)
+const H3_K = { ok: ['✅', 'h3v-ok'], mal: ['❌', 'h3v-mal'], no: ['🚫', 'h3v-no'], esp: ['🕓', 'h3v-esp'], hora: ['🔔', 'h3v-hora'],
+  tarde: ['⏰', 'h3v-tarde'], sin: ['➖', 'h3v-no'], fut: ['🗓️', 'h3v-esp'], libre: ['🆓', 'h3v-esp'], hecho: ['❔', 'h3v-esp'] };
+// 🛰️ La SALIDA VERIFICADA POR GPS (sql/235, 09/12/2026 — pedido: «explicar que la salida es por GPS verificada»).
+// Es el punto 0 del viaje en SONAR: la hora en que el GPS marcó que el bus SALIÓ de la geocerca de salida. La guarda el cron
+// de cada 2 min. Si SONAR no la marcó (136/130 casi nunca: su geocerca no está donde salen), se usa la del despacho, sin verificar.
+const _salGps = new Map();   // regId -> milisegundos de la salida por GPS
+async function salGpsCargar(rows) {
+  _salGps.clear();
+  const regs = [...new Set(rows.map((r) => String(r.sonar_regid || '').trim()).filter((x) => /^\d{1,18}$/.test(x)))];
+  for (let i = 0; i < regs.length; i += 1500) {
+    try {
+      const { data, error } = await sb.rpc('salida_gps_por_viajes', { p_regids: regs.slice(i, i + 1500) });
+      if (error || !data || !data.ok) return;
+      for (const [k, v] of Object.entries(data.salidas || {})) {
+        const t = Date.parse(v);
+        if (!isNaN(t)) _salGps.set(String(k), t);
+      }
+    } catch { return; }   // sin GPS la celda sigue como antes, con la hora del despacho
+  }
+}
+const H3_SIN_GPS = 'Sin GPS: SONAR no marcó la salida de la geocerca, así que se calculó con la hora del despacho (no verificada).';
+function h3Calc(row) {
+  const prog = String(row.hora_programada || '').slice(0, 5) || null;
+  const sal = String(row.hora || '').slice(0, 5) || null;
+  const dd = row.despachado_en ? new Date(row.despachado_en) : null;
+  const okD = !!(dd && !isNaN(dd));
+  const desp = okD ? h3Hm(dd) : null;
+  const gT = _salGps.get(String(row.sonar_regid || '').trim());
+  const okG = gT != null;
+  const gps = okG ? h3Hm(new Date(gT)) : null;
+  const mP = h3Min(row.fecha, prog), mS = h3Min(row.fecha, sal), mD = okD ? Math.round(dd.getTime() / 60000) : null;
+  const mG = okG ? Math.floor(gT / 60000) : null;      // igual a la hora que se muestra (sin segundos)
+  const libre = String(row.tipo || '').toUpperCase() === 'LIBRE' || mP == null;
+  const r = { prog, sal, desp, gps, libre, base: null, salio: false,
+    dSal: !libre && mS != null ? mS - mP : null,        // la salida del despacho frente a la programada
+    dGps: !libre && mG != null ? mG - mP : null,        // la salida por GPS frente a la programada
+    dDesp: mS != null && mD != null ? mD - mS : null,   // cuándo lo despacharon frente a la salida del despacho
+    // recién despachado y el GPS todavía no marca que salió de la geocerca (el cron pasa cada 2 min)
+    esperaGps: !okG && okD && Date.now() - dd.getTime() < 40 * 60000 };
+  const est = String(row.estado_despacho || '').trim().toUpperCase();
+  if (REVF_NOREAL.test(est)) {
+    const can = est.startsWith('CANCELADO');
+    return { ...r, k: 'no', txt: can ? 'Cancelado' : 'No salió', corto: '',
+      por: (can ? 'El viaje se canceló.' : 'Se marcó que no realizó el viaje.') + (row.estado ? ` Novedad: ${row.estado}.` : '') };
+  }
+  // PENDIENTE SONAR sin hora de despacho = SONAR no lo tomó: todavía cuenta como por salir (el reloj sigue corriendo)
+  const conReg = /^\d{1,18}$/.test(String(row.sonar_regid || '').trim());
+  const salio = okD || conReg || ['SI', 'DESPACHADO'].includes(est);
+  if (salio) {
+    r.salio = true;
+    if (libre) {
+      return { ...r, k: 'libre', txt: 'Libre', corto: '', por: 'Despacho libre: no tiene hora programada con qué comparar.'
+        + (okG ? ` El GPS marcó la salida a las ${gps}.` : '')
+        + (r.dDesp > H3_GRACIA ? ` Lo despacharon ${h3Dur(r.dDesp)} después de la hora de salida.` : '') };
+    }
+    // 🛰️ con la salida por GPS se mide CONTRA ELLA: es cuando el bus de verdad salió de la geocerca
+    if (okG) {
+      const d = mG - mP;
+      const movida = mS != null && mS !== mP ? ` En el despacho la salida estaba a las ${sal}.` : '';
+      if (Math.abs(d) <= H3_GRACIA) {
+        return { ...r, k: 'ok', txt: 'Cumplió', corto: d ? `${h3Dif(d)} min` : 'a tiempo', mini: d ? `${h3Dif(d)}m` : '',
+          por: `🛰️ El GPS marcó la salida a las ${gps}: ${d === 0 ? 'a la hora programada' : `${h3Dur(Math.abs(d))} ${d > 0 ? 'después' : 'antes'} de lo programado, dentro de la gracia de ${H3_GRACIA} min`}.${movida}` };
+      }
+      return { ...r, k: 'mal', txt: 'No cumplió', corto: d > 0 ? `${h3Dur(d)} tarde` : `${h3Dur(-d)} antes`, mini: `${h3Dif(d)}m`,
+        por: `🛰️ El GPS marcó la salida a las ${gps}: ${h3Dur(Math.abs(d))} ${d > 0 ? 'tarde' : 'antes de lo programado'} (programada a las ${prog}).${movida}` };
+    }
+    // marcado realizado sin hora de despacho ni viaje en SONAR: no hay con qué saber a qué hora salió
+    if (!okD && !conReg) return { ...r, k: 'hecho', txt: 'Realizado', corto: '', por: 'Se marcó realizado, pero no quedó a qué hora lo despacharon: no se puede saber si cumplió.' };
+    const ef = mS != null && mD != null ? Math.max(mS, mD) : (mS ?? mD);   // la salida que cuenta (sin GPS)
+    if (ef == null) return { ...r, k: 'hecho', txt: 'Sin hora', corto: '', por: 'No quedó la hora de salida.' };
+    const d = ef - mP;
+    const sinGps = r.esperaGps ? ' Esperando el GPS: todavía no marca que el bus salió de la geocerca.' : ` ${H3_SIN_GPS}`;
+    if (Math.abs(d) <= H3_GRACIA) {
+      return { ...r, k: 'ok', txt: 'Cumplió', corto: d ? `${h3Dif(d)} min` : 'a tiempo', mini: d ? `${h3Dif(d)}m` : '',
+        por: (d === 0 ? 'Salió a la hora programada.' : `Salió ${h3Dur(Math.abs(d))} ${d > 0 ? 'después' : 'antes'} de lo programado: dentro de la gracia de ${H3_GRACIA} min.`) + sinGps };
+    }
+    // por qué no cumplió: le movieron la salida, lo despacharon tarde, o las dos
+    const por = [];
+    if (mS != null && mS - mP > H3_GRACIA) por.push(`le pasaron la salida de las ${prog} a las ${sal}`);
+    if (mS != null && mS - mP < -H3_GRACIA) por.push(`le adelantaron la salida de las ${prog} a las ${sal}`);
+    if (mS != null && mD != null && mD - mS > H3_GRACIA) por.push(`lo despacharon a las ${desp}, ${h3Dur(mD - mS)} después de la hora de salida`);
+    return { ...r, k: 'mal', txt: 'No cumplió', corto: d > 0 ? `${h3Dur(d)} tarde` : `${h3Dur(-d)} antes`, mini: `${h3Dif(d)}m`,
+      por: `Salió ${h3Dur(Math.abs(d))} ${d > 0 ? 'tarde' : 'antes de lo programado'}${por.length ? ': ' + por.join(' y ') : ''}.` + sinGps };
+  }
+  // todavía no ha salido
+  const hoy = hoyServidor(), f = String(row.fecha || '').slice(0, 10);
+  if (f && f < hoy) return { ...r, k: 'sin', txt: 'No se despachó', corto: '', por: 'El día pasó y no quedó despachado.' };
+  if (f && f > hoy) return { ...r, k: 'fut', txt: 'Programado', corto: '', por: 'Es de otro día.' };
+  return { ...r, ...h3Vivo(mP ?? mS) };
+}
+// Lo que falta (o lo que va de atraso) contra el reloj, para el que todavía no sale. Se recalcula solo cada 30 s.
+function h3Vivo(base) {
+  if (base == null) return { k: 'esp', txt: 'Por despachar', corto: '', por: '', base: null };
+  const falta = base - Math.floor(Date.now() / 60000);
+  if (falta > 0) return { k: 'esp', txt: `Sale en ${h3Dur(falta)}`, corto: '', mini: `${falta}m`, por: 'Todavía no es la hora.', base };
+  if (falta >= -H3_GRACIA) return { k: 'hora', txt: 'Es la hora', corto: '', por: `Ya es la hora (hay ${H3_GRACIA} min de gracia).`, base };
+  return { k: 'tarde', txt: `Va ${h3Dur(-falta)} tarde`, corto: '', mini: `+${-falta}m`, por: 'Ya pasó la hora programada y no lo han despachado.', base };
+}
+// El veredicto en una pastilla: «✅ Cumplió · a tiempo», «❌ No cumplió · 12 min tarde», «⏰ Va 8 min tarde»…
+function h3VeredictoHtml(x) {
+  const [ico, cls] = H3_K[x.k];
+  return `<span class="h3-v ${cls}${x.corto ? ' h3-v-doble' : ''}${x.mini ? '' : ' h3-v-solo'}"${x.base != null ? ` data-h3-base="${x.base}"` : ''} title="${esc(x.por || '')}">`
+    + `${ico} <span class="h3-v-l">${esc(x.txt)}</span>${x.corto ? ` <span class="h3-v-c">${esc(x.corto)}</span>` : ''}`
+    + `${x.mini ? `<span class="h3-v-m">${esc(x.mini)}</span>` : ''}</span>`;
+}
+function h3Celda(row) {
+  const x = h3Calc(row);
+  const box = document.createElement('div');
+  box.className = 'h3';
+  const dif = (n, tit) => (n ? `<i class="h3-d${n > H3_GRACIA ? ' h3-d-tarde' : n < -H3_GRACIA ? ' h3-d-antes' : ''}" title="${esc(tit)}">${h3Dif(n)}</i>` : '');
+  const pill = (lbl, val, tit, extra, mod) => `<span class="h3-p${mod || ''}" title="${esc(tit)}"><small>${lbl}</small><span class="h3-t"><b>${val ? esc(val) : '—'}</b>${extra || ''}</span></span>`;
+  // 🛰️ Salida: la del GPS (verificada) si SONAR la marcó; si no, la del despacho con borde punteado (no verificada)
+  const salida = x.gps
+    ? pill('Salida GPS', x.gps, `🛰️ Salida VERIFICADA POR GPS: SONAR marcó a las ${x.gps} que el bus salió de la geocerca de salida.`
+        + (x.sal && x.sal !== x.gps ? `\nEn el despacho la salida estaba a las ${x.sal}.` : ''),
+      dif(x.dGps, 'Minutos frente a la hora programada'), ' h3-gps')
+    : pill('Salida', x.sal, !x.salio ? 'Hora de salida del despacho. Cuando el bus salga de la geocerca, el GPS la verifica.'
+        : x.esperaGps ? 'Hora de salida del despacho. Esperando el GPS: todavía no marca que el bus salió de la geocerca.'
+          : 'Sin GPS: SONAR no marcó que el bus saliera de la geocerca. Esta es la hora del despacho (el despachador la puede cambiar): no está verificada.',
+      dif(x.dSal, 'Minutos frente a la hora programada'), (x.dSal ? ' h3-movida' : '') + (x.salio ? ' h3-singps' : ''));
+  box.innerHTML = '<div class="h3-fila">'
+    + pill('Prog.', x.libre ? 'Libre' : x.prog, x.libre ? 'Despacho libre: no tiene hora programada.' : 'Hora programada en la tabla para este móvil', '', x.libre ? ' h3-tenue' : '')
+    + salida
+    + pill('Despachó', x.desp, x.desp ? 'A qué hora lo despacharon (lo registraron en SONAR)' : 'Todavía no lo despachan',
+      x.gps ? '' : dif(x.dDesp, 'Minutos frente a la hora de salida del despacho (− = lo despacharon antes)'), x.desp ? '' : ' h3-tenue')
+    + '</div>' + h3VeredictoHtml(x) + '<span class="dsp-chev" aria-hidden="true" title="Toca la fila para ver todo el viaje">▾</span>';
+  return box;
+}
+// Reloj de los que todavía no salen («Sale en 12 min» → «Es la hora» → «Va 8 min tarde») sin recargar la tabla
+let _h3Reloj = null;
+function h3RelojAndar() {
+  if (_h3Reloj) return;
+  _h3Reloj = setInterval(() => {
+    document.querySelectorAll('#tbody [data-h3-base]').forEach((el) => {
+      const x = h3Vivo(Number(el.dataset.h3Base));
+      el.outerHTML = h3VeredictoHtml(x);
+    });
+  }, 30000);
+}
+
+// El detalle desplegado debajo de la fila
+const _dsp = { abierto: null };   // 'tabla|id' de la fila desplegada
+function dspPrepararFila(tr, row) {
+  tr.classList.add('dsp-fila');
+  tr.tabIndex = 0;
+  tr.setAttribute('aria-expanded', 'false');
+  tr.addEventListener('click', async (e) => {
+    // los botones, enlaces, el QR y las celdas que ya abren algo siguen haciendo lo suyo
+    if (e.target.closest('button, a, input, select, textarea, label, canvas, summary, details, .revf, .vigf, .sr-motivo')) return;
+    if (String(window.getSelection?.() || '').trim()) return;   // estaba seleccionando texto para copiarlo
+    if (!(await dspSoltarCambios())) return;
+    dspDesplegar(tr, row, { tocar: true });
+  });
+  tr.addEventListener('keydown', async (e) => {
+    if (e.target !== tr || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    if (!(await dspSoltarCambios())) return;
+    dspDesplegar(tr, row, { tocar: true });
+  });
+}
+// ¿Hay cambios del 📋 control sin guardar en el desplegado abierto? Antes de cerrarlo (o abrir otro) se pregunta.
+async function dspSoltarCambios() {
+  if (!document.querySelector('#tbody tr.dsp-det .dspc-sucio')) return true;
+  return confirmAction({ title: '¿Cerrar sin guardar?', lead: 'Hay cambios en el 📋 control de este viaje que todavía no se han guardado.',
+    okLabel: 'Cerrar sin guardar', danger: true });
+}
+function dspPlegar() {
+  const det = document.querySelector('#tbody tr.dsp-det');
+  if (det) { const f = det.previousElementSibling; if (f) { f.classList.remove('dsp-abierta'); f.setAttribute('aria-expanded', 'false'); } det.remove(); }
+  _dsp.abierto = null;
+}
+// El detalle mide lo que se VE de la tabla (no lo que mide la tabla entera, que es más ancha y se recorre de lado)
+function dspAnchoPanel() {
+  const w = $('table-wrap'), t = $('data-table');
+  if (w && t) t.style.setProperty('--dsp-ancho', w.clientWidth + 'px');
+}
+window.addEventListener('resize', () => { if (document.querySelector('#tbody tr.dsp-det')) dspAnchoPanel(); });
+function dspDesplegar(tr, row, op = {}) {
+  const yaAbierta = tr.classList.contains('dsp-abierta');
+  dspPlegar();
+  if (yaAbierta && !op.abrir) return;   // tocar la que está abierta la cierra
+  const x = h3Calc(row);
+  const det = document.createElement('tr');
+  det.className = 'dsp-det';
+  const td = document.createElement('td');
+  td.colSpan = [...tr.children].filter((c) => getComputedStyle(c).display !== 'none').length || tr.children.length;
+  const panel = document.createElement('div');
+  panel.className = 'dsp-panel';
+  panel.innerHTML = dspPanelHtml(row, x);
+  td.appendChild(panel); det.appendChild(td);
+  tr.after(det);
+  tr.classList.add('dsp-abierta'); tr.setAttribute('aria-expanded', 'true');
+  _dsp.abierto = current + '|' + row.id;
+  // lo que ya tiene su propio comportamiento se reutiliza tal cual
+  const pend = panel.querySelector('[data-dsp-sr]');
+  if (pend) { const b = srCeldaFila(row); if (b.innerHTML) pend.appendChild(b); else pend.remove(); }
+  const rev = panel.querySelector('[data-dsp-rev]');
+  if (rev) rev.appendChild(revCeldaFila(row));
+  const vig = panel.querySelector('[data-dsp-vig]');
+  if (vig) { const b = vigCeldaFila(row); if (b.children.length) vig.appendChild(b); else vig.innerHTML = '<p class="dsp-nada">El vigilante no vio nada en este viaje.</p>'; }
+  dspBotones(tr, row, panel.querySelector('[data-dsp-acc]'));
+  dspControl(tr, row, panel.querySelector('[data-dsp-ctl]'));
+  panel.querySelector('[data-dsp-plegar]').onclick = async () => { if (!(await dspSoltarCambios())) return; dspPlegar(); tr.focus({ preventScroll: true }); };
+  dspAnchoPanel();
+  if (op.tocar) {
+    // que se vea lo que se abrió: si el detalle queda cortado abajo, la fila sube al comienzo de la tabla
+    const w = $('table-wrap'), rw = w.getBoundingClientRect(), rd = det.getBoundingClientRect();
+    if (rd.bottom > Math.min(rw.bottom, window.innerHeight)) tr.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+}
+// Los botones de la fila, en grande y con nombre (hacen EXACTAMENTE lo mismo: se toca el botón de la fila)
+function dspBotones(tr, row, caja) {
+  if (!caja) return;
+  const NOM = { 'act-go': row.sonar_regid ? 'Ya despachado' : 'Despachar', 'act-stop': 'Cancelar en SONAR',
+    'act-sonar': 'Estado en SONAR (en vivo)', 'act-evt': 'Eventos del bus', 'act-edit': isAuditor() ? 'Auditar' : 'Editar', 'act-del': 'Eliminar' };
+  const orig = [...tr.querySelectorAll('td.row-actions button.act')];
+  for (const o of orig) {
+    const k = Object.keys(NOM).find((c) => o.classList.contains(c));
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `btn btn-sm dsp-b ${k || ''}`;
+    b.innerHTML = `<span class="dsp-b-i">${o.innerHTML}</span> ${esc(k ? NOM[k] : (o.title || ''))}`;
+    b.title = o.title || '';
+    b.disabled = o.disabled;
+    b.onclick = (e) => { e.stopPropagation(); o.click(); };
+    caja.appendChild(b);
+  }
+  if (!orig.length) caja.remove();
+}
+function dspPanelHtml(row, x) {
+  const v = revFilaV(row), det = v && v.det;
+  const movP = row.vehp?.numero, movR = row.veh?.numero, rutaP = row.rutap?.nombre, rutaR = row.ruta?.nombre;
+  const t = (s) => esc(String(s ?? '').trim());
+  // ⏱ la línea de tiempo: Programada → Salida → Despachó (→ lo que dice SONAR)
+  const paso = (ico, lbl, val, sub, mod) => `<li class="dsp-paso${mod || ''}"><span class="dsp-paso-i">${ico}</span>`
+    + `<small>${lbl}</small><b>${val ? t(val) : '—'}</b>${sub ? `<em>${sub}</em>` : ''}</li>`;
+  const difTxt = (n, frente) => (n == null ? '' : n === 0 ? `igual a la ${frente}` : `${h3Dif(n)} min frente a la ${frente}`);
+  // 🛰️ la salida por GPS va aparte y resaltada: es la verificada; la del despacho queda como referencia
+  const gpsSub = x.gps ? `verificada: salió de la geocerca${x.libre ? '' : ' · ' + difTxt(x.dGps, 'programada')}`
+    : x.esperaGps ? 'esperando que salga de la geocerca' : x.salio ? 'sin GPS: SONAR no marcó la salida' : 'todavía no sale';
+  const linea = '<ol class="dsp-linea">'
+    + paso('📋', 'Programada', x.libre ? 'Libre' : x.prog, x.libre ? 'sin tabla' : 'en la tabla', x.libre ? ' dsp-tenue' : '')
+    + paso('🚌', 'Salida del despacho', x.sal, x.libre ? '' : difTxt(x.dSal, 'programada'), !x.gps && Math.abs(x.dSal || 0) > H3_GRACIA ? ' dsp-ojo' : '')
+    + paso('📲', 'Despachó', x.desp, x.desp ? difTxt(x.dDesp, 'salida del despacho') : 'todavía no', !x.desp ? ' dsp-tenue' : !x.gps && (x.dDesp || 0) > H3_GRACIA ? ' dsp-ojo' : '')
+    + paso('🛰️', 'Salida GPS', x.gps, gpsSub, x.gps ? ` dsp-gps${Math.abs(x.dGps || 0) > H3_GRACIA ? ' dsp-ojo' : ''}` : ' dsp-tenue')
+    + (det && det.inicio ? paso('🛰️', 'En SONAR', det.inicio + (det.fin ? ' – ' + det.fin : ''), esc(v.estado || ''), '') : '')
+    + '</ol>';
+  const dl = (pares) => {
+    const li = pares.filter(([, val]) => val != null && String(val).trim() !== '');
+    return li.length ? `<dl class="dsp-dl">${li.map(([k, val]) => `<dt>${k}</dt><dd>${val}</dd>`).join('')}</dl>` : '';
+  };
+  const gps = movR != null ? estadoMoviles.get(String(movR).trim()) : null;
+  const movil = movP && movR && String(movP).trim() !== String(movR).trim()
+    ? `${t(movP)} → <b>${t(movR)}</b> <span class="chg-badge">cambio de móvil</span>`
+    : `<b>${t(movR ?? movP ?? '—')}</b>`;
+  const vehiculo = dl([
+    ['Móvil', `<span class="gps-dot ${gps || 'none'}" title="${esc(gps ? ESTADO_TXT[gps] : 'Sin señal GPS')}"></span>${movil}`],
+    ['Placa', t(row.veh?.placa || row.vehp?.placa)],
+    ['Ruta', rutaP && rutaR && String(rutaP).trim() !== String(rutaR).trim() ? `${t(rutaP)} → <b>${t(rutaR)}</b>` : t(rutaR || rutaP)],
+    ['Conductor', t(row.cond?.nombre)],
+    ['Despachador', t(row.desp?.nombre)],
+    ['¿Salió el programado?', row.realizo_programado == null ? '' : row.realizo_programado ? 'Sí' : 'No: salió otro móvil'],
+  ]);
+  const est = String(row.estado_despacho || '').trim();
+  // con el 📋 control abajo, las notas, las horas de control y quién auditó van allá (no se repiten aquí)
+  const ctl = dspPuedeControl(TABLES[current]);
+  const novedad = dl([
+    ['Despacho', est ? `<span class="${chipClass(est)}">${t(est)}</span><span data-dsp-sr></span>` : ''],
+    ['Novedad', row.estado ? `<span class="${chipClass(row.estado)}">${t(row.estado)}</span>` : ''],
+    // ya no están en el 📋 control (09/12): si alguien escribió algo, se lee aquí (vacías no salen)
+    ['Novedades', t(row.novedades)],
+    ['Observación', t(row.observacion)],
+    ['Control interno', ctl ? '' : t(row.control_interno)],
+    ['En el control', !ctl && (row.hora_llegada_control || row.hora_salida_control)
+      ? `llegó ${t(String(row.hora_llegada_control || '—').slice(0, 5))} · salió ${t(String(row.hora_salida_control || '—').slice(0, 5))}` : ''],
+    ['Ubicación', /-?\d+\.\d+/.test(String(row.ubicacion || ''))
+      ? `<a href="https://www.google.com/maps?q=${encodeURIComponent(String(row.ubicacion))}" target="_blank" rel="noopener" class="maps-link">📍 Ver dónde lo despacharon</a>` : ''],
+    ['Auditó', !ctl && row.aud?.nombre ? `${t(row.aud.nombre)}${row.fecha_hora_auditoria ? ' · ' + t(fmtFechaHora(row.fecha_hora_auditoria)) : ''}` : ''],
+  ]);
+  // 🛰️ SONAR: lo mismo que en ✅ Revisión de viajes (tira de puntos y qué pasó); el botón de eventos va abajo con los demás
+  const sonar = v ? revSonarHtml(v).replace(/<button[^>]*data-eventos[\s\S]*?<\/button>/, '')
+    : `<p class="dsp-nada">${revCeldaSinViaje(row)}</p>`;
+  const cab = `<b>🚌 Móvil ${t(movR ?? movP ?? '—')}</b> · ${t(rutaR || rutaP || '')} · ${t(x.libre ? x.sal : x.prog)}`;
+  return `<div class="dsp-cab"><span class="dsp-cab-t">${cab}</span>${h3VeredictoHtml(x)}
+      <button type="button" class="btn btn-sm btn-sec dsp-plegar" data-dsp-plegar>▴ Ocultar</button></div>
+    <section class="dsp-sec dsp-horas"><h4>⏱ Horas del viaje</h4>${linea}<p class="dsp-por">${esc(x.por || '')}</p></section>
+    <div class="dsp-grid">
+      <section class="dsp-sec"><h4>🚌 Móvil, conductor y despacho</h4>${vehiculo}${novedad}</section>
+      <section class="dsp-sec"><h4>🛰️ SONAR${row.sonar_regid ? ` <small class="dsp-reg">regId ${t(row.sonar_regid)}</small>` : ''}</h4><div class="revc-sonar dsp-sonar">${sonar}</div></section>
+      <section class="dsp-sec"><h4>📝 Revisión y 🚨 vigilante</h4><div data-dsp-rev></div><div data-dsp-vig></div></section>
+    </div>
+    ${ctl ? '<section class="dsp-sec dsp-control" data-dsp-ctl></section>' : ''}
+    <div class="dsp-acc" data-dsp-acc></div>`;
+}
+
+// 📋 El control del monitor, YA ORGANIZADO dentro del desplegado (09/12/2026). Son los mismos campos que el monitor llenaba
+// abriendo ✏️ y desplegando «Indicadores», «Notas» y «Control / Auditoría» (los audit:true de la tabla), con el mismo guardado:
+// update de la fila (RLS de siempre) + quién auditó y cuándo si es monitor. Solo se manda lo que cambió.
+// ✅ «Listo automático» (09/12/2026, pedido: «si el vigilante dice que está completo, que ya lo revisó; esto debe contar en
+// los revisados… si está completo lo demás debe estar automático en No; si coloca un mensaje en control interno, queda que
+// se revisó por parte del auditor con novedad con el vigilante: es una verificación de que el vigilante cumpla su función»).
+// AUTO = SONAR lo cerró completo y el vigilante no vio nada (sql/206): ya cuenta como revisado. Los monitores escribían
+// «SIN NOVEDAD» a mano (~12.700 viajes en 30 días): eso NO es una novedad.
+const DSPC_AUTO = { completo: true, perdida_deliberada_tiempo: false, abandono_ruta: false };
+const DSPC_OCULTOS = new Set(['novedades', 'observacion']);   // no salen en el 📋 control (09/12)
+const CTL_SIN_NOVEDAD = /^(SIN NOVEDAD(ES)?|NINGUNA|NINGUNO|NADA|OK|NA|N\/A|NO|-+)$/;
+function ctlTieneNovedad(txt) {
+  const s = String(txt || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').replace(/[\s.,;:!]+$/, '').trim();
+  return !!s && !CTL_SIN_NOVEDAD.test(s);
+}
+const revAuto = (row) => (revFilaV(row) || {}).revision === 'AUTO';
+// el vigilante (y SONAR) lo dieron por bueno, pero el monitor anotó una novedad en «Control interno»
+const vigNoVio = (row) => revAuto(row) && ctlTieneNovedad(row.control_interno);
+function dspControl(tr, row, caja) {
+  const cfg = TABLES[current];
+  if (!caja) return;
+  // Las horas del punto de control (llegada/salida) ya no salen aquí: en 30 días nadie las llenó. Siguen en ✏️.
+  // «Novedades» y «Observación» tampoco (pedido 09/12: ocultarlas). Siguen en ✏️ y, si tienen algo, se leen arriba en
+  // «🚌 Móvil, conductor y despacho». En 📝 Notas queda solo «Control interno».
+  const campos = (cfg.fields || []).filter((f) => f.audit && !f.formHide && ['boolean', 'textarea', 'text'].includes(f.type)
+    && !DSPC_OCULTOS.has(f.key));
+  if (!campos.length) { caja.remove(); return; }
+  const auto = revAuto(row), noVio = vigNoVio(row);
+  const val0 = (f) => {
+    const v = row[f.key];
+    if (f.type === 'boolean') return v == null ? null : !!v;
+    return v == null || String(v).trim() === '' ? null : String(v);
+  };
+  // lo que se ve al abrir: lo guardado y, en un «Listo automático», Completo Sí y lo demás No (si nadie lo había llenado)
+  const esAuto = (f) => auto && row[f.key] == null && Object.prototype.hasOwnProperty.call(DSPC_AUTO, f.key);
+  const base = (f) => (esAuto(f) ? DSPC_AUTO[f.key] : val0(f));
+  const grupos = [
+    ['✔️ Indicadores del viaje', campos.filter((f) => f.type === 'boolean')],
+    ['📝 Notas', campos.filter((f) => f.type === 'textarea' || f.type === 'text')],
+  ].filter(([, l]) => l.length);
+  const campoHtml = (f) => {
+    const id = 'dspc-' + f.key, v = base(f);
+    if (f.type === 'boolean') {
+      return `<div class="dspc-si" data-k="${esc(f.key)}" data-t="boolean"><span>${esc(f.label)}${esAuto(f) ? ' <em class="dspc-autotag" title="SONAR lo dio por completo y el vigilante no vio nada">automático</em>' : ''}</span>`
+        + `<span class="dspc-seg" role="group" aria-label="${esc(f.label)}">`
+        + `<button type="button" data-v="true" aria-pressed="${v === true}">Sí</button>`
+        + `<button type="button" data-v="false" aria-pressed="${v === false}">No</button></span></div>`;
+    }
+    const ci = auto && f.key === 'control_interno';
+    return `<label class="dspc-campo${ci ? ' dspc-ci' : ''}" for="${id}"><span>${esc(f.label)}${ci ? ' <em>· solo si encontró una novedad que el vigilante no vio</em>' : ''}</span>`
+      + `<textarea id="${id}" rows="2" data-k="${esc(f.key)}" data-t="text"${ci ? ' placeholder="Ej.: no hizo el recorrido completo, se demoró en un punto…"' : ''}>${esc(val0(f) || '')}</textarea></label>`;
+  };
+  const audTxt = row.aud?.nombre
+    ? `<b>${esc(row.aud.nombre)}</b>${row.fecha_hora_auditoria ? ' · ' + esc(fmtFechaHora(row.fecha_hora_auditoria)) : ''}`
+    : (row.fecha_hora_auditoria ? esc(fmtFechaHora(row.fecha_hora_auditoria)) : '');
+  const quien = noVio ? `👁 Revisado por ${row.aud?.nombre ? audTxt : `el monitor${audTxt ? ' · ' + audTxt : ''}`} · <b>con novedad que el vigilante no vio</b>`
+    : auto ? `✅ Revisado automáticamente: completo y sin novedad del vigilante${audTxt ? ` · Auditó: ${audTxt}` : ''}`
+      : row.aud?.nombre ? `Auditó: ${audTxt}`
+        : (row.fecha_hora_auditoria ? `Auditado el ${audTxt}` : 'Todavía nadie ha guardado el control de este viaje.');
+  // 09/12: el 01/12 los monitores llenaron este control en 110 de los 155 viajes «Por revisar» y ninguno se cerró: la
+  // revisión es otra cosa (decir qué pasó). Aquí se dice claro y se abre desde el mismo sitio.
+  const rv = revFilaV(row) || {};
+  const pend = rv.revision === 'PENDIENTE';
+  const porTx = pend ? (rv.por || []).map((p) => (REV_POR[p] || ['', p])[1]).join(' · ') : '';
+  const aviso = noVio
+    ? '<p class="dspc-auto dspc-novio">👁 SONAR y el vigilante lo dieron por bueno, pero <b>el monitor anotó una novedad</b> en Control interno: queda como <b>revisado por el monitor con novedad que el vigilante no vio</b>.</p>'
+    : auto ? '<p class="dspc-auto">✅ <b>Revisado automáticamente</b>: SONAR lo dio por completo y el vigilante no vio nada. <b>Ya cuenta como revisado</b>, no hace falta llenarlo.'
+      + ' Si encontró algo, escríbalo en <b>Control interno</b> y quedará como revisado por usted <b>con una novedad que el vigilante no vio</b>.</p>'
+      : pend ? `<p class="dspc-auto dspc-pend">📝 <b>Este viaje está «Por revisar»</b>${porTx ? ` (${esc(porTx)})` : ''}. Llenar este control <b>no lo cierra</b>: falta decir qué pasó.
+        <button type="button" class="btn btn-sm btn-primary" data-dspc-rev>📝 Decir qué pasó</button></p>`
+        : rv.revision === 'REVISADO' ? `<p class="dspc-auto">✅ <b>Ya lo revisó un monitor</b>: ${esc(REV_MOTIVO_TXT[rv.motivo] || rv.motivo || 'revisado')}${REV_DECISION[rv.decision] ? ' · ' + esc(REV_DECISION[rv.decision][1]) : ''}.</p>` : '';
+  caja.innerHTML = `<h4>📋 Control del monitor <small>${isAuditor() ? 'al guardar queda registrado como auditado por usted' : 'lo que el monitor registra de este viaje'}</small></h4>
+    ${aviso}<div class="dspc-grid">${grupos.map(([tit, l]) => `<div class="dspc-grupo"><h5>${tit}</h5>${l.map(campoHtml).join('')}</div>`).join('')}</div>
+    <div class="dspc-pie"><span class="dspc-aud">${quien}</span><span class="spacer"></span>
+      <button type="button" class="btn btn-sm btn-sec" data-dspc-deshacer hidden>Deshacer</button>
+      <button type="button" class="btn btn-sm btn-primary" data-dspc-guardar disabled>💾 Guardar control</button></div>`;
+  const cambios = () => {
+    const p = {};
+    caja.querySelectorAll('[data-k]').forEach((el) => {
+      const f = campos.find((c) => c.key === el.dataset.k); if (!f) return;
+      let v;
+      if (el.dataset.t === 'boolean') { const b = el.querySelector('[aria-pressed="true"]'); v = b ? b.dataset.v === 'true' : null; }
+      else { v = el.value.trim(); if (v === '') v = null; }
+      if (v !== base(f)) p[f.key] = v;
+    });
+    return p;
+  };
+  const bRev = caja.querySelector('[data-dspc-rev]');
+  if (bRev) bRev.onclick = (ev) => { ev.stopPropagation(); revAbrirViaje(rv, () => { _revfDias.t = 0; loadData(); }); };
+  const guardar = caja.querySelector('[data-dspc-guardar]'), deshacer = caja.querySelector('[data-dspc-deshacer]');
+  const pintar = () => {
+    const n = Object.keys(cambios()).length;
+    guardar.disabled = !n;
+    guardar.textContent = n ? `💾 Guardar control (${n} cambio${n > 1 ? 's' : ''})` : '💾 Guardar control';
+    deshacer.hidden = !n;
+    caja.classList.toggle('dspc-sucio', !!n);
+  };
+  caja.querySelectorAll('.dspc-seg button').forEach((b) => b.addEventListener('click', () => {
+    const estaba = b.getAttribute('aria-pressed') === 'true';
+    b.parentElement.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', 'false'));
+    if (!estaba) b.setAttribute('aria-pressed', 'true');   // tocar el que ya estaba marcado lo deja sin marcar
+    pintar();
+  }));
+  caja.querySelectorAll('input, textarea').forEach((el) => el.addEventListener('input', pintar));
+  deshacer.onclick = () => { caja.classList.remove('dspc-sucio'); dspDesplegar(tr, row, { abrir: true }); };
+  guardar.onclick = async () => {
+    const payload = cambios(); if (!Object.keys(payload).length) return;
+    // en un «Listo automático», lo automático (Completo Sí, Pérdida No, Abandono No) se guarda también, si no lo cambió
+    campos.forEach((f) => { if (esAuto(f) && !(f.key in payload)) payload[f.key] = DSPC_AUTO[f.key]; });
+    const novedadNueva = auto && ctlTieneNovedad(payload.control_interno) && !noVio;
+    // igual que el formulario ✏️: el monitor que guarda queda como el que auditó, con la fecha y hora
+    if (isAuditor() && (current === 'despachos' || puestoTables.includes(current))) {
+      if (CTX?.auditor_id != null) payload.auditor_id = CTX.auditor_id;
+      payload.fecha_hora_auditoria = new Date().toISOString();
+    }
+    if (!(await verificarSesionVigente())) return;
+    guardar.disabled = true; guardar.textContent = 'Guardando…';
+    let res;
+    try { res = await sb.from(current).update(payload).eq(cfg.pk, row[cfg.pk]).select(cfg.pk); }
+    catch (e) { res = { error: e }; }
+    if (res.error || !(res.data || []).length) {
+      if (!res.error && !(await verificarSesionVigente())) return;
+      toast(res.error ? 'No se pudo guardar el control: ' + (res.error.message || res.error) : 'No se pudo guardar el control (sesión o permisos). Actualice la página.', 'err');
+      pintar(); return;
+    }
+    caja.classList.remove('dspc-sucio');
+    toast(novedadNueva ? '👁 Guardado: revisado por el monitor con novedad que el vigilante no vio'
+      : pend ? '📋 Control guardado · el viaje sigue «Por revisar»: falta «📝 Decir qué pasó»' : '📋 Control guardado', pend ? 'warn' : 'ok');
+    loadData();   // la fila se vuelve a desplegar sola con lo guardado (_dsp.abierto)
+  };
 }
 
 // ---- ✅ La revisión en las FILAS de Despachos y de las tablas de puesto (sql/208) ----
@@ -38231,25 +39238,38 @@ function revCeldaFila(row) {
   b.type = 'button';
   if (v.revision === 'PENDIENTE') {
     b.className = 'revf-it revf-pend';
-    b.innerHTML = `<span class="chip chip-amber">📝 Por revisar</span><small>${esc((v.por || []).map((p) => (REV_POR[p] || ['', p])[1]).join(' · '))}</small>`;
-    b.title = 'Toca para decir qué pasó.';
+    const porTx = (v.por || []).map((p) => (REV_POR[p] || ['', p])[1]).join(' · ');
+    b.innerHTML = `<span class="chip chip-amber">📝 Por revisar</span><small>${esc(porTx)}</small>`;
+    b.title = (porTx ? porTx + '.\n' : '') + 'Toca para decir qué pasó.';   // con la fila compacta el porqué se corta con «…»
   } else if (v.revision === 'REVISADO') {
     // ✅ Listo: lo revisó un monitor; en pequeño la decisión y qué pasó (el detalle al pasar el mouse o al tocarlo)
     const dd = REV_DECISION[v.decision];
     b.className = 'revf-it revf-listo';
     b.innerHTML = `<span class="revf-ok">✅ Listo</span><small>${dd ? dd[0] + ' ' : ''}${esc(REV_MOTIVO_TXT[v.motivo] || v.motivo || 'Revisado')}</small>`;
-    b.title = [dd ? dd[1] : '', v.nota, v.quien ? `Revisó: ${v.quien}${v.cuando ? ' · ' + v.cuando : ''}` : ''].filter(Boolean).join('\n');
+    b.title = [REV_MOTIVO_TXT[v.motivo] || v.motivo || '', dd ? dd[1] : '', v.nota, v.quien ? `Revisó: ${v.quien}${v.cuando ? ' · ' + v.cuando : ''}` : ''].filter(Boolean).join('\n');
+  } else if (v.revision === 'AUTO' && vigNoVio(row)) {
+    // 👁 el vigilante lo dio por bueno, pero el monitor anotó una novedad en Control interno (verificación del vigilante)
+    b.className = 'revf-it revf-listo revf-novio';
+    b.innerHTML = '<span class="revf-ok">👁 Revisado</span><small>novedad que el vigilante no vio</small>';
+    b.title = 'SONAR lo dio por completo y el vigilante no vio nada, pero el monitor anotó una novedad en Control interno:\n'
+      + String(row.control_interno || '').trim() + (row.aud?.nombre ? `\nRevisó: ${row.aud.nombre}` : '');
   } else if (v.revision === 'AUTO') {
-    // ✅ Listo, revisado automático: terminó completo y sin novedad
+    // ✅ Listo, revisado automático: terminó completo y sin novedad. Ya cuenta como revisado: el monitor no tiene que llenarlo.
     b.className = 'revf-it revf-listo revf-tenue';
     b.innerHTML = '<span class="revf-ok">✅ Listo</span><small>automático</small>';
-    b.title = 'Revisado automático. ' + (v.auto || '');
+    b.title = 'Revisado automático: ya cuenta como revisado, no hace falta llenar el control. ' + (v.auto || '');
   } else {
     b.className = 'revf-it revf-tenue';
     b.innerHTML = `<span class="chip chip-indigo">${v.fecha < hoyServidor() ? 'Sin clasificar' : 'En curso'}</span>`;
     b.title = 'Se revisa cuando SONAR cierre el viaje.';
   }
-  b.onclick = (ev) => { ev.stopPropagation(); revAbrirViaje(v, () => loadData()); };
+  b.onclick = (ev) => { ev.stopPropagation(); revAbrirViaje(v, () => { _revfDias.t = 0; loadData(); }); };
+  // ☑ Revisar varios: la casilla delante de cada «Por revisar»
+  if (_revLote.on && _revLote.ctx === 'tabla' && v.revision === 'PENDIENTE') {
+    box.classList.add('revf-con-chk');
+    box.insertAdjacentHTML('afterbegin', revLoteCasilla(v));
+    box.addEventListener('click', (e) => revLoteClic(e, 'tabla', revLoteRepintarTabla, revLoteRecargarTabla));
+  }
   box.appendChild(b);
   return box;
 }
@@ -38258,15 +39278,20 @@ function revCeldaFila(row) {
 // En curso, y lo que no tiene viaje en SONAR separado por qué (sin despachar · no se realizó · realizado sin SONAR),
 // con cuántos hay de cada uno en el día. Solo con el día completo cargado (calendario). Los de conteo 0 no salen.
 // «Realizado sin SONAR» es solo del administrador (el monitor y «Ver como auditor» no lo ven).
-const REVF_ESTADOS = [['', 'Todos'], ['PENDIENTE', '📝 Por revisar'], ['LISTO', '✅ Listos'], ['CURSO', '⏳ En curso'],
-  ['PORDESP', '🕓 Sin despachar'], ['NOREAL', '🚫 No se realizó'], ['SINSONAR', '⚠️ Realizado sin SONAR']];
+// 09/12 («¿cómo sé cuáles ha revisado y cuáles le falta?»): «Listos» se parte en 👤 los que revisó un monitor y 🤖 los
+// automáticos, y adelante va el avance del día (revisados de los terminados) para que el monitor sepa cuánto le falta.
+const REVF_ESTADOS = [['', 'Todos'], ['PENDIENTE', '📝 Faltan por revisar'], ['MONITOR', '👤 Revisados por monitor'], ['AUTO', '🤖 Automáticos'],
+  ['CURSO', '⏳ En curso'], ['PORDESP', '🕓 Sin despachar'], ['NOREAL', '🚫 No se realizó'], ['SINSONAR', '⚠️ Realizado sin SONAR']];
 const REVF_NOREAL = /^(NO REALIZA|NO SE REALIZA|CANCELADO)/;
 const revFilaV = (row) => _revFilas.get(String(row.sonar_regid || '').trim());
 function revEstadoFila(row) {
   const v = revFilaV(row);
   if (v) {
     if (v.revision === 'PENDIENTE') return 'PENDIENTE';
-    return v.revision === 'AUTO' || v.revision === 'REVISADO' ? 'LISTO' : 'CURSO';
+    if (v.revision === 'REVISADO') return 'MONITOR';
+    // el automático en el que el monitor anotó una novedad del vigilante (👁) también lo revisó un monitor
+    if (v.revision === 'AUTO') return vigNoVio(row) ? 'MONITOR' : 'AUTO';
+    return 'CURSO';
   }
   const est = String(row.estado_despacho || '').trim().toUpperCase();
   if (REVF_NOREAL.test(est)) return 'NOREAL';
@@ -38280,31 +39305,104 @@ function revfBar() {
     bar = Object.assign(document.createElement('div'), { id: 'revf-bar', className: 'revf-bar', hidden: true });
     $('table-wrap').before(bar);
     bar.addEventListener('click', (e) => {
+      if (revLoteClic(e, 'tabla', revLoteRepintarTabla, revLoteRecargarTabla)) return;
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.revf != null) revFiltroElegir(b.dataset.revf, '');
       else if (b.dataset.revfPor != null) revFiltroElegir(revFiltroTabla.estado, revFiltroTabla.por === b.dataset.revfPor ? '' : b.dataset.revfPor);
+      else if (b.dataset.revfDia) revIrADia(b.dataset.revfDia);
     });
   }
   return bar;
+}
+// 📅 Los días anteriores con viajes por revisar (los monitores trabajan con un día de atraso: el 09/12 cerraron 177
+// revisiones, todas de días anteriores, que la barra del día no mostraba). Son 14 conteos livianos con la RLS de
+// despachos_sonar (cada monitor, sus rutas), guardados 5 min para no repetirlos con cada recarga de la tabla.
+const _revfDias = { t: 0, dias: null, cargando: null };
+async function revfDiasCargar() {
+  if (_revfDias.dias && Date.now() - _revfDias.t < 5 * 60000) return _revfDias.dias;
+  if (_revfDias.cargando) return _revfDias.cargando;
+  const hoy = hoyServidor();
+  _revfDias.cargando = Promise.all(Array.from({ length: 14 }, (_, k) => vigDia(hoy, -k)).map(async (f) => {
+    try {
+      const { count, error } = await sb.from('despachos_sonar').select('itl_id', { count: 'exact', head: true }).eq('fecha', f).eq('revision', 'PENDIENTE');
+      return [f, error ? 0 : (count || 0)];
+    } catch (_) { return [f, 0]; }
+  })).then((res) => {
+    _revfDias.dias = Object.fromEntries(res.filter(([, n]) => n > 0)); _revfDias.t = Date.now();
+    return _revfDias.dias;
+  }).finally(() => { _revfDias.cargando = null; });
+  return _revfDias.cargando;
+}
+// Pinta los días en la barra (sin frenar la tabla: llegan un momento después). El día que se está viendo no se repite.
+function revfDiasPintar() {
+  const caja = $('revf-dias'); if (!caja) return;
+  const dia = String(filters.fecha || '').slice(0, 10);
+  const pintar = (dias) => {
+    const c = $('revf-dias'); if (!c) return;
+    const otros = Object.entries(dias || {}).filter(([f]) => f !== dia).sort(([a], [b]) => a.localeCompare(b));
+    c.hidden = !otros.length;
+    c.innerHTML = otros.length ? `<span title="Viajes que quedaron «Por revisar» en otros días de las últimas 2 semanas. Toca un día para abrirlo con solo lo que falta.">📅 Otros días por revisar <b>${pstNum(otros.reduce((a, [, n]) => a + n, 0))}</b>:</span>`
+      + otros.map(([f, n]) => `<button type="button" class="rev-dia" data-revf-dia="${esc(f)}">${esc(f.slice(8, 10) + '/' + f.slice(5, 7))} <b>${pstNum(n)}</b></button>`).join('') : '';
+  };
+  if (_revfDias.dias) pintar(_revfDias.dias);
+  revfDiasCargar().then(pintar).catch(() => {});
+}
+// ☑ Revisar varios en la tabla: al prenderlo se pasa a «Faltan por revisar» (ahí están los que se pueden elegir)
+function revLoteRepintarTabla() {
+  const f = revFiltroTabla;
+  if (_revLote.on && f.estado !== 'PENDIENTE') { f.estado = 'PENDIENTE'; f.por = ''; }
+  revFiltroElegir(f.estado, f.por);
+}
+const revLoteRecargarTabla = () => loadData();
+// Abre ese día en «✅ Revisión de viajes» con solo lo que falta: ahí están TODOS los viajes del día (también los
+// despachados directo en SONAR y los de las tablas de puesto), así que el número del botón es el mismo que se ve.
+function revIrADia(f) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f) || !puedeVerRevision()) return;
+  Object.assign(_rev, { fecha: f, grupo: 'PENDIENTE', ruta: '', por: '', q: '' });
+  _revfDias.t = 0;   // al volver, los días se cuentan otra vez (lo que revise allá ya no falta)
+  openRevViajes();
 }
 // Pinta la barra con los conteos del día (antes de filtrar) y devuelve las filas del estado elegido
 function revFiltrarFilas(rows, activo) {
   const bar = revfBar(), f = revFiltroTabla;
   if (!activo || !_revFilasEstado.ok) { bar.hidden = true; return rows; }
-  const n = { '': rows.length, PENDIENTE: 0, LISTO: 0, CURSO: 0, PORDESP: 0, NOREAL: 0, SINSONAR: 0 }, nPor = {};
+  const n = { '': rows.length, PENDIENTE: 0, MONITOR: 0, AUTO: 0, CURSO: 0, PORDESP: 0, NOREAL: 0, SINSONAR: 0, NOVIO: 0 }, nPor = {};
   for (const r of rows) {
     const e = revEstadoFila(r); n[e]++;
     if (e === 'PENDIENTE') for (const p of revFilaV(r).por || []) nPor[p] = (nPor[p] || 0) + 1;
+    if (vigNoVio(r)) n.NOVIO++;   // también cuentan en «Revisados por monitor»
   }
+  if (f.estado === 'LISTO') f.estado = '';   // el filtro de antes (Listos) se partió en dos
   if (f.estado === 'SINSONAR' && !efIsAdmin()) f.estado = '';
   if (f.estado !== 'PENDIENTE' || !nPor[f.por]) f.por = '';
-  bar.innerHTML = `<span class="revf-bar-t">✅ Revisión:</span>${REVF_ESTADOS.filter(([k]) => (k !== 'SINSONAR' || efIsAdmin()) && (['', 'PENDIENTE', 'LISTO'].includes(k) || n[k] || f.estado === k)).map(([k, t]) =>
-    `<button type="button" class="rev-tab${f.estado === k ? ' on' : ''}" data-revf="${k}">${t} <b>${pstNum(n[k])}</b></button>`).join('')}
+  // Avance: de los viajes que SONAR ya cerró, cuántos están revisados (por un monitor o solos)
+  const hechos = n.MONITOR + n.AUTO, cerrados = hechos + n.PENDIENTE;
+  const pct = cerrados ? Math.floor((100 * hechos) / cerrados) : 100;
+  const TIT = {
+    PENDIENTE: 'Lo que le falta al monitor: viajes que SONAR cerró incompletos, sin cerrar o con algo del vigilante. Se cierran con «📝 Por revisar» → decir qué pasó.\nLlenar el 📋 control NO los cierra.',
+    MONITOR: 'Los que ya revisó un monitor: dijo qué pasó, o anotó una novedad que el vigilante no vio (👁).',
+    AUTO: 'Completos en SONAR y sin novedad del vigilante: se revisaron solos. No hay que llenarlos.' };
+  const vis = !f.estado ? rows : f.estado === 'NOVIO' ? rows.filter(vigNoVio)
+    : rows.filter((r) => revEstadoFila(r) === f.estado && (!f.por || (revFilaV(r).por || []).includes(f.por)));
+  // ☑ Revisar varios: lo que se puede elegir es lo que se ve (con el filtro y el «por qué» elegidos)
+  const lote = _revLote.on && _revLote.ctx === 'tabla';
+  if (lote) revLoteCandidatos(vis.map(revFilaV).filter(Boolean));
+  bar.innerHTML = `<span class="revf-bar-t">✅ Revisión:</span>
+    <span class="revf-av${n.PENDIENTE ? '' : ' revf-av-ok'}" title="${esc(`De ${pstNum(cerrados)} viajes terminados: ${pstNum(n.MONITOR)} revisados por monitor, ${pstNum(n.AUTO)} automáticos y ${pstNum(n.PENDIENTE)} por revisar.`)}"><i style="--p:${pct}%"></i><b>${pct} %</b> ${n.PENDIENTE ? `· faltan <b>${pstNum(n.PENDIENTE)}</b>` : '· al día'}</span>
+    ${REVF_ESTADOS.filter(([k]) => (k !== 'SINSONAR' || efIsAdmin()) && (['', 'PENDIENTE', 'MONITOR', 'AUTO'].includes(k) || n[k] || f.estado === k)).map(([k, t]) =>
+    `<button type="button" class="rev-tab${k === 'PENDIENTE' && n.PENDIENTE ? ' rev-tab-falta' : ''}${f.estado === k ? ' on' : ''}" data-revf="${k}"${TIT[k] ? ` title="${esc(TIT[k])}"` : ''}>${t} <b>${pstNum(n[k])}</b></button>`).join('')}
+    ${n.NOVIO || f.estado === 'NOVIO' ? `<button type="button" class="rev-tab rev-tab-novio${f.estado === 'NOVIO' ? ' on' : ''}" data-revf="NOVIO"
+      title="Verificación del vigilante: viajes que SONAR y el vigilante dieron por buenos, pero el monitor anotó una novedad en Control interno.">👁 El vigilante no la vio <b>${pstNum(n.NOVIO)}</b></button>` : ''}
+    ${n.PENDIENTE && !lote ? `<button type="button" class="rev-tab revl-on" data-lote-on title="Elegir varios «Por revisar» y revisarlos de una vez con la misma respuesta. Cada uno queda a su nombre, con la fecha y la hora.">☑ Revisar varios</button>` : ''}
+    <button type="button" class="rev-tab grv-abrir" data-grv-abrir title="Guía paso a paso: cómo revisar los viajes">📘 Cómo revisar</button>
     ${f.estado === 'PENDIENTE' && n.PENDIENTE ? `<div class="revf-bar-por"><span>Por qué:</span>${Object.entries(REV_POR).filter(([k]) => nPor[k]).map(([k, [ic, t]]) =>
-    `<button type="button" class="rev-dia${f.por === k ? ' on' : ''}" data-revf-por="${k}">${ic} ${esc(t)} <b>${pstNum(nPor[k])}</b></button>`).join('')}</div>` : ''}`;
+    `<button type="button" class="rev-dia${f.por === k ? ' on' : ''}" data-revf-por="${k}">${ic} ${esc(t)} <b>${pstNum(nPor[k])}</b></button>`).join('')}</div>` : ''}
+    ${lote ? `<div class="revf-bar-por revl-barra" id="revl-barra">${revLoteHtml()}</div>` : ''}
+    <div class="revf-bar-por revf-dias" id="revf-dias" hidden></div>`;
   bar.hidden = false;
-  if (!f.estado) return rows;
-  return rows.filter((r) => revEstadoFila(r) === f.estado && (!f.por || (revFilaV(r).por || []).includes(f.por)));
+  revfDiasPintar();
+  grvAutoAbrir();   // 📘 la guía, sola, la primera vez que un monitor ve la revisión en este equipo
+  return vis;
 }
 // Cambiar el filtro vuelve a pintar el día ya cargado, sin consultar otra vez
 function revFiltroElegir(estado, por) {
@@ -38337,6 +39435,680 @@ async function revExcel() {
   } catch (e) { toast('No se pudo generar el Excel: ' + (e.message || e), 'err'); }
   finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
 }
+
+// ---------- 📊 Cumplimiento de revisiones (09/12, LOCAL, solo administración) ----------
+// ¿Los monitores revisan lo que les toca, y a tiempo? Sale de despachos_sonar (la revisión de sql/206), sin tocar la base.
+// · Revisiones cumplidas = revisados por un monitor ÷ los que necesitaban un monitor (revisados + por revisar)
+// · A tiempo = revisado a más tardar el día siguiente al viaje (hora de Colombia); los de ayer que faltan todavía están en plazo
+// · Los viajes van hasta AYER (lo de hoy sigue en curso); el trabajo de cada monitor cuenta hasta hoy
+// Colores validados para daltonismo (guía de gráficos): azul = a tiempo, azul claro = tarde, naranja = falta
+const RCU_C = { tiempo: '#257de0', tarde: '#84b9f3', falta: '#f47230' };
+const RCU_DEC = [['CONFIRMADO', 'Falta del conductor', '#ec4647'], ['JUSTIFICADO', 'Pasó, pero se justifica', '#00b894'],
+  ['FALSA_ALARMA', 'No pasó (SONAR o GPS)', '#6a4ce2']];
+const RCU_DOW = ['do', 'lu', 'ma', 'mi', 'ju', 'vi', 'sá'];
+const RCU_DOW_L = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+const RCU_COLS = 'itl_id,fecha,hora_inicio,ruta,revision,revision_por,auditor_email,auditado_en,decision,motivo,observacion';
+const _rcu = { per: '14', desde: '', hasta: '', ruta: '', tok: 0, d: null, S: null, rutasTodas: false };
+
+async function openRevCumplimiento() {
+  if (!efIsAdmin()) return;
+  currentView = 'revcump';
+  statsPrepararVista();
+  $('pst-fl-perfil').hidden = true; $('pst-fl-sin').hidden = true; $('pst-fl-pqr').hidden = true;
+  $('nav-revcump')?.classList.add('active');
+  buildBottomNav();
+  const tit = $('pst-title'); if (tit) tit.textContent = '📊 Cumplimiento de revisiones';
+  window.scrollTo(0, 0);
+  await rcuCargar();
+}
+const rcuDias = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 864e5);
+const rcuPct = (a, b) => (b ? Math.round((100 * a) / b) : null);
+// El día (en Colombia) en que se hizo la revisión
+function rcuDiaRev(x) { const t = toDate(x.auditado_en); return isNaN(t) ? null : new Date(t.getTime() - 5 * 3600e3).toISOString().slice(0, 10); }
+// Horas entre la salida del viaje y la revisión
+function rcuHoras(x) {
+  if (!x.hora_inicio || !x.auditado_en) return null;
+  const ini = Date.parse(`${x.fecha}T${String(x.hora_inicio).slice(0, 8)}-05:00`), t = toDate(x.auditado_en).getTime();
+  return isNaN(ini) || isNaN(t) ? null : Math.max(0, (t - ini) / 3600e3);
+}
+const rcuHorasTxt = (h) => (h == null ? '—' : h < 24 ? `${Math.max(1, Math.round(h))} h` : `${(h / 24).toFixed(1).replace('.', ',')} días`);
+// Bien / Atención / Bajo: el color va SIEMPRE con su ícono y su palabra
+function rcuEstado(p, bien, aten) {
+  if (p == null) return null;
+  return p >= bien ? ['🟢', 'Bien', '#0aac23'] : p >= aten ? ['🟡', 'Atención', '#fbb315'] : ['🔴', 'Bajo', '#dc3c3d'];
+}
+function rcuRango() {
+  const hoy = hoyServidor(), ayer = vigDia(hoy, -1);
+  let desde, hasta;
+  if (_rcu.per === 'mes') { desde = hoy.slice(0, 8) + '01'; hasta = ayer < desde ? hoy : ayer; }
+  else if (_rcu.per === 'elegir') {
+    desde = _rcu.desde || vigDia(ayer, -13); hasta = _rcu.hasta || ayer;
+    if (hasta > hoy) hasta = hoy;
+    if (desde > hasta) [desde, hasta] = [hasta, desde];
+    if (rcuDias(desde, hasta) > 61) desde = vigDia(hasta, -61);    // máximo 62 días (son ~1.400 viajes por día)
+  } else { const n = Number(_rcu.per) || 14; hasta = ayer; desde = vigDia(ayer, -(n - 1)); }
+  return { desde, hasta, fin: hasta >= ayer ? hoy : hasta, hoy };
+}
+// Trae TODAS las filas: el API corta en 1.000 sin avisar. La primera página trae el total y el resto va de a 4 en paralelo.
+async function rcuLeer(filtrar, vivo) {
+  const q = (conteo) => filtrar(sb.from('despachos_sonar').select(RCU_COLS, conteo ? { count: 'exact' } : {})).order('fecha').order('itl_id');
+  const r0 = await q(true).range(0, 999);
+  if (r0.error) throw r0.error;
+  const m = new Map((r0.data || []).map((x) => [x.itl_id, x]));
+  const total = r0.count == null ? ((r0.data || []).length < 1000 ? 0 : Infinity) : Math.min(Number(r0.count), 150000);
+  for (let k = 1; k * 1000 < total && k < 150; k += 4) {
+    if (!vivo()) return null;
+    const ks = [k, k + 1, k + 2, k + 3].filter((j) => j * 1000 < total && j < 150);
+    const rs = await Promise.all(ks.map((j) => q(false).range(j * 1000, j * 1000 + 999)));
+    let corto = false;
+    for (const r of rs) {
+      if (r.error) throw r.error;
+      const l = r.data || []; l.forEach((x) => m.set(x.itl_id, x));
+      if (l.length < 1000) corto = true;
+    }
+    if (corto) break;
+  }
+  return [...m.values()];
+}
+async function rcuCargar() {
+  const body = $('pst-body'), tok = ++_rcu.tok;
+  const vivo = () => currentView === 'revcump' && _rcu.tok === tok;
+  const R = rcuRango();
+  body.innerHTML = '<div class="loading">Contando las revisiones…</div>';
+  $('pst-sub').textContent = '';
+  const iniCol = (f) => f + 'T05:00:00Z';    // las 00:00 de ese día en Colombia
+  try {
+    const [filas, viejos] = await Promise.all([
+      rcuLeer((q) => q.gte('fecha', R.desde).lte('fecha', R.fin), vivo),
+      // Lo que revisaron en estos días de viajes de ANTES (cuenta como trabajo del monitor)
+      rcuLeer((q) => q.eq('revision', 'REVISADO').gte('fecha', vigDia(R.desde, -60)).lt('fecha', R.desde)
+        .gte('auditado_en', iniCol(R.desde)).lt('auditado_en', iniCol(vigDia(R.fin, 1))), vivo),
+    ]);
+    if (!vivo() || !filas || !viejos) return;
+    const correos = [...new Set([...filas, ...viejos].map((x) => String(x.auditor_email || '').toLowerCase()).filter(Boolean))];
+    let nombres = new Map();
+    if (correos.length) {
+      const { data } = await sb.from('perfiles').select('email,nombre').in('email', correos);
+      nombres = new Map((data || []).map((p) => [String(p.email || '').toLowerCase(), p.nombre]));
+    }
+    if (!vivo()) return;
+    _rcu.d = { R, filas, viejos, nombres };
+    if (_rcu.ruta && !filas.some((x) => x.ruta === _rcu.ruta)) _rcu.ruta = '';
+    rcuPintar();
+  } catch (e) { if (vivo()) body.innerHTML = `<div class="cump-empty">No se pudo consultar: ${esc(e.message || e)}</div>`; }
+}
+function rcuCalcular() {
+  const { R, filas, viejos } = _rcu.d;
+  const enRuta = (x) => !_rcu.ruta || x.ruta === _rcu.ruta;
+  const dias = []; for (let f = R.desde; f <= R.hasta; f = vigDia(f, 1)) dias.push(f);
+  const porDia = new Map(dias.map((f) => [f, { f, auto: 0, tiempo: 0, tarde: 0, falta: 0, sin: 0, hechos: 0 }]));
+  const ayer = vigDia(R.hoy, -1);
+  const S = { R, dias, porDia, auto: 0, rev: 0, falta: 0, sin: 0, tiempo: 0, baseTiempo: 0, horas: [], demora: [0, 0, 0, 0],
+    vig: 0, pend: [], dec: {}, mot: new Map(), rutas: new Map(), mon: new Map(), grupo: 0, hechos: 0 };
+  const rutaDe = (x) => { const k = x.ruta || '—'; let r = S.rutas.get(k); if (!r) S.rutas.set(k, r = { k, tiempo: 0, tarde: 0, falta: 0 }); return r; };
+  const enGrupo = (x) => /\(revisión en grupo de \d+/.test(x.observacion || '');
+  // El trabajo de cada monitor: lo que revisó entre el primer día del periodo y hoy
+  const trabajo = (x, dr, dd) => {
+    if (!dr || dr < R.desde || dr > R.fin) return;
+    const k = String(x.auditor_email || '').toLowerCase() || '—';
+    let m = S.mon.get(k);
+    if (!m) S.mon.set(k, m = { k, n: 0, dias: new Set(), tiempo: 0, horas: [], dec: {}, otro: 0, grupo: 0, ult: '' });
+    m.n++; m.dias.add(dr);
+    if (dd != null && dd <= 1) m.tiempo++;
+    const h = rcuHoras(x); if (h != null) m.horas.push(h);
+    if (x.decision) m.dec[x.decision] = (m.dec[x.decision] || 0) + 1;
+    if (x.motivo === 'OTRO') m.otro++;
+    if (enGrupo(x)) m.grupo++;
+    if (String(x.auditado_en || '') > m.ult) m.ult = String(x.auditado_en);
+    const d = porDia.get(dr); if (d) { d.hechos++; S.hechos++; }
+  };
+  for (const x of filas) {
+    if (!enRuta(x)) continue;
+    const ok = x.revision === 'REVISADO';
+    const dr = ok ? rcuDiaRev(x) : null, dd = dr ? rcuDias(x.fecha, dr) : null;
+    if (ok) trabajo(x, dr, dd);
+    const d = porDia.get(x.fecha); if (!d) continue;     // los viajes de hoy solo cuentan como trabajo del monitor
+    if (x.revision === 'AUTO') { d.auto++; S.auto++; continue; }
+    if (x.revision === 'PENDIENTE') {
+      d.falta++; S.falta++; S.pend.push(x); rutaDe(x).falta++;
+      if ((x.revision_por || []).includes('VIGILANTE')) S.vig++;
+      if (x.fecha < ayer) S.baseTiempo++;                  // se le venció el plazo sin revisar
+      continue;
+    }
+    if (!ok) { d.sin++; S.sin++; continue; }
+    S.rev++; S.baseTiempo++;
+    const aTiempo = dd != null && dd <= 1;
+    if (aTiempo) { d.tiempo++; S.tiempo++; rutaDe(x).tiempo++; } else { d.tarde++; rutaDe(x).tarde++; }
+    if (dd != null) S.demora[dd <= 0 ? 0 : dd === 1 ? 1 : dd <= 3 ? 2 : 3]++;
+    const h = rcuHoras(x); if (h != null) S.horas.push(h);
+    if (x.decision) S.dec[x.decision] = (S.dec[x.decision] || 0) + 1;
+    S.mot.set(x.motivo || '—', (S.mot.get(x.motivo || '—') || 0) + 1);
+    if (enGrupo(x)) S.grupo++;
+  }
+  for (const x of viejos) { if (!enRuta(x)) continue; const dr = rcuDiaRev(x); trabajo(x, dr, dr ? rcuDias(x.fecha, dr) : null); }
+  return S;
+}
+// Anillo: a tiempo / tarde / faltan, con 2 px de separación entre partes
+function rcuAnillo(partes, centro, sub, aria) {
+  const r = 58, C = 2 * Math.PI * r, tot = partes.reduce((a, p) => a + p.v, 0);
+  const vis = partes.filter((p) => p.v > 0);
+  let off = 0, g = `<circle cx="75" cy="75" r="${r}" fill="none" stroke="#efefef" stroke-width="16"/>`;
+  if (tot > 0) vis.forEach((p) => {
+    const L = (C * p.v) / tot, gap = vis.length > 1 ? 2 : 0;
+    g += `<circle cx="75" cy="75" r="${r}" fill="none" stroke="${p.c}" stroke-width="16" stroke-dasharray="${Math.max(0.6, L - gap).toFixed(2)} ${C.toFixed(2)}"`
+      + ` stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 75 75)" data-tip="${esc(`${p.l}: ${pstNum(p.v)} (${rcuPct(p.v, tot)} %)`)}"/>`;
+    off += L;
+  });
+  g += `<text x="75" y="80" text-anchor="middle" class="rcu-ring-v">${centro}</text><text x="75" y="100" text-anchor="middle" class="rcu-ring-s">${esc(sub)}</text>`;
+  return `<svg class="rcu-ring" viewBox="0 0 150 150" role="img" aria-label="${esc(aria)}">${g}</svg>`;
+}
+function rcuBarraAbajo(x, y0, w, h) {
+  const r = Math.min(4, w / 2, h);
+  return `M${x},${y0} V${y0 + h - r} Q${x},${y0 + h} ${x + r},${y0 + h} H${x + w - r} Q${x + w},${y0 + h} ${x + w},${y0 + h - r} V${y0} Z`;
+}
+// Etiquetas del eje de los días: se saltan algunas cuando no caben
+function rcuEjeDias(S, pl, band, yTexto, conDia) {
+  const cada = Math.max(1, Math.ceil(26 / band));
+  return S.dias.map((f, i) => {
+    if (i % cada) return '';
+    const [, mm, dd] = f.split('-'), cx = pl + band * i + band / 2;
+    return `<text x="${cx}" y="${yTexto}" class="ghi-g-ax" text-anchor="middle">${band * cada >= 40 ? `${dd}/${mm}` : Number(dd)}</text>`
+      + (conDia && band >= 20 ? `<text x="${cx}" y="${yTexto + 14}" class="ghi-g-ax rcu-g-dow" text-anchor="middle">${RCU_DOW[new Date(f + 'T12:00:00Z').getUTCDay()]}</text>` : '');
+  }).join('');
+}
+// Día a día: lo que necesitaba un monitor, apilado (a tiempo · tarde · faltan) con el % revisado encima
+function rcuDiaSvg(S, W) {
+  const n = S.dias.length, H = W < 560 ? 220 : 250, pl = 40, pr = 10, pt = 22, pb = 38;
+  const band = (W - pl - pr) / n, bw = Math.max(3, Math.min(34, band * 0.62));
+  const tot = (d) => d.tiempo + d.tarde + d.falta;
+  let max = Math.max(1, ...S.dias.map((f) => tot(S.porDia.get(f))));
+  const paso = ghiPaso(max); max = Math.ceil(max / paso) * paso;
+  const y = (v) => pt + (H - pt - pb) * (1 - v / max);
+  let g = '', hits = '';
+  for (let t = 0; t <= max + 1e-9; t += paso) {
+    g += `<line x1="${pl}" x2="${W - pr}" y1="${y(t)}" y2="${y(t)}" class="ghi-g-grid"/><text x="${pl - 6}" y="${y(t) + 4}" class="ghi-g-ax" text-anchor="end">${pstNum(t)}</text>`;
+  }
+  S.dias.forEach((f, i) => {
+    const d = S.porDia.get(f), cx = pl + band * i + band / 2, x = cx - bw / 2;
+    const segs = [['tiempo', d.tiempo], ['tarde', d.tarde], ['falta', d.falta]].filter(([, v]) => v > 0);
+    let yb = y(0);
+    segs.forEach(([k, v], j) => {
+      const h = Math.max(2, y(0) - y(v));
+      if (j > 0) yb -= 2;
+      const yt = yb - h;
+      g += j === segs.length - 1 ? `<path d="${ghiBarra(x, yt, bw, h)}" fill="${RCU_C[k]}"/>` : `<rect x="${x}" y="${yt}" width="${bw}" height="${h}" fill="${RCU_C[k]}"/>`;
+      yb = yt;
+    });
+    const T = tot(d), p = rcuPct(d.tiempo + d.tarde, T);
+    if (p != null && band >= 30) g += `<text x="${cx}" y="${yb - 6}" class="rcu-g-p${p < 80 ? ' bajo' : ''}" text-anchor="middle">${p}%</text>`;
+    const [, mm, dd] = f.split('-');
+    const tip = `${RCU_DOW_L[new Date(f + 'T12:00:00Z').getUTCDay()]} ${dd}/${mm} · `
+      + (T ? `${pstNum(T)} necesitaban un monitor: ${d.tiempo} a tiempo, ${d.tarde} tarde, ${d.falta} faltan · ${p} % revisado` : 'ninguno necesitó un monitor')
+      + ` · ${pstNum(d.auto)} se revisaron solos${d.sin ? ` · ${d.sin} sin clasificar` : ''}${d.falta ? ' · toca para ir a revisarlos' : ''}`;
+    hits += `<rect x="${pl + band * i}" y="${pt}" width="${band}" height="${H - pt - pb}" class="ghi-g-hit" data-tip="${esc(tip)}"${d.falta ? ` data-rcu-dia="${f}"` : ''}/>`;
+  });
+  g += rcuEjeDias(S, pl, band, H - pb + 15, true);
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Viajes que necesitaban un monitor, por día: a tiempo, tarde y faltan">${g}${hits}</svg>`;
+}
+// ¿Se ponen al día? Cada día: revisiones hechas menos viajes que llegaron por revisar (arriba = baja lo pendiente)
+function rcuNetoSvg(S, W) {
+  const n = S.dias.length, H = W < 560 ? 190 : 210, pl = 40, pr = 10, pt = 12, pb = 24;
+  const lleg = (d) => d.tiempo + d.tarde + d.falta;
+  const net = S.dias.map((f) => { const d = S.porDia.get(f); return d.hechos - lleg(d); });
+  let m = Math.max(1, ...net.map(Math.abs));
+  const paso = ghiPaso(m); m = Math.ceil(m / paso) * paso;
+  const y = (v) => pt + ((H - pt - pb) * (m - v)) / (2 * m);
+  const band = (W - pl - pr) / n, bw = Math.max(3, Math.min(30, band * 0.58));
+  let g = '', hits = '';
+  for (let t = -m; t <= m + 1e-9; t += paso) {
+    g += `<line x1="${pl}" x2="${W - pr}" y1="${y(t)}" y2="${y(t)}" class="${t === 0 ? 'rcu-g-cero' : 'ghi-g-grid'}"/>`
+      + `<text x="${pl - 6}" y="${y(t) + 4}" class="ghi-g-ax" text-anchor="end">${t > 0 ? '+' : t < 0 ? '−' : ''}${pstNum(Math.abs(t))}</text>`;
+  }
+  S.dias.forEach((f, i) => {
+    const d = S.porDia.get(f), v = net[i], x = pl + band * i + band / 2 - bw / 2;
+    if (v > 0) g += `<path d="${ghiBarra(x, y(v), bw, y(0) - y(v))}" fill="${RCU_C.tiempo}"/>`;
+    if (v < 0) g += `<path d="${rcuBarraAbajo(x, y(0), bw, y(v) - y(0))}" fill="${RCU_C.falta}"/>`;
+    const [, mm, dd] = f.split('-');
+    const tip = `${RCU_DOW_L[new Date(f + 'T12:00:00Z').getUTCDay()]} ${dd}/${mm} · llegaron ${pstNum(lleg(d))} por revisar · se revisaron ${pstNum(d.hechos)}`
+      + (v > 0 ? ` · bajó lo pendiente en ${pstNum(v)}` : v < 0 ? ` · se acumularon ${pstNum(-v)}` : ' · quedó igual');
+    hits += `<rect x="${pl + band * i}" y="${pt}" width="${band}" height="${H - pt - pb}" class="ghi-g-hit" data-tip="${esc(tip)}"/>`;
+  });
+  g += rcuEjeDias(S, pl, band, H - pb + 16, false);
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Por día, revisiones hechas menos viajes que llegaron por revisar">${g}${hits}</svg>`;
+}
+// Barra horizontal de una sola serie (fila: etiqueta · barra · número)
+function rcuHb(l, v, max, color, der, extra = '') {
+  return `<div class="rcu-hb"${extra}><span class="rcu-hb-l">${l}</span><span class="rcu-hb-bar"><i style="width:${max ? Math.max(v ? 1.5 : 0, (100 * v) / max) : 0}%;background:${color}"></i></span><b>${der}</b></div>`;
+}
+// Barra 100 % en partes (sin texto adentro: los números van al lado o en la leyenda)
+function rcuStk(partes, tip) {
+  const tot = partes.reduce((a, p) => a + p.v, 0);
+  if (!tot) return '<span class="rcu-stk rcu-stk-0"></span>';
+  return `<span class="rcu-stk"${tip ? ` data-tip="${esc(tip)}"` : ''}>${partes.filter((p) => p.v > 0).map((p) =>
+    `<i style="flex:${p.v} 1 0;background:${p.c}"></i>`).join('')}</span>`;
+}
+function rcuNombre(k) {
+  const n = _rcu.d && _rcu.d.nombres.get(k);
+  return n || (k === '—' ? 'Sin nombre' : k.split('@')[0]);
+}
+function rcuPintar() {
+  if (!_rcu.d || currentView !== 'revcump') return;
+  const body = $('pst-body'), S = rcuCalcular(), R = S.R;
+  _rcu.S = S;
+  $('pst-sub').textContent = `Viajes del ${fechaLegible(R.desde)} al ${fechaLegible(R.hasta)}${_rcu.ruta ? ' · ruta ' + _rcu.ruta : ''}`
+    + ` · «a tiempo» = revisado a más tardar el día siguiente · el trabajo de cada monitor cuenta hasta ${R.fin === R.hoy ? 'hoy' : fechaLegible(R.fin)}`;
+  const necesitan = S.rev + S.falta, cerrados = S.auto + necesitan;
+  const pRev = rcuPct(S.rev, necesitan), pTiempo = rcuPct(S.tiempo, S.baseTiempo), pAuto = rcuPct(S.auto, cerrados);
+  const eRev = rcuEstado(pRev, 95, 80), eTiempo = rcuEstado(pTiempo, 90, 70);
+  const chip = (e) => (e ? `<span class="rcu-est"><span aria-hidden="true">${e[0]}</span>${e[1]}</span>` : '');
+  const medidor = (p, e, meta) => `<div class="rcu-meter" role="img" aria-label="${p == null ? 'sin datos' : p + ' %'}">`
+    + `<i style="width:${p || 0}%;background:${e ? e[2] : '#d6d3d1'}"></i>${meta ? `<b style="left:${meta}%" title="Meta ${meta} %"></b>` : ''}</div>`;
+  const rutas = [...new Set(_rcu.d.filas.map((x) => x.ruta).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+  const pend = S.pend.slice().sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0));
+  const viejo = pend[0];
+  const edadViejo = viejo ? rcuDias(viejo.fecha, R.hoy) : 0;
+  const ePend = !S.falta ? ['🟢', 'Al día', '#0aac23'] : edadViejo <= 1 ? ['🟡', 'En plazo', '#fbb315'] : ['🔴', 'Atrasado', '#dc3c3d'];
+  const W = Math.max(320, Math.min(1180, (body.clientWidth || 900) - 30));
+  // ---- filtros
+  const PER = [['7', '7 días'], ['14', '14 días'], ['30', '30 días'], ['mes', 'Este mes'], ['elegir', '📅 Elegir']];
+  let h = `<div class="rcu-fil"><div class="rcu-per" role="group" aria-label="Periodo">${PER.map(([k, t]) =>
+    `<button type="button" data-rcu-per="${k}" class="${_rcu.per === k ? 'on' : ''}" aria-pressed="${_rcu.per === k}">${t}</button>`).join('')}</div>`
+    + (_rcu.per === 'elegir' ? `<span class="rcu-rango"><input type="date" data-rcu-desde value="${R.desde}" max="${R.hoy}" aria-label="Desde"> a `
+      + `<input type="date" data-rcu-hasta value="${R.hasta}" max="${R.hoy}" aria-label="Hasta"></span>` : '')
+    + `<label class="rcu-ruta">Ruta <select data-rcu-ruta><option value="">Todas</option>${rutas.map((r) =>
+      `<option value="${esc(r)}"${r === _rcu.ruta ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select></label></div>`;
+  // ---- arriba: el anillo de las revisiones cumplidas + 4 indicadores
+  const partes = [{ l: 'A tiempo', v: S.tiempo, c: RCU_C.tiempo }, { l: 'Tarde', v: S.rev - S.tiempo, c: RCU_C.tarde }, { l: 'Faltan', v: S.falta, c: RCU_C.falta }];
+  h += `<section class="rcu-top"><div class="rcu-hero rcu-box">${rcuAnillo(partes, pRev == null ? '—' : pRev + '%', 'revisado',
+    `Revisiones cumplidas: ${pRev == null ? 'sin viajes por revisar' : pRev + ' %'}`)}<div class="rcu-hero-t">
+      <div class="rcu-hero-l">✅ Revisiones cumplidas</div>${chip(eRev)}
+      <div class="rcu-hero-d">${necesitan ? `Los monitores revisaron <b>${pstNum(S.rev)}</b> de los <b>${pstNum(necesitan)}</b> viajes que necesitaban un monitor (incompletos, cancelados, sin cerrar o con novedad del vigilante).`
+        : 'En estos días ningún viaje necesitó un monitor.'}</div>
+      <div class="rcu-ley">${partes.map((p) => `<span><i style="background:${p.c}"></i>${p.l} <b>${pstNum(p.v)}</b></span>`).join('')}</div>
+      <div class="rcu-meta-n">Meta: 95 % o más · 🟡 de 80 a 94 % · 🔴 menos de 80 %</div></div><div class="ghi-tip" hidden></div></div>
+    <div class="rcu-kpis">
+      <div class="rcu-tile"><div class="rcu-tile-l">⏱ A tiempo ${chip(eTiempo)}</div><div class="rcu-tile-v">${pTiempo == null ? '—' : pTiempo + ' %'}</div>
+        ${medidor(pTiempo, eTiempo, 90)}<div class="rcu-tile-d">${pstNum(S.tiempo)} de ${pstNum(S.baseTiempo)} a más tardar el día siguiente${S.horas.length ? ` · la mitad en menos de <b>${rcuHorasTxt(vigMediana(S.horas))}</b>` : ''}</div></div>
+      <div class="rcu-tile"><div class="rcu-tile-l">📝 Faltan por revisar ${chip(ePend)}</div><div class="rcu-tile-v">${pstNum(S.falta)}</div>
+        <div class="rcu-tile-d">${viejo ? `El más viejo es del <b>${fechaLegible(viejo.fecha).slice(0, 5)}</b> (hace ${edadViejo} día${edadViejo === 1 ? '' : 's'})${S.vig ? ` · ${pstNum(S.vig)} con novedad del vigilante` : ''}` : 'Nada pendiente en estos días.'}</div>
+        ${viejo ? `<button type="button" class="btn btn-sm rcu-ir" data-rcu-dia="${viejo.fecha}">Ir a revisar el más viejo →</button>` : ''}</div>
+      <div class="rcu-tile"><div class="rcu-tile-l">🤖 Se revisaron solos</div><div class="rcu-tile-v">${pAuto == null ? '—' : pAuto + ' %'}</div>
+        ${medidor(pAuto, pAuto == null ? null : ['', '', '#a8a29e'], 0)}<div class="rcu-tile-d">${pstNum(S.auto)} viajes completos y sin novedad: no necesitan monitor</div></div>
+      <div class="rcu-tile"><div class="rcu-tile-l">🚌 Viajes cerrados</div><div class="rcu-tile-v">${pstNum(cerrados)}</div>
+        <div class="rcu-tile-d">${pstNum(necesitan)} necesitaron un monitor (${rcuPct(necesitan, cerrados) ?? 0} %)${S.sin ? ` · ${pstNum(S.sin)} sin clasificar` : ''}${S.grupo ? ` · ${pstNum(S.grupo)} se revisaron con ☑ Revisar varios` : ''}</div></div>
+    </div></section>`;
+  // ---- día a día
+  const leyDia = `<div class="rcu-ley"><span><i style="background:${RCU_C.tiempo}"></i>Revisado a tiempo</span><span><i style="background:${RCU_C.tarde}"></i>Revisado tarde</span>`
+    + `<span><i style="background:${RCU_C.falta}"></i>Falta por revisar</span></div>`;
+  h += `<section class="rcu-box"><h4>📅 Día a día: los viajes que necesitaban un monitor</h4>
+    <div class="rcu-nota">Encima de cada barra, el % revisado. Toca un día con faltantes para ir a revisarlos.</div>${leyDia}
+    ${rcuDiaSvg(S, W)}<div class="ghi-tip" hidden></div>
+    <details class="rcu-tabla"><summary>Ver en tabla</summary><div class="rcu-wrap"><table class="pst-tabla"><thead><tr><th>Día</th><th>Necesitaban monitor</th>
+      <th>A tiempo</th><th>Tarde</th><th>Faltan</th><th>% revisado</th><th>Se revisaron solos</th><th>Revisiones hechas ese día</th></tr></thead><tbody>${S.dias.map((f) => {
+        const d = S.porDia.get(f), T = d.tiempo + d.tarde + d.falta;
+        return `<tr><td>${RCU_DOW[new Date(f + 'T12:00:00Z').getUTCDay()]} ${fechaLegible(f).slice(0, 5)}</td><td>${pstNum(T)}</td><td>${pstNum(d.tiempo)}</td><td>${pstNum(d.tarde)}</td>`
+          + `<td>${pstNum(d.falta)}</td><td>${T ? rcuPct(d.tiempo + d.tarde, T) + ' %' : '—'}</td><td>${pstNum(d.auto)}</td><td>${pstNum(d.hechos)}</td></tr>`;
+      }).join('')}</tbody></table></div></details></section>`;
+  // ---- ¿se ponen al día?
+  const llegTot = S.rev + S.falta;
+  h += `<section class="rcu-box"><h4>⚖️ ¿Se ponen al día?</h4>
+    <div class="rcu-nota">Cada día: las revisiones que hicieron menos los viajes que llegaron por revisar. En estos días llegaron <b>${pstNum(llegTot)}</b>
+      y se hicieron <b>${pstNum(S.hechos)}</b> revisiones (también de viajes de días anteriores).</div>
+    <div class="rcu-ley"><span><i style="background:${RCU_C.tiempo}"></i>Revisaron más de lo que llegó: baja lo pendiente</span>
+      <span><i style="background:${RCU_C.falta}"></i>Llegó más de lo que revisaron: se acumula</span></div>
+    ${rcuNetoSvg(S, W)}<div class="ghi-tip" hidden></div></section>`;
+  // ---- por monitor
+  const mons = [...S.mon.values()].sort((a, b) => b.n - a.n);
+  const maxN = Math.max(1, ...mons.map((m) => m.n));
+  h += `<section class="rcu-box"><h4>👤 Por monitor</h4>
+    <div class="rcu-nota">Lo que revisó cada uno entre el ${fechaLegible(R.desde).slice(0, 5)} y ${R.fin === R.hoy ? 'hoy' : 'el ' + fechaLegible(R.fin).slice(0, 5)}, con lo que encontró.
+      «Otro» alto quiere decir que no escogen el motivo y así no se sabe qué pasó.</div>
+    <div class="rcu-ley">${RCU_DEC.map(([, t, c]) => `<span><i style="background:${c}"></i>${t}</span>`).join('')}</div>
+    ${mons.length ? `<div class="rcu-wrap"><table class="rcu-mon"><thead><tr><th>Monitor</th><th>Revisó</th><th class="n">Días</th><th class="n">A tiempo</th>
+      <th class="n">La mitad en</th><th>Qué encontró</th><th class="n">«Otro»</th><th class="n">En grupo</th><th class="n">Última</th></tr></thead><tbody>${mons.map((m) => {
+        const pt = rcuPct(m.tiempo, m.n), e = rcuEstado(pt, 90, 70), po = rcuPct(m.otro, m.n);
+        const dec = RCU_DEC.map(([k, t, c]) => ({ k, l: t, c, v: m.dec[k] || 0 }));
+        return `<tr><td><b>${esc(rcuNombre(m.k))}</b></td>
+          <td><span class="rcu-nbar"><span class="rcu-hb-bar"><i style="width:${(100 * m.n) / maxN}%;background:${RCU_C.tiempo}"></i></span><b>${pstNum(m.n)}</b></span></td>
+          <td class="n">${m.dias.size}</td><td class="n">${e ? `<span aria-hidden="true">${e[0]}</span> ` : ''}${pt == null ? '—' : pt + ' %'}</td>
+          <td class="n">${rcuHorasTxt(vigMediana(m.horas))}</td>
+          <td>${rcuStk(dec, dec.map((p) => `${p.l}: ${p.v}`).join(' · '))}</td>
+          <td class="n">${po == null ? '—' : `${po >= 30 ? '⚠️ ' : ''}${po} %`}</td><td class="n">${m.grupo ? pstNum(m.grupo) : '—'}</td>
+          <td class="n">${m.ult ? esc(fmtFechaHora(m.ult)) : '—'}</td></tr>`;
+      }).join('')}</tbody></table></div>` : '<div class="cump-empty">Nadie revisó viajes en estos días.</div>'}
+    <div class="ghi-tip" hidden></div></section>`;
+  // ---- demora y pendientes por antigüedad
+  const DEM = ['El mismo día', 'Al día siguiente', '2 a 3 días después', 'Más de 3 días después'];
+  const maxDem = Math.max(1, ...S.demora);
+  const EDAD = [['De hoy o de ayer (en plazo)', (e) => e <= 1], ['De 2 a 3 días', (e) => e >= 2 && e <= 3], ['De 4 a 7 días', (e) => e >= 4 && e <= 7], ['De más de 7 días', (e) => e > 7]];
+  const grupos = EDAD.map(([l, f]) => { const xs = pend.filter((x) => f(rcuDias(x.fecha, R.hoy))); return { l, n: xs.length, f: xs.length ? xs[0].fecha : null }; });
+  const maxEd = Math.max(1, ...grupos.map((g2) => g2.n));
+  h += `<div class="rcu-g2"><section class="rcu-box"><h4>⏱ ¿Cuánto se demoran en revisar?</h4>
+      <div class="rcu-nota">Desde el día del viaje hasta el día en que el monitor lo revisó (${pstNum(S.rev)} revisados).</div>
+      ${DEM.map((l, i) => rcuHb(`${i <= 1 ? '✅' : '⏳'} ${l}`, S.demora[i], maxDem, i <= 1 ? RCU_C.tiempo : RCU_C.tarde,
+        `${pstNum(S.demora[i])} <small>${rcuPct(S.demora[i], S.rev) ?? 0} %</small>`)).join('')}
+      ${S.falta ? `<div class="rcu-pie">📝 Y <b>${pstNum(S.falta)}</b> todavía sin revisar.</div>` : ''}</section>
+    <section class="rcu-box"><h4>📝 Lo que falta, por antigüedad</h4>
+      <div class="rcu-nota">Toca una fila para ir al día más viejo de ese grupo.</div>
+      ${grupos.map((g2) => rcuHb(g2.l, g2.n, maxEd, RCU_C.falta, pstNum(g2.n),
+        g2.f ? ` data-rcu-dia="${g2.f}" data-tip="${esc(`${pstNum(g2.n)} viaje(s) · el más viejo del ${fechaLegible(g2.f).slice(0, 5)} · toca para ir a ese día`)}" role="button" tabindex="0"` : '')).join('')}
+      <div class="ghi-tip" hidden></div></section></div>`;
+  // ---- qué encontraron y por ruta
+  const decTot = RCU_DEC.reduce((a, [k]) => a + (S.dec[k] || 0), 0);
+  const mot = [...S.mot.entries()].sort((a, b) => b[1] - a[1]);
+  const maxMot = Math.max(1, ...mot.map(([, n]) => n));
+  const pOtro = rcuPct(S.mot.get('OTRO') || 0, S.rev);
+  const rs = [...S.rutas.values()].map((r) => ({ ...r, T: r.tiempo + r.tarde + r.falta })).filter((r) => r.T > 0)
+    .sort((a, b) => (rcuPct(a.tiempo + a.tarde, a.T) - rcuPct(b.tiempo + b.tarde, b.T)) || (b.falta - a.falta) || (b.T - a.T));
+  const rsVer = _rcu.rutasTodas ? rs : rs.slice(0, 12);
+  h += `<div class="rcu-g2"><section class="rcu-box"><h4>🔎 ¿Qué encontraron?</h4>
+      <div class="rcu-nota">De los ${pstNum(S.rev)} viajes revisados en estos días.</div>
+      ${rcuStk(RCU_DEC.map(([k, t, c]) => ({ l: t, c, v: S.dec[k] || 0 })), RCU_DEC.map(([k, t]) => `${t}: ${S.dec[k] || 0}`).join(' · '))}
+      <div class="rcu-ley rcu-ley-n">${RCU_DEC.map(([k, t, c]) => `<span><i style="background:${c}"></i>${t} <b>${pstNum(S.dec[k] || 0)}</b> <small>${rcuPct(S.dec[k] || 0, decTot) ?? 0} %</small></span>`).join('')}</div>
+      <div class="rcu-sub">Motivos</div>
+      ${mot.slice(0, 8).map(([k, n]) => rcuHb(esc(REV_MOTIVO_TXT[k] || k), n, maxMot, k === 'OTRO' ? '#a8a29e' : '#1757ac',
+        `${pstNum(n)} <small>${rcuPct(n, S.rev)} %</small>`)).join('') || '<div class="cump-empty">Todavía no hay revisiones.</div>'}
+      ${pOtro != null && pOtro >= 25 ? `<div class="rcu-aviso">⚠️ El <b>${pOtro} %</b> dice «Otro»: así no se sabe qué pasó. Conviene pedir a los monitores que escojan el motivo.</div>` : ''}
+      <div class="ghi-tip" hidden></div></section>
+    <section class="rcu-box"><h4>🛣️ Por ruta</h4>
+      <div class="rcu-nota">Primero las que van peor. Toca una ruta para ver solo esa en todo el tablero.</div>
+      ${rsVer.map((r) => `<div class="rcu-hb rcu-clic" data-rcu-ruta-ir="${esc(r.k)}" role="button" tabindex="0"
+          data-tip="${esc(`${r.k} · ${r.T} necesitaban un monitor: ${r.tiempo} a tiempo, ${r.tarde} tarde, ${r.falta} faltan · toca para ver solo esta ruta`)}">
+        <span class="rcu-hb-l">${esc(r.k)}</span>${rcuStk([{ v: r.tiempo, c: RCU_C.tiempo }, { v: r.tarde, c: RCU_C.tarde }, { v: r.falta, c: RCU_C.falta }])}
+        <b>${rcuPct(r.tiempo + r.tarde, r.T)} %${r.falta ? ` <small>· faltan ${r.falta}</small>` : ''}</b></div>`).join('') || '<div class="cump-empty">Ninguna ruta tuvo viajes por revisar.</div>'}
+      ${rs.length > 12 ? `<button type="button" class="btn btn-sm rcu-mas" data-rcu-rutas>${_rcu.rutasTodas ? 'Ver menos' : `Ver todas (${rs.length})`}</button>` : ''}
+      ${_rcu.ruta ? `<button type="button" class="btn btn-sm rcu-mas" data-rcu-ruta-ir="">✕ Ver todas las rutas</button>` : ''}
+      <div class="ghi-tip" hidden></div></section></div>`;
+  body.innerHTML = `<div class="rcu">${h}</div>`;
+  const w = body.querySelector('.rcu');
+  w.addEventListener('mouseover', rcuTip);
+  w.addEventListener('click', rcuClic);
+  w.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role="button"]')) { e.preventDefault(); rcuClic(e); } });
+  w.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.matches('[data-rcu-ruta]')) { _rcu.ruta = t.value; rcuPintar(); }
+    else if (t.matches('[data-rcu-desde], [data-rcu-hasta]')) {
+      _rcu.desde = w.querySelector('[data-rcu-desde]').value; _rcu.hasta = w.querySelector('[data-rcu-hasta]').value;
+      if (_rcu.desde && _rcu.hasta) rcuCargar();
+    }
+  });
+}
+function rcuTip(e) {
+  const w = e.currentTarget, t = e.target.closest('[data-tip]');
+  if (!t) { w.querySelectorAll('.ghi-tip').forEach((x) => { x.hidden = true; }); return; }
+  const caja = t.closest('.rcu-box'), tip = caja && caja.querySelector(':scope > .ghi-tip');
+  if (!tip) return;
+  w.querySelectorAll('.ghi-tip').forEach((x) => { if (x !== tip) x.hidden = true; });
+  tip.textContent = t.dataset.tip; tip.hidden = false;
+  const r = t.getBoundingClientRect(), c = caja.getBoundingClientRect();
+  tip.style.left = Math.max(4, Math.min(c.width - 234, r.left - c.left + r.width / 2 - 115)) + 'px';
+  tip.style.top = Math.max(0, r.top - c.top - 44) + 'px';
+}
+function rcuClic(e) {
+  const b = (s) => e.target.closest(s);
+  let x;
+  if ((x = b('[data-rcu-per]'))) {
+    _rcu.per = x.dataset.rcuPer;
+    if (_rcu.per === 'elegir' && !_rcu.desde && _rcu.S) { _rcu.desde = _rcu.S.R.desde; _rcu.hasta = _rcu.S.R.hasta; }
+    rcuCargar(); return;
+  }
+  if ((x = b('[data-rcu-dia]'))) { revIrADia(x.dataset.rcuDia); return; }
+  if ((x = b('[data-rcu-ruta-ir]'))) { _rcu.ruta = x.dataset.rcuRutaIr; rcuPintar(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (b('[data-rcu-rutas]')) { _rcu.rutasTodas = !_rcu.rutasTodas; rcuPintar(); }
+}
+let _rcuRz = null;
+window.addEventListener('resize', () => {
+  if (currentView !== 'revcump' || !_rcu.d) return;
+  clearTimeout(_rcuRz); _rcuRz = setTimeout(rcuPintar, 200);
+});
+// ⬇️ Excel corto: por día, por monitor, por ruta y lo que falta
+async function rcuExcel() {
+  const S = _rcu.S; if (!S) return;
+  const btn = $('pst-excel'); const prev = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Generando…'; }
+  try {
+    const mons = [...S.mon.values()].sort((a, b) => b.n - a.n);
+    await _xlsxDescargar([
+      { name: 'Por día', aoa: [['Día', 'Necesitaban monitor', 'A tiempo', 'Tarde', 'Faltan', '% revisado', 'Se revisaron solos', 'Revisiones hechas ese día'],
+        ...S.dias.map((f) => { const d = S.porDia.get(f), T = d.tiempo + d.tarde + d.falta;
+          return [fechaLegible(f), T, d.tiempo, d.tarde, d.falta, T ? rcuPct(d.tiempo + d.tarde, T) : '', d.auto, d.hechos]; })] },
+      { name: 'Por monitor', aoa: [['Monitor', 'Revisó', 'Días que revisó', '% a tiempo', 'La mitad en', ...RCU_DEC.map(([, t]) => t), '% «Otro»', 'En grupo', 'Última revisión'],
+        ...mons.map((m) => [rcuNombre(m.k), m.n, m.dias.size, rcuPct(m.tiempo, m.n), rcuHorasTxt(vigMediana(m.horas)), ...RCU_DEC.map(([k]) => m.dec[k] || 0),
+          rcuPct(m.otro, m.n), m.grupo, m.ult ? fmtFechaHora(m.ult) : ''])] },
+      { name: 'Por ruta', aoa: [['Ruta', 'Necesitaban monitor', 'A tiempo', 'Tarde', 'Faltan', '% revisado'],
+        ...[...S.rutas.values()].map((r) => { const T = r.tiempo + r.tarde + r.falta; return [r.k, T, r.tiempo, r.tarde, r.falta, rcuPct(r.tiempo + r.tarde, T)]; })
+          .filter((r) => r[1] > 0).sort((a, b) => a[5] - b[5])] },
+      { name: 'Faltan', aoa: [['Fecha', 'Hora', 'Ruta', 'Viaje (regId)', 'Por qué'],
+        ...S.pend.slice().sort((a, b) => (a.fecha < b.fecha ? -1 : 1)).map((x) => [fechaLegible(x.fecha), String(x.hora_inicio || '').slice(0, 5), x.ruta || '',
+          x.itl_id, (x.revision_por || []).map((p) => (REV_POR[p] || ['', p])[1]).join(', ')])] },
+    ], `cumplimiento_revisiones_${S.R.desde}_a_${S.R.hasta}.xlsx`);
+  } catch (e) { toast('No se pudo generar el Excel: ' + (e.message || e), 'err'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
+}
+
+// ---------- 📘 Cómo revisar los viajes: guía paso a paso para los monitores (09/12, LOCAL) ----------
+// Pedido: «un modal de recorrido de cómo se deben revisar los viajes con todo lo que hicimos, que ellos puedan volver a
+// consultar; es súper importante». Se abre desde el menú (🚌 Despachos), con «📘 Cómo revisar» en la barra de Despachos y en
+// ✅ Revisión de viajes, y SOLA la primera vez que un monitor abre la revisión en cada equipo (localStorage grv-visto).
+// Si se cambia el contenido de forma importante, subir GRV_VER para que se les vuelva a abrir. Prefijo grv- (libre).
+const GRV_VER = '1';
+const _grv = { paso: 0, programado: false };
+const grvVisto = () => { try { return localStorage.getItem('grv-visto') === GRV_VER; } catch (_) { return true; } };
+function grvTira(marcados, total) {
+  return `<span class="grv-tira">${Array.from({ length: total }, (_, i) => (i < marcados
+    ? `<i class="ok">${i + 1}</i>` : `<i class="no">${i + 1}</i>`)).join('')}</span>`;
+}
+// Los pasos. Cada uno: ícono, título y el contenido (con dibujos de ejemplo hechos con la misma cara de la app)
+function grvPasos() {
+  const motivosPor = (d) => REV_MOTIVOS.filter(([, , x]) => x === d).map(([, t]) => `<li>${esc(t)}</li>`).join('');
+  return [
+    { ic: '📘', t: 'Cómo revisar los viajes', html: () => `<div class="grv-hero"><div class="grv-hero-ic" aria-hidden="true">📘</div>
+        <h2 id="grv-tit">Cómo revisar los viajes</h2>
+        <p>Una guía corta, paso a paso, con todo lo que tiene la app para revisar. La puede volver a abrir cuando quiera con el botón
+        <b>«📘 Cómo revisar»</b> (en Despachos y en Revisión de viajes) o desde el menú <b>🚌 Despachos</b>.</p></div>
+      <div class="grv-claves">
+        <div><b>🤖 Los completos se revisan solos</b><span>Si SONAR lo cerró completo y el vigilante no vio nada, sale <b>✅ Listo · automático</b>: no hay que llenar nada.</span></div>
+        <div><b>📝 A usted le tocan los «Por revisar»</b><span>Incompletos, cancelados, los que SONAR no cerró y los que tienen novedad del vigilante. Revisar es <b>decir qué pasó</b>.</span></div>
+        <div><b>✍️ Todo queda a su nombre</b><span>Cada revisión guarda quién la hizo, la fecha y la hora, también cuando revisa varios de una vez.</span></div>
+      </div>
+      <h3 class="grv-h3">Los pasos</h3>
+      <div class="grv-indice">${grvPasos().slice(1, -1).map((p, i) => `<button type="button" data-grv-ir="${i + 1}"><span aria-hidden="true">${p.ic}</span><span><small>Paso ${i + 1}</small><b>${esc(p.t)}</b></span></button>`).join('')}</div>` },
+
+    { ic: '🚦', t: '¿Qué viajes le tocan?', html: () => `<p class="grv-lead">En la columna <b>✅ Revisión</b> de Despachos (y de las tablas de puesto) cada viaje dice en qué va:</p>
+      <div class="grv-estados">
+        <div><span class="grv-celda"><span class="revf-ok">✅ Listo</span><small>automático</small></span><p><b>No hay que hacer nada.</b> Terminó completo y sin novedad: ya cuenta como revisado.</p></div>
+        <div class="grv-ojo"><span class="grv-celda"><span class="chip chip-amber">📝 Por revisar</span><small>Incompleto en SONAR</small></span><p><b>Le toca a usted.</b> Debajo dice por qué:
+          ${Object.values(REV_POR).map(([ic, t]) => `<span class="grv-por">${ic} ${esc(t)}</span>`).join(' ')}</p></div>
+        <div><span class="grv-celda"><span class="revf-ok">✅ Listo</span><small>🟦 Varado o daño mecánico</small></span><p>Ya lo revisó un monitor: dice qué pasó. Al pasar el mouse se ve quién y cuándo.</p></div>
+        <div><span class="grv-celda"><span class="revf-ok">👁 Revisado</span><small>novedad que el vigilante no vio</small></span><p>El vigilante lo dio por bueno, pero un monitor anotó una novedad (paso 7).</p></div>
+        <div><span class="grv-celda"><span class="chip chip-indigo">En curso</span></span><p>Todavía no termina. Se revisa cuando SONAR lo cierre.</p></div>
+      </div>` },
+
+    { ic: '📊', t: 'Cuántos faltan y dónde están', html: () => `<p class="grv-lead">Arriba de la tabla, la barra <b>✅ Revisión</b> dice cómo va el día:</p>
+      <div class="grv-mock grv-barra"><span class="grv-b-t">✅ Revisión:</span><span class="grv-av"><i style="--p:82%"></i><b>82 %</b> · faltan <b>46</b></span>
+        <span class="grv-tab">Todos <b>1.010</b></span><span class="grv-tab grv-falta">📝 Faltan por revisar <b>46</b></span>
+        <span class="grv-tab">👤 Revisados por monitor <b>120</b></span><span class="grv-tab">🤖 Automáticos <b>790</b></span>
+        <span class="grv-tab grv-lote">☑ Revisar varios</span>
+        <div class="grv-dias">📅 Otros días por revisar <b>112</b>: <span>05/12 <b>40</b></span><span>06/12 <b>72</b></span></div></div>
+      <ul class="grv-lista">
+        <li>La barra dice cuánto va revisado y cuántos <b>faltan</b>. Cuando dice <b>«al día»</b>, el día está terminado.</li>
+        <li>Toque <b>«📝 Faltan por revisar»</b> para ver solo los que le tocan. Con <b>«Por qué»</b> los separa: incompletos, vigilante, sin cerrar…</li>
+        <li><b>«📅 Otros días por revisar»</b> muestra los días de las últimas 2 semanas que quedaron con pendientes. Toque un día y se abre con solo lo que falta. <b>Empiece por el más viejo.</b></li>
+        <li>También está la pantalla <b>«✅ Revisión de viajes»</b> en el menú 🚌 Despachos: un día a la vez, con los mismos viajes.</li>
+      </ul>` },
+
+    { ic: '👆', t: 'Toque la fila: ahí está todo el viaje', html: () => `<p class="grv-lead">No hace falta abrir ventanas: al tocar una fila, el viaje se despliega debajo con todo junto.</p>
+      <div class="grv-mock grv-det">
+        <div class="grv-horas"><span><small>Programada</small><b>05:20</b></span>›<span><small>Salida</small><b>05:20</b></span>›<span class="grv-tarde"><small>Despachó</small><b>05:32</b></span>›<span><small>Salida GPS</small><b>05:33</b></span>›<span><small>En SONAR</small><b>05:32 – 06:40</b></span></div>
+        <div class="grv-det-g"><div><h5>🛰️ SONAR</h5>${grvTira(9, 12)}<p>No pasó por: <b>10</b> TERMINAL, <b>11</b> MERCADO, <b>12</b> RETORNO</p></div>
+          <div><h5>📝 Revisión y 🚨 vigilante</h5><p><span class="chip chip-amber">📝 Por revisar</span></p><p>⏸️ Quieto con motor encendido 8 min · punto 5 de 12</p></div></div>
+      </div>
+      <ul class="grv-lista">
+        <li><b>⏱ Horas del viaje</b>: la programada, la salida, cuándo lo despacharon, la salida por GPS (verificada) y lo que dice SONAR. Arriba dice si cumplió.</li>
+        <li><b>🛰️ SONAR</b>: cada cuadrito es un punto de control. <span class="grv-tira grv-tira-1"><i class="ok">✓</i></span> lo marcó,
+          <span class="grv-tira grv-tira-1"><i class="no">✗</i></span> no pasó. Ahí se ve dónde se cortó el viaje.</li>
+        <li><b>🚌 Móvil, conductor y despacho</b>: placa, conductor, despachador y lo que anotaron.</li>
+        <li>Para plegarlo, toque <b>«▴ Ocultar»</b> o la misma fila.</li>
+      </ul>` },
+
+    { ic: '🚨', t: 'Responda lo que vio el vigilante', html: () => `<p class="grv-lead">El vigilante mira el GPS de cada viaje y avisa lo raro. <b>Cada caso se responde</b>; sin eso la revisión no se guarda (la app le dice cuál falta).</p>
+      <div class="grv-tipos">${Object.values(VIG_TIPOS).map(([ic, t]) => `<span>${ic} ${esc(t)}</span>`).join('')}</div>
+      <div class="grv-mock grv-caso"><div>⏸️ <b>Quieto con motor encendido 8 min desde las 05:58 · punto 5 de 12</b></div>
+        <div class="grv-opts"><span>¿Fue cierto?</span>${Object.values(REV_DEC_CASO).map((t) => `<label><input type="radio" disabled> ${esc(t)}</label>`).join('')}</div>
+        <span class="grv-lnk">📍 Ver el mapa y dónde pasó ›</span></div>
+      <ul class="grv-lista">
+        <li><b>Mire el mapa</b> antes de responder: ahí se ve dónde y cuánto tiempo.</li>
+        <li>En un <b>🔀 adelantamiento</b> diga quién incumplió: <b>el de adelante</b> (se demoró) o <b>el de atrás</b> (se adelantó).</li>
+        <li>Si el caso dice <b>«Probable ruido»</b>, no hace falta responderlo.</li>
+      </ul>` },
+
+    { ic: '📝', t: 'Diga qué pasó', html: () => `<p class="grv-lead">En un viaje <b>«📝 Por revisar»</b>, toque <b>«📝 Decir qué pasó»</b> (en el viaje desplegado o en la celda ✅ Revisión):</p>
+      <div class="grv-mock grv-form"><h5>📝 ¿Qué pasó?</h5>
+        <div class="grv-campo"><small>Motivo</small><span class="grv-sel">Varado o daño mecánico ▾</span></div>
+        <div class="grv-opts"><span>¿Es falta del conductor?</span>${Object.entries(REV_DECISION).map(([k, [ic, t]]) =>
+        `<label><input type="radio" disabled${k === 'JUSTIFICADO' ? ' checked' : ''}> ${ic} ${esc(t)}</label>`).join('')}</div>
+        <div class="grv-campo"><small>Nota (obligatoria)</small><span class="grv-nota">Se habló con el despachador: el carro se varó en la glorieta y lo recogió la grúa.</span></div>
+        <div class="grv-pie"><span class="grv-btn2">Guardar revisión</span><span class="grv-btn1">Guardar y seguir ›</span></div></div>
+      <ul class="grv-lista">
+        <li><b>Escoja el motivo.</b> La app propone si es falta del conductor; usted la puede cambiar.</li>
+        <li><b>La nota es obligatoria</b> (mínimo 10 letras): con quién habló y qué verificó en SONAR o con el despacho.</li>
+        <li><b>«Guardar y seguir ›»</b> guarda y abre el siguiente que falta.</li>
+      </ul>
+      <div class="grv-aviso">⚠️ <b>Evite «Otro».</b> Si escoge «Otro», no se sabe qué pasó. Úselo solo cuando ningún motivo sirva, y explíquelo en la nota.</div>
+      <details class="grv-motivos"><summary>Ver los motivos y qué propone cada uno</summary><div>
+        <div><b>🔴 Falta del conductor</b><ul>${motivosPor('CONFIRMADO')}</ul></div>
+        <div><b>🟦 Pasó, pero se justifica</b><ul>${motivosPor('JUSTIFICADO')}</ul></div>
+        <div><b>⚪ No pasó (SONAR o GPS)</b><ul>${motivosPor('FALSA_ALARMA')}</ul></div></div></details>` },
+
+    { ic: '☑️', t: 'Varios con la misma respuesta', html: () => `<p class="grv-lead">Si varios viajes tienen la misma respuesta (por ejemplo, todos con falla del GPS), revíselos de una vez:</p>
+      <ol class="grv-num">
+        <li>En <b>«📝 Faltan por revisar»</b>, toque <b>«☑ Revisar varios»</b>.</li>
+        <li><b>Marque las casillas</b> de los viajes iguales. También puede marcar todos los que se ven.</li>
+        <li>Toque <b>«📝 Revisar N viajes»</b> y escoja motivo, decisión y nota <b>una sola vez</b>.</li>
+        <li>Mire la lista y guarde.</li>
+      </ol>
+      <div class="grv-mock grv-lote-m"><div><input type="checkbox" checked disabled> 05:20 · 130i · móvil 9901 <span class="chip chip-amber">📝 Por revisar</span></div>
+        <div><input type="checkbox" checked disabled> 05:40 · 130i · móvil 9907 <span class="chip chip-amber">📝 Por revisar</span></div>
+        <div class="grv-gris"><input type="checkbox" disabled> 06:00 · 130i · móvil 9912 <span class="chip chip-amber">📝 Por revisar</span> <small>🚨 caso sin responder: uno por uno</small></div>
+        <div class="grv-pie"><span class="grv-btn1">📝 Revisar 2 viajes</span></div></div>
+      <div class="grv-ok">✍️ <b>Cada viaje queda revisado a su nombre, con su fecha y hora</b>, igual que si lo hiciera uno por uno. En la nota se agrega «(revisión en grupo de N viajes)».</div>
+      <p class="grv-p">Los que tienen <b>casos del vigilante sin responder</b> no se pueden marcar: esos se revisan uno por uno (paso 4).</p>` },
+
+    { ic: '📋', t: 'El control del monitor no es la revisión', html: () => `<p class="grv-lead">Abajo del viaje desplegado está el <b>📋 Control del monitor</b>: los indicadores (¿El carro programado realizó el viaje?, ¿Completo?, ¿Pérdida deliberada de tiempo?, ¿Abandono de ruta?) y <b>«Control interno»</b>.</p>
+      <div class="grv-mock grv-pend">📝 <b>Este viaje está «Por revisar»</b>. Llenar este control <b>no lo cierra</b>: falta decir qué pasó. <span class="grv-btn1">📝 Decir qué pasó</span></div>
+      <ul class="grv-lista">
+        <li>En un <b>«📝 Por revisar»</b>, llenar el control <b>NO cierra el viaje</b>: siempre falta <b>«📝 Decir qué pasó»</b> (el botón está ahí mismo).</li>
+        <li>En un <b>«✅ Listo · automático»</b> no hay que llenar nada: ya cuenta como revisado.</li>
+        <li>Si en un automático <b>encontró algo que el vigilante no vio</b>, escríbalo en <b>«Control interno»</b>: queda como <b>«👁 Revisado · novedad que el vigilante no vio»</b>. Así se verifica que el vigilante cumpla su función.</li>
+        <li>No escriba «SIN NOVEDAD» en Control interno: eso no es una novedad.</li>
+      </ul>` },
+
+    { ic: '⏰', t: 'A tiempo y en orden', html: () => `<div class="grv-linea"><span class="grv-l-ok"><b>Día del viaje</b><small>✅ a tiempo</small></span>
+        <span class="grv-l-ok"><b>Día siguiente</b><small>✅ todavía a tiempo</small></span><span class="grv-l-mal"><b>Después</b><small>⏳ tarde</small></span></div>
+      <ul class="grv-lista">
+        <li><b>Revise el mismo día o, a más tardar, al día siguiente.</b> Después de eso la revisión cuenta como tarde.</li>
+        <li><b>El orden:</b> primero los días anteriores que quedaron pendientes (<b>📅 Otros días por revisar</b>), después ayer y luego hoy.</li>
+        <li>Un día está terminado cuando la barra dice <b>«al día»</b>.</li>
+        <li>Administración sigue cuántos se revisan y si a tiempo, por monitor y por ruta.</li>
+      </ul>` },
+
+    { ic: '🖥️', t: 'Para trabajar más cómodo', html: () => `<div class="grv-trucos">
+        <div><b>«« Ocultar el menú»</b><span>Más espacio para la tabla. «☰ Menú» lo vuelve a abrir.</span></div>
+        <div><b>⛶ Pantalla completa</b><span>El botón de la barra roja, arriba.</span></div>
+        <div><b>▦ Columnas</b><span>Escoja qué columnas ver. Ahí mismo, <b>▤ Filas compactas</b>: todo en un renglón.</span></div>
+        <div><b>Los títulos lo acompañan</b><span>Al bajar por la tabla, los títulos de las columnas se quedan arriba.</span></div>
+        <div><b>Guardar y seguir ›</b><span>Al terminar uno, abre el siguiente que falta.</span></div>
+        <div><b>En este equipo</b><span>Lo que escoja (menú, columnas, filas) queda guardado en este computador.</span></div>
+      </div>` },
+
+    { ic: '✅', t: 'Listo', fin: true, html: () => `<div class="grv-hero grv-hero-fin"><div class="grv-hero-ic" aria-hidden="true">✅</div>
+        <h2 id="grv-tit">Así se revisa, en 5 pasos</h2></div>
+      <ol class="grv-num grv-resumen">
+        <li>Abra <b>«📝 Faltan por revisar»</b>. Empiece por el día más viejo de <b>📅 Otros días</b>.</li>
+        <li><b>Toque la fila</b> y mire horas, SONAR y vigilante.</li>
+        <li><b>Responda cada caso del vigilante</b> (mire el mapa).</li>
+        <li><b>«📝 Decir qué pasó»</b>: motivo, decisión y una nota clara. Evite «Otro».</li>
+        <li>Si hay varios iguales, <b>«☑ Revisar varios»</b>.</li>
+      </ol>
+      <p class="grv-p">Esta guía siempre está en el botón <b>«📘 Cómo revisar»</b> y en el menú <b>🚌 Despachos → 📘 Cómo revisar los viajes</b>.</p>
+      <div class="grv-fin-acc"><button type="button" class="btn btn-primary" data-grv-faltan>📝 Ir a los que faltan</button></div>` },
+  ];
+}
+function grvModal() {
+  let m = $('grv-modal');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'grv-modal'; m.className = 'modal grv-modal'; m.hidden = true;
+  m.innerHTML = `<div class="modal-card grv-card" role="dialog" aria-modal="true" aria-labelledby="grv-tit" tabindex="-1">
+    <div class="grv-top"><div class="grv-puntos" role="tablist" aria-label="Pasos de la guía"></div>
+      <button type="button" class="icon-btn" data-x aria-label="Cerrar la guía">✕</button></div>
+    <div class="grv-body"></div>
+    <div class="modal-foot grv-foot"><button type="button" class="btn" data-grv="ant">← Anterior</button>
+      <span class="grv-cuenta"></span><span class="spacer"></span>
+      <button type="button" class="btn btn-primary" data-grv="sig">Siguiente →</button></div></div>`;
+  m.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-grv],[data-grv-ir],[data-grv-faltan]');
+    if (b && b.dataset.grv === 'ant') return grvIr(_grv.paso - 1);
+    if (b && b.dataset.grv === 'sig') return _grv.paso >= grvPasos().length - 1 ? grvCerrar() : grvIr(_grv.paso + 1);
+    if (b && b.dataset.grvIr != null) return grvIr(Number(b.dataset.grvIr));
+    if (b && b.hasAttribute('data-grv-faltan')) return grvIrAFaltan();
+    if (e.target === m || e.target.closest('[data-x]')) grvCerrar();
+  });
+  m.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); grvCerrar(); }
+    else if (e.key === 'ArrowRight' && !e.target.closest('input,textarea,summary')) grvIr(_grv.paso + 1);
+    else if (e.key === 'ArrowLeft' && !e.target.closest('input,textarea,summary')) grvIr(_grv.paso - 1);
+  });
+  document.body.appendChild(m);
+  return m;
+}
+function grvIr(i) {
+  const pasos = grvPasos(), m = grvModal();
+  _grv.paso = Math.max(0, Math.min(pasos.length - 1, i));
+  const p = pasos[_grv.paso];
+  m.querySelector('.grv-puntos').innerHTML = pasos.map((x, k) => `<button type="button" role="tab" class="grv-punto${k === _grv.paso ? ' on' : k < _grv.paso ? ' hecho' : ''}"
+    data-grv-ir="${k}" aria-selected="${k === _grv.paso}" title="${esc(k ? `${k < pasos.length - 1 ? 'Paso ' + k + ': ' : ''}${x.t}` : 'Inicio')}"><span aria-hidden="true">${x.ic}</span></button>`).join('');
+  const body = m.querySelector('.grv-body');
+  body.innerHTML = p.fin || !_grv.paso ? p.html()
+    : `<div class="grv-paso-h"><span class="grv-paso-ic" aria-hidden="true">${p.ic}</span><div><small>Paso ${_grv.paso} de ${pasos.length - 2}</small><h2 id="grv-tit">${esc(p.t)}</h2></div></div>${p.html()}`;
+  body.scrollTop = 0;
+  m.querySelector('.grv-cuenta').textContent = _grv.paso && !p.fin ? `${_grv.paso} de ${pasos.length - 2}` : '';
+  m.querySelector('[data-grv="ant"]').disabled = _grv.paso === 0;
+  m.querySelector('[data-grv="sig"]').textContent = p.fin ? 'Terminar' : _grv.paso === 0 ? 'Empezar →' : 'Siguiente →';
+  const on = m.querySelector('.grv-punto.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function grvAbrir(paso = 0) {
+  const m = grvModal();
+  m.hidden = false;
+  grvIr(paso);
+  m.querySelector('.grv-card').focus();
+}
+function grvCerrar() {
+  const m = $('grv-modal'); if (m) m.hidden = true;
+  try { localStorage.setItem('grv-visto', GRV_VER); } catch (_) { /* sin almacenamiento: se vuelve a abrir */ }
+}
+// «📝 Ir a los que faltan»: en Despachos prende «Faltan por revisar»; si no, abre ✅ Revisión de viajes en «Por revisar»
+function grvIrAFaltan() {
+  grvCerrar();
+  const b = document.querySelector('#revf-bar:not([hidden]) [data-revf="PENDIENTE"]');
+  if (b && !$('table-view').hidden) { if (!b.classList.contains('on')) b.click(); return; }
+  if (!puedeVerRevision()) return;
+  _rev.grupo = 'PENDIENTE';
+  openRevViajes();
+}
+// La primera vez que un MONITOR (de verdad, no «Ver como») abre la revisión en este equipo, la guía se abre sola;
+// si en ese momento hay otra ventana (avisos de obligatoria respuesta, novedades…), espera a la próxima vez.
+function grvAutoAbrir() {
+  if (_grv.programado || PREVIEW || !isAuditor() || grvVisto()) return;
+  _grv.programado = true;
+  setTimeout(() => {
+    _grv.programado = false;
+    if (grvVisto() || [...document.querySelectorAll('.modal')].some((x) => !x.hidden)) return;
+    grvAbrir();
+  }, 1200);
+}
+// Cualquier botón con data-grv-abrir abre la guía (barra de Despachos, Revisión de viajes)
+document.addEventListener('click', (e) => { if (e.target.closest('[data-grv-abrir]')) grvAbrir(); });
 
 // ---------- 📬 Correspondencia: radicados de entrada, salida y comunicados ----------
 // La app de correspondencia (la PWA aparte) trabaja sobre ESTA MISMA base: áreas, perfiles de correspondencia (profiles),

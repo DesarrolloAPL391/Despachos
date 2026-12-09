@@ -10,7 +10,7 @@ export const TOMTOM_KEY = '465FQuidHJ1iGwmTWyGQJOkuXO1JF9MU';
 export const PAGE_SIZE = 50;
 
 // Versión visible del aplicativo (mantener igual al número de caché en sw.js)
-export const APP_VERSION = 'v398';
+export const APP_VERSION = 'v399';
 
 // Etiqueta para opciones de un FK (string = columna, función = formato libre)
 const labelVeh = (r) => `${r.numero ?? ''}${r.placa ? ' · ' + r.placa : ''}`;
@@ -776,15 +776,16 @@ export const TABLES = {
       // ✅ La revisión del viaje (sql/206-208): por revisar / ✅ listo. Va junto al móvil para que el monitor la vea sin
       // desplazar la tabla (al final quedaba tapada por los botones fijos). Administración y monitores (puedeVerRevision).
       { label: '✅ Revisión', revision: true, auditCol: true, m: true, noExport: true },
+      // 🚨 Lo que vio el Vigilante de ruta en ESTE viaje (sql/193), con la sugerencia de si hay que verificarlo.
+      // Solo monitores (sus rutas) y admin. Se arma al cargar la tabla; no es una columna de la base.
+      // Va pegado a la revisión (09/12/2026): antes quedaba de 16.ª y el monitor tenía que correr la tabla para verlo.
+      { label: '🚨 Vigilante', vigilante: true, auditCol: true, m: true, noExport: true },
       { key: 'cambio', label: 'Cambio móvil' },
       { path: 'cond.nombre', label: 'Conductor' },
       { path: 'desp.nombre', label: 'Despachador' },
       { key: 'estado_despacho', label: 'Despacho', badge: true, m: true },
       { key: 'realizo_programado', label: 'Prog. realizó', badge: true },
       { key: 'estado', label: 'Novedad', badge: true },
-      // 🚨 Lo que vio el Vigilante de ruta en ESTE viaje (sql/193), con la sugerencia de si hay que verificarlo.
-      // Solo monitores (sus rutas) y admin. Se arma al cargar la tabla; no es una columna de la base.
-      { label: '🚨 Vigilante', vigilante: true, auditCol: true, m: true, noExport: true },
       { key: 'ubicacion', label: 'Ubicación', maps: true },
       // ----- Control / Auditoría ----- (auditCol: solo las ven el admin y el auditor)
       { key: 'control_interno', label: 'Control interno', auditCol: true },
@@ -845,8 +846,10 @@ export const TABLES = {
       // ----- Control / Auditoría ----- (solo auditor/admin; auditor sí los edita)
       // audit:true → el auditor puede editarlos; auditOnly:true → el despachador no los ve
       { key: 'control_interno', label: 'Control interno', type: 'textarea', section: 'Control / Auditoría', audit: true, auditOnly: true },
-      { key: 'hora_llegada_control', label: 'Hora de llegada a control', type: 'time', section: 'Control / Auditoría', audit: true, auditOnly: true },
-      { key: 'hora_salida_control', label: 'Hora de salida de control', type: 'time', section: 'Control / Auditoría', audit: true, auditOnly: true },
+      // 09/12/2026: el punto de control se OCULTA del formulario (pedido del usuario; en 30 días nadie llenó estas horas).
+      // Las columnas siguen en la base y en la tabla (▦ Columnas); para volver a pedirlas basta quitar formHide.
+      { key: 'hora_llegada_control', label: 'Hora de llegada a control', type: 'time', section: 'Control / Auditoría', audit: true, auditOnly: true, formHide: true },
+      { key: 'hora_salida_control', label: 'Hora de salida de control', type: 'time', section: 'Control / Auditoría', audit: true, auditOnly: true, formHide: true },
     ],
   },
 
