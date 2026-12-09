@@ -16,6 +16,8 @@
     mismo celular (js/colilla-ocr.js) y la confirmación final la da el extracto del banco.
     Una colilla POR CADA consignación (09/12/2026, sql/237): si pagó día por día sube cada una; si consignó todo
     junto, sube esa sola. Si ya envió una del mismo día y el mismo valor, confirma «es otra consignación».
+    Cada día que debe tiene su «Pagar este día» (09/12/2026): dice el valor de ESE día y desde ahí sube la colilla;
+    la cartera igual reparte del más viejo al más nuevo.
   -->
   <style>
     :root {
@@ -82,7 +84,8 @@
     /* Pagar por día o todo */
     .btn-dia { width: 100%; margin: 0 0 10px; padding: 12px; border: 0; border-radius: 12px; background: var(--rojo);
                color: #fff; font-size: 15px; font-weight: 800; cursor: pointer; font-family: inherit; }
-    .liq .sig { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+    /* Cada día con su botón (09/12): el más viejo en rojo; los demás con borde, para no llenar la lista de rojo */
+    .btn-dia.sec { background: #fff; color: var(--rojo2); border: 1.5px solid var(--rojo); padding: 10.5px 12px; }
     #b-pagar-todo { margin-top: 6px; }
     .como { border: 1px solid var(--borde); border-radius: 12px; padding: 2px 12px; margin: 0 0 12px; }
     .como .fila { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 10px 0;
@@ -169,7 +172,8 @@
       <div class="hola"><div class="ini" id="ini"></div><div><b id="nom"></b><span id="desde"></span></div></div>
       <div id="saldo"></div>
       <h3 id="t-debe">Lo que debes</h3>
-      <p class="hint" id="t-orden">Los días se pagan en orden: primero el más viejo, en el bus que sea.</p>
+      <p class="hint" id="t-orden">Cada día tiene su botón para pagarlo y subir la foto de su colilla. Lo que consignes
+        se descuenta primero del día más viejo, en el bus que sea.</p>
       <div id="lista-debe"></div>
       <button class="btn" id="b-pagar-todo" hidden>Pagar todo</button>
       <p class="hint" id="t-pagar">Toca <b>Pagar</b> y te decimos cuánto y cómo consignar. Lo que pagues se descuenta de aquí
@@ -257,6 +261,9 @@
     <div class="cnov-card">
       <h2 id="cnov-t">✨ Novedades en tus consignaciones</h2>
       <p class="sub">Así funciona desde ahora:</p>
+      <div class="cnov-item"><span class="ic">📅</span><div><b>Cada día con su botón</b>
+        En «Lo que debes», toca <b style="display:inline">«Pagar este día»</b> en el día que vas a pagar: te dice cuánto
+        consignar y ahí mismo subes la foto de su colilla.</div></div>
       <div class="cnov-item"><span class="ic">📷</span><div><b>Una colilla por cada consignación</b>
         Si consignaste día por día, sube la foto de cada colilla. Si consignaste todo junto en una sola, sube solo esa.</div></div>
       <div class="cnov-item"><span class="ic">➕</span><div><b>¿Dos consignaciones iguales el mismo día?</b>
@@ -293,7 +300,7 @@
 
     // ---------- ✨ Novedades (v399): sola la primera vez en cada celular; «✨ Qué cambió» la vuelve a abrir ----------
     // Si se cambia el contenido, subir CNOV_VER para que a todos les vuelva a salir.
-    const CNOV_VER = '1';
+    const CNOV_VER = '2';   // '2' (09/12): cada día con su botón
     const cnovVisto = () => { try { return localStorage.getItem('cnov-visto') === CNOV_VER; } catch (_) { return true; } };
     const cnovAbrir = () => { $('cnov').hidden = false; $('cnov-ok').focus(); };
     const cnovCerrar = () => {
@@ -333,15 +340,18 @@
     // lo que reportó el banco (pagos) ni los días ya pagados; la base los sigue mandando y aquí se ignoran.
     // Pagar por día o todo (decisión del usuario 04/12/2026): la app NO cobra; le dice cuánto y cómo consignar en el
     // banco (convenio de recaudo + su cédula como referencia). El banco solo reporta cédula y valor, así que los días se
-    // pagan en orden, del más viejo al más nuevo (como reparte la cartera): «Pagar este día» sale solo en el más viejo.
+    // pagan en orden, del más viejo al más nuevo (como reparte la cartera).
+    // 09/12/2026 («no aparece por día para que monten las fotos»): CADA día lleva su «Pagar este día», que dice cuánto
+    // consignar y desde ahí sube la colilla. El más viejo va en rojo; la cartera sigue descontando del más viejo.
     const CONVENIO = '13302';   // Banco de Bogotá: «REPORTE RECAUDO: 13302 - Autobuses el Poblado Laureles Sa»
-    let DEBEN = [], DEBE = 0, VALOR_DIA = 0, VARIOS = false, PAGO = null;
-    function filaDia(d, despues) {
+    let DEBEN = [], DEBE = 0, VARIOS = false, PAGO = null;
+    // Lo que falta de un día (si ese día manejó dos buses, van juntos)
+    const valorDia = (fecha) => Math.min(DEBE, DEBEN.filter((d) => d.fecha === fecha).reduce((s, d) => s + Number(d.pendiente), 0));
+    function filaDia(d) {
       const pend = Number(d.pendiente), pag = Number(d.pagado);
       const chip = `<span class="chip ${pag > 0 ? 'pend' : 'mal'}">${pag > 0 ? 'Faltan ' : 'Debes '}${plata(pend)}</span>`;
       return `<div class="liq"><div class="f">${esc(fcorta(d.fecha))}</div>
-        <div class="d"><b>${plata(d.dinero)}</b><br>Bus ${esc(d.movil)}${d.ruta ? ' · ' + esc(d.ruta) : ''}
-          ${despues ? '<span class="sig">Se paga después del anterior</span>' : ''}</div>${chip}</div>`;
+        <div class="d"><b>${plata(d.dinero)}</b><br>Bus ${esc(d.movil)}${d.ruta ? ' · ' + esc(d.ruta) : ''}</div>${chip}</div>`;
     }
     function pintarCuenta(c) {
       $('ini').textContent = (NOMBRE.trim()[0] || '?').toUpperCase();
@@ -360,18 +370,17 @@
                <div class="d">Paga solo lo próximo que se te liquide</div></div>`
           : '<div class="saldo aldia"><div class="t">Estás al día</div><div class="v">✅</div><div class="d">No debes nada</div></div>';
       $('t-debe').hidden = !deben.length;
-      // El día más viejo (si ese día manejó dos buses, van juntos) lleva su botón; «Pagar todo» si debe más de un día
-      const delDia = deben.filter((d) => d.fecha === viejo);
+      // Cada día lleva su botón debajo (si ese día manejó dos buses, van juntos); «Pagar todo» si debe más de un día
       DEBEN = deben; DEBE = debe;
-      VALOR_DIA = Math.min(debe, delDia.reduce((s, d) => s + Number(d.pendiente), 0));
       VARIOS = new Set(deben.map((d) => d.fecha)).size > 1;
       let html = '';
       deben.forEach((d, i) => {
-        html += filaDia(d, d.fecha !== viejo);
-        const ultimoDelDia = d.fecha === viejo && (i === deben.length - 1 || deben[i + 1].fecha !== viejo);
+        html += filaDia(d);
+        const ultimoDelDia = i === deben.length - 1 || deben[i + 1].fecha !== d.fecha;
         if (ultimoDelDia && debe > 0) {
-          html += `<button type="button" class="btn-dia" id="b-pagar-dia">${VARIOS
-            ? `Pagar este día (${esc(fcorta(viejo))}): ${plata(VALOR_DIA)}` : `Pagar: ${plata(VALOR_DIA)}`}</button>`;
+          const v = valorDia(d.fecha), esViejo = d.fecha === viejo;
+          html += `<button type="button" class="btn-dia${esViejo ? '' : ' sec'}"${esViejo ? ' id="b-pagar-dia"' : ''}
+            data-dia="${esc(d.fecha)}">${VARIOS ? `Pagar este día (${esc(fcorta(d.fecha))}): ${plata(v)}` : `Pagar: ${plata(v)}`}</button>`;
         }
       });
       $('lista-debe').innerHTML = html;
@@ -390,15 +399,18 @@
     }
 
     // ---------- Paso 5: cuánto y cómo consignar ----------
-    function abrirPago(tipo) {
+    function abrirPago(tipo, fecha) {
       const fechas = [...new Set(DEBEN.map((d) => d.fecha))];
+      const f = fechas.includes(fecha) ? fecha : fechas[0];
       const dia = tipo === 'dia' && fechas.length > 1;
-      const valor = dia ? VALOR_DIA : DEBE;
-      const buses = [...new Set(DEBEN.filter((d) => !dia || d.fecha === fechas[0]).map((d) => d.movil))];
-      $('pg-tit').textContent = dia || fechas.length === 1 ? `Vas a pagar el día ${flarga(fechas[0])}` : 'Vas a pagar todo lo que debes';
-      $('pg-sub').textContent = dia
-        ? `Es el día más viejo que debes. Después te quedan ${fechas.length - 1} día(s) por pagar.`
-        : 'Con este pago quedas al día con lo que se te ha liquidado hasta hoy.';
+      const antes = dia ? fechas.indexOf(f) : 0;   // días más viejos que debe antes de este
+      const valor = dia ? valorDia(f) : DEBE;
+      const buses = [...new Set(DEBEN.filter((d) => !dia || d.fecha === f).map((d) => d.movil))];
+      $('pg-tit').textContent = dia || fechas.length === 1 ? `Vas a pagar el día ${flarga(dia ? f : fechas[0])}` : 'Vas a pagar todo lo que debes';
+      $('pg-sub').textContent = !dia ? 'Con este pago quedas al día con lo que se te ha liquidado hasta hoy.'
+        : !antes ? `Es el día más viejo que debes. Después te quedan ${fechas.length - 1} día(s) por pagar.`
+          : `Antes de este día debes ${antes} día(s) más viejo(s): lo que consignes se descuenta primero del `
+            + `${fcorta(fechas[0])}. Si ya los pagaste, sube también la colilla de cada uno.`;
       $('pg-valor').textContent = plata(valor);
       $('pg-dias').textContent = (dia || fechas.length === 1 ? '' : `${fechas.length} días: del ${fcorta(fechas[0])} al ${fcorta(fechas[fechas.length - 1])} · `)
         + (buses.length > 1 ? 'Buses ' + buses.join(' y ') : 'Bus ' + buses[0]);
@@ -420,7 +432,7 @@
       $('pg-copiado').textContent = ok ? '✓ ' + aviso : 'No se pudo copiar: anótalo.';
       $('pg-copiado').classList.toggle('no', !ok);
     }
-    $('lista-debe').addEventListener('click', (e) => { if (e.target.closest('#b-pagar-dia')) abrirPago('dia'); });
+    $('lista-debe').addEventListener('click', (e) => { const b = e.target.closest('[data-dia]'); if (b) abrirPago('dia', b.dataset.dia); });
     $('b-pagar-todo').addEventListener('click', () => abrirPago('todo'));
     $('b-volver5').addEventListener('click', () => paso(2));
     $('b-copiar-valor').addEventListener('click', () => copiar(String(PAGO.valor), 'Valor copiado: ' + plata(PAGO.valor)));
