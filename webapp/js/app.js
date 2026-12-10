@@ -40495,11 +40495,12 @@ function corrDropzone({ multiple = true, hint = 'PDF, Word o imágenes' } = {}) 
   lista.addEventListener('click', (e) => { const b = e.target.closest('[data-quitar]'); if (b) { files.splice(Number(b.dataset.quitar), 1); pintar(); } });
   return { el, zona, archivos: () => files.slice(), agregar };
 }
-// La ruta en el bucket va sin tildes ni símbolos (el almacenamiento rechaza esos nombres); el nombre real queda en la tabla
+// La ruta en el bucket va sin tildes ni símbolos (el almacenamiento rechaza esos nombres); el nombre real queda en la tabla.
+// Los puntos seguidos («incapacidades..pdf») quedan en uno: corr_radicar rechaza toda ruta con «..» (10/12/2026)
 const corrUuid = () => (window.crypto && crypto.randomUUID && crypto.randomUUID())
   || 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
 async function corrSubirArchivo(radId, file) {
-  const limpio = String(file.name || 'archivo').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '_').slice(-80) || 'archivo';
+  const limpio = String(file.name || 'archivo').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '_').replace(/\.{2,}/g, '.').slice(-80) || 'archivo';
   const ruta = `${radId}/${corrUuid()}-${limpio}`;
   const up = await sb.storage.from('adjuntos').upload(ruta, file, { contentType: file.type || 'application/octet-stream' });
   if (up.error) throw up.error;
