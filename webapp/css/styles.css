@@ -5666,3 +5666,50 @@ body:has(#msj-panel:not([hidden])) #msj-pila { display: none; }
   .grv-estados > div { grid-template-columns: 1fr; gap: 6px; }
   .grv-linea { grid-template-columns: 1fr; }
 }
+
+/* ---------- 🙂 Prueba: ingreso con la cara (12/12, solo administración) ---------- */
+.ros-vista { overflow-y: auto; }
+.ros-chip { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: #fff7ed; color: #9a3412; border: 1px solid #fed7aa; }
+.ros-cuerpo { display: grid; grid-template-columns: minmax(280px, 460px) minmax(280px, 1fr); gap: 18px; align-items: start; padding-bottom: 20px; }
+.ros-cam, .ros-lado { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ros-marco { position: relative; width: 100%; aspect-ratio: 3 / 4; background: #111827; border-radius: 16px; overflow: hidden; }
+.ros-marco video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ros-marco video.espejo { transform: scaleX(-1); }
+.ros-ovalo { position: absolute; left: 50%; top: 47%; width: 62%; height: 70%; transform: translate(-50%, -50%);
+  border: 3px dashed rgba(255,255,255,.85); border-radius: 50%; box-shadow: 0 0 0 999px rgba(0,0,0,.25); pointer-events: none; }
+.ros-sin { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+  padding: 24px; color: #f9fafb; font-size: 14px; background: #111827; }
+.ros-sin[hidden] { display: none; }
+.ros-botones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ros-botones .btn { min-height: 44px; font-weight: 600; }
+.btn.ros-entrar { background: var(--ok); border-color: var(--ok); color: #fff; }
+.btn.ros-entrar:disabled { opacity: .45; }
+.ros-que { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ros-que select { flex: 1; min-width: 160px; min-height: 38px; }
+.ros-msg { padding: 10px 12px; border-radius: 10px; font-size: 14px; font-weight: 600; background: #f1f5f9; color: #334155; }
+.ros-msg.bien { background: #ecfdf5; color: #065f46; }
+.ros-msg.mal { background: #fef2f2; color: #991b1b; }
+.ros-tarjeta { border: 1px solid var(--border); border-left: 6px solid #94a3b8; border-radius: 12px; padding: 12px 14px; background: var(--surface); }
+.ros-tarjeta.bien { border-left-color: var(--ok); }
+.ros-tarjeta.mal { border-left-color: var(--primary); }
+.ros-tit { font-size: 18px; font-weight: 800; }
+.ros-parecido { font-size: 34px; font-weight: 800; line-height: 1.1; margin: 4px 0; }
+.ros-parecido small { font-size: 13px; font-weight: 500; color: var(--muted); }
+.ros-datos { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: #334155; margin-top: 6px; }
+.ros-prob { margin: 8px 0 0; padding-left: 20px; font-size: 13.5px; color: #991b1b; }
+.ros-ref { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
+.ros-ref img { width: 56px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
+.ros-vacio { padding: 14px; text-align: center; color: var(--muted); font-size: 13.5px; background: #f8fafc; border-radius: 10px; }
+.ros-h3 { margin: 6px 0 0; font-size: 15px; }
+.ros-int { width: 100%; border-collapse: collapse; font-size: 12.5px; table-layout: auto; }
+#ros-tabla, #ros-verif { overflow-x: auto; }
+.ros-int th, .ros-int td { padding: 6px 6px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.ros-int th { color: var(--muted); font-weight: 600; }
+.ros-pie { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.ros-ver { margin-top: 4px; }
+@media (max-width: 760px) {
+  .ros-cuerpo { grid-template-columns: 1fr; gap: 12px; }
+  .ros-marco { aspect-ratio: 3 / 4; max-height: 52vh; }
+  .ros-int { min-width: 100%; width: auto; }
+  .ros-parecido { font-size: 28px; }
+}

@@ -925,6 +925,8 @@ function buildSidebar() {
   if (isAdmin()) addNavAction(gAd, '💬', 'Mensajes a personas', openMsjAdmin, 'nav-msj-adm'); // sql/234
   if (currentView === 'mensajes') $('nav-msj-adm')?.classList.add('active');
   if (isAdmin()) addNavAction(gAd, '🔐', 'Auditoría de accesos', openAuditoria, 'nav-auditoria');
+  if (efIsAdmin()) addNavAction(gAd, '🙂', 'Prueba: ingreso con la cara', openRostroPrueba, 'nav-rostro'); // 12/12, función rostro-prueba
+  if (currentView === 'rostro') $('nav-rostro')?.classList.add('active');
   if (isAdmin()) addNavAction(gAd, '⭐', 'Integradas', openIntegradas, 'nav-integradas');
   if (isAdmin()) addNavAction(gAd, '🔄', 'Personal desde la hoja', openSyncPersonal, 'nav-sync-personal');
   const am = $('nav-mapa'); if (am) am.classList.toggle('active', currentView === 'mapa');
@@ -43177,6 +43179,248 @@ async function msjNuevo() {
     finally { ok.disabled = !elegidos.size; ok.textContent = '📨 Enviar'; }
   };
   setTimeout(() => { const t = $('msj-tit'); if (t) t.focus(); }, 0);
+}
+
+// ---------- 🙂 Prueba: ingreso con la cara (12/12, solo administración) ----------
+// La foto va a la función rostro-prueba de Supabase (revisa con es_admin() que sea administración) → Amazon Rekognition
+// en us-east-2. La llave de AWS vive solo en los secretos de esa función y solo puede revisar y comparar caras.
+// Las fotos NO se guardan: la de referencia vive solo en la memoria de esta página (se borra al salir o recargar).
+// Mismo criterio que la prueba local (prueba-facial/): entra con parecido ≥ 95 % y una sola cara.
+// Todavía SIN prueba de vida: por eso se puede marcar «foto en otra pantalla» para medir si una foto pasa.
+const ROS_PRUEBAS = ['normal', 'con gafas', 'poca luz', 'contraluz', 'con gorra', 'de lado', 'lejos',
+  'foto en otra pantalla', 'otra persona (con su permiso)'];
+const ROS_PRECIO = 0.001;  // US$ por imagen
+const _ros = { stream: null, frontal: true, ref: null, intentos: [], cobradas: 0, ocupado: false, timer: null, res: null, verif: null };
+const rosN = (x, d = 1) => (x == null || isNaN(x) ? '—' : Number(x).toLocaleString('es-CO', { maximumFractionDigits: d }));
+const ROS_ERR = {
+  SIN_LLAVES: 'La prueba todavía no tiene la llave de AWS.',
+  AccessDeniedException: 'AWS le negó el permiso a la llave.',
+  UnrecognizedClientException: 'AWS no reconoce la llave.',
+  SIN_CONEXION: 'El servidor de la prueba no pudo conectarse con AWS.',
+  FOTO_INVALIDA: 'La foto no llegó bien; intente de nuevo.',
+  InvalidImageFormatException: 'AWS no pudo leer la foto.',
+  ImageTooLargeException: 'La foto es muy grande.',
+  ProvisionedThroughputExceededException: 'Muchos intentos seguidos: espere unos segundos.',
+  ThrottlingException: 'Muchos intentos seguidos: espere unos segundos.',
+};
+
+function rosVista() {
+  let v = $('rostro-view');
+  if (v) return v;
+  v = document.createElement('div');
+  v.id = 'rostro-view'; v.className = 'malla-view ros-vista'; v.hidden = true;
+  v.innerHTML = `<div class="toolbar"><h2>🙂 Prueba: ingreso con la cara</h2><span class="ros-chip">PRUEBA · solo administración</span></div>
+    <p class="dc-nota">Pruebe solo con <b>su propia cara</b>. Las fotos no se guardan: viajan a Amazon (EE. UU.) para revisarse
+      y compararse, y se olvidan. La de referencia vive solo en esta página: se borra al salir o al recargar.
+      Cada intento cuesta menos de medio centavo de dólar. Esta prueba todavía <b>no</b> revisa que sea una persona viva.</p>
+    <div class="ros-cuerpo">
+      <div class="ros-cam">
+        <div class="ros-marco"><video id="ros-video" autoplay playsinline muted></video><div class="ros-ovalo"></div>
+          <div class="ros-sin" id="ros-sin">Toque «📷 Encender cámara».</div></div>
+        <div class="ros-botones">
+          <button type="button" class="btn" data-ros="camara">📷 Encender cámara</button>
+          <button type="button" class="btn" data-ros="girar" title="Cámara de adelante o de atrás">🔄 Cambiar cámara</button>
+        </div>
+        <div class="ros-botones">
+          <button type="button" class="btn btn-primary" data-ros="registrar">1 · Registrar mi cara</button>
+          <button type="button" class="btn ros-entrar" data-ros="ingresar" disabled>2 · Ingresar con mi cara</button>
+        </div>
+        <label class="ros-que">Qué estoy probando:
+          <select id="ros-prueba">${ROS_PRUEBAS.map((p) => `<option>${esc(p)}</option>`).join('')}</select></label>
+        <div class="ros-msg" id="ros-msg" hidden></div>
+      </div>
+      <div class="ros-lado">
+        <div class="ros-res" id="ros-res"></div>
+        <h3 class="ros-h3">Intentos</h3>
+        <div id="ros-tabla"></div>
+        <div class="ros-pie"><span id="ros-costo"></span><span class="spacer"></span>
+          <button type="button" class="btn" data-ros="olvidar">Olvidar mi cara</button>
+          <button type="button" class="btn" data-ros="verificar" title="Prueba la llave de AWS con el logo (sin fotos de nadie)">🔑 Verificar la llave</button></div>
+        <div id="ros-verif"></div>
+      </div>
+    </div>`;
+  v.addEventListener('click', rosClick);
+  const ancla = $('perfilstats-view');
+  (ancla && ancla.parentElement ? ancla.parentElement : document.body).appendChild(v);
+  return v;
+}
+
+async function openRostroPrueba() {
+  if (!efIsAdmin()) return;
+  closeMenu();
+  if (mapaFlotante) cerrarMapaFlotante();
+  cerrarRecorridoBus();
+  cerrarPanelesFlotantes();
+  if (mapTimer) { clearInterval(mapTimer); mapTimer = null; }
+  if (_rutasTimer) { clearInterval(_rutasTimer); _rutasTimer = null; }
+  $('app').classList.remove('view-map');
+  currentView = 'rostro';
+  ocultarVistas('rostro-view');
+  rosVista().hidden = false;
+  document.querySelectorAll('#sidebar button').forEach((b) => b.classList.remove('active'));
+  $('nav-rostro')?.classList.add('active');
+  window.scrollTo(0, 0);
+  rosPintar();
+  rosCamara();
+}
+
+// La cámara se apaga sola al salir de la página o al pasar a otra app
+async function rosCamara() {
+  rosApagar();
+  const sin = $('ros-sin');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    sin.textContent = 'Este navegador no deja usar la cámara.'; sin.hidden = false; return;
+  }
+  sin.textContent = 'Encendiendo la cámara…'; sin.hidden = false;
+  try {
+    _ros.stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: _ros.frontal ? 'user' : 'environment', width: { ideal: 1280 }, height: { ideal: 960 } } });
+    if (currentView !== 'rostro') { rosApagar(); return; }
+    const vid = $('ros-video');
+    vid.srcObject = _ros.stream;
+    vid.classList.toggle('espejo', _ros.frontal);
+    await vid.play().catch(() => {});
+    sin.hidden = true;
+    _ros.timer = setInterval(() => { if (currentView !== 'rostro' || rosVista().hidden || document.hidden) rosApagar(); }, 1000);
+  } catch (e) {
+    sin.textContent = e && e.name === 'NotAllowedError'
+      ? 'No dio permiso para la cámara. Actívelo en el candado de la barra de direcciones y toque «📷 Encender cámara».'
+      : 'No se pudo encender la cámara.';
+    sin.hidden = false;
+  }
+}
+function rosApagar() {
+  if (_ros.timer) { clearInterval(_ros.timer); _ros.timer = null; }
+  if (_ros.stream) { _ros.stream.getTracks().forEach((t) => t.stop()); _ros.stream = null; }
+  const vid = $('ros-video'); if (vid) vid.srcObject = null;
+  const sin = $('ros-sin'); if (sin) { sin.textContent = 'Cámara apagada. Toque «📷 Encender cámara».'; sin.hidden = false; }
+}
+// Foto del video, máximo 720 px de lado, en JPEG (≈100 KB)
+function rosFoto() {
+  const vid = $('ros-video');
+  if (!_ros.stream || !vid || !vid.videoWidth) return null;
+  const k = Math.min(1, 720 / Math.max(vid.videoWidth, vid.videoHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(vid.videoWidth * k); c.height = Math.round(vid.videoHeight * k);
+  c.getContext('2d').drawImage(vid, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.88).split(',')[1];
+}
+
+async function rosLlamar(cuerpo) {
+  const { data, error } = await sb.functions.invoke('rostro-prueba', { body: cuerpo });
+  if (!error) return data;
+  let det = null;
+  try { det = await error.context.json(); } catch (_e) { /* sin cuerpo */ }
+  const st = error.context && error.context.status;
+  if (st === 403) throw new Error('Solo administración puede usar esta prueba.');
+  if (st === 401) throw new Error('La sesión venció: vuelva a entrar.');
+  if (det && det.tipo) throw new Error(ROS_ERR[det.tipo] || `AWS respondió con un error (${det.tipo}).`);
+  throw new Error('No se pudo hablar con el servidor de la prueba.');
+}
+function rosMsg(txt, tipo) {
+  const m = $('ros-msg'); if (!m) return;
+  m.textContent = txt || ''; m.className = 'ros-msg ' + (tipo || ''); m.hidden = !txt;
+}
+function rosOcupado(si, txt) {
+  _ros.ocupado = si;
+  rosVista().querySelectorAll('[data-ros]').forEach((b) => { b.disabled = si; });
+  if (si) rosMsg('⏳ ' + txt, 'espera');
+  if (!si) rosPintar();
+}
+
+async function rosRegistrar() {
+  const foto = rosFoto();
+  if (!foto) { rosMsg('Primero encienda la cámara.', 'mal'); return; }
+  rosOcupado(true, 'Revisando la foto…');
+  try {
+    const r = await rosLlamar({ accion: 'calidad', imagen: foto });
+    _ros.cobradas += r.cobradas || 0;
+    if (r.ok) { _ros.ref = foto; _ros.intentos = []; }
+    _ros.res = { tipo: 'registro', ok: r.ok, cal: r.calidad, ms: r.ms };
+    rosMsg(r.ok ? '✅ Cara registrada. Ahora toque «2 · Ingresar con mi cara».' : '❌ No se registró: corrija lo que dice abajo.',
+      r.ok ? 'bien' : 'mal');
+  } catch (e) { rosMsg(e.message, 'mal'); }
+  finally { rosOcupado(false); }
+}
+async function rosIngresar() {
+  if (!_ros.ref) { rosMsg('Primero registre su cara (paso 1).', 'mal'); return; }
+  const foto = rosFoto();
+  if (!foto) { rosMsg('Primero encienda la cámara.', 'mal'); return; }
+  rosOcupado(true, 'Comparando con su cara registrada…');
+  try {
+    const r = await rosLlamar({ accion: 'comparar', referencia: _ros.ref, imagen: foto });
+    _ros.cobradas += r.cobradas || 0;
+    const d = (r.calidad && r.calidad.datos) || {};
+    _ros.intentos.unshift({ hora: new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      prueba: $('ros-prueba').value, parecido: r.parecido, entra: r.entra, luz: d.luz, nitidez: d.nitidez, ms: r.ms });
+    _ros.intentos = _ros.intentos.slice(0, 40);
+    _ros.res = { tipo: 'ingreso', ok: r.entra, parecido: r.parecido, umbral: r.umbral, cal: r.calidad, ms: r.ms };
+    rosMsg(`${r.entra ? '✅ Entra' : '❌ No entra'} · ${rosN(r.parecido, 2)} % de parecido`, r.entra ? 'bien' : 'mal');
+  } catch (e) { rosMsg(e.message, 'mal'); }
+  finally { rosOcupado(false); }
+}
+async function rosVerificar() {
+  rosOcupado(true, 'Verificando la llave con AWS (con el logo, sin fotos de nadie)…');
+  try {
+    const blob = await (await fetch('icons/logo.png', { cache: 'no-store' })).blob();
+    const b64 = await new Promise((ok, mal) => {
+      const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.onerror = mal; fr.readAsDataURL(blob);
+    });
+    const r = await rosLlamar({ accion: 'verificar', imagen: b64 });
+    _ros.cobradas += r.cobradas || 0;
+    _ros.verif = r;
+    rosMsg(r.ok ? '🔑 La llave está bien: solo puede revisar y comparar caras.' : '🔑 La llave NO pasó la verificación: mire la tabla.',
+      r.ok ? 'bien' : 'mal');
+  } catch (e) { rosMsg(e.message, 'mal'); }
+  finally { rosOcupado(false); }
+}
+
+function rosPintar() {
+  const v = rosVista();
+  const ing = v.querySelector('[data-ros="ingresar"]'); if (ing && !_ros.ocupado) ing.disabled = !_ros.ref;
+  const res = $('ros-res'), r = _ros.res;
+  if (!r) {
+    res.innerHTML = `<div class="ros-vacio">${_ros.ref ? 'Toque «2 · Ingresar con mi cara».'
+      : 'Paso 1: mire de frente a la cámara, con buena luz, y toque «1 · Registrar mi cara».'}</div>`;
+  } else {
+    const d = (r.cal && r.cal.datos) || {}, prob = (r.cal && r.cal.problemas) || [];
+    const titulo = r.tipo === 'registro' ? (r.ok ? '✅ Cara registrada' : '❌ No se pudo registrar') : (r.ok ? '✅ Entra' : '❌ No entra');
+    res.innerHTML = `<div class="ros-tarjeta ${r.ok ? 'bien' : 'mal'}">
+        <div class="ros-tit">${titulo}</div>
+        ${r.tipo === 'ingreso' ? `<div class="ros-parecido">${rosN(r.parecido, 2)} %<small> de parecido · mínimo ${rosN(r.umbral || 95, 0)} %</small></div>` : ''}
+        <div class="ros-datos">
+          <span>💡 Luz <b>${rosN(d.luz)}</b></span><span>🔍 Nitidez <b>${rosN(d.nitidez)}</b></span>
+          <span>↔️ Giro <b>${rosN(d.giro)}°</b></span><span>📏 Tamaño <b>${rosN(d.tamano)} %</b></span>
+          <span>⏱ <b>${rosN(r.ms, 0)} ms</b></span></div>
+        ${prob.length ? `<ul class="ros-prob">${prob.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+      </div>`;
+  }
+  if (_ros.ref) {
+    res.insertAdjacentHTML('beforeend', `<div class="ros-ref"><img alt="Su cara registrada" src="data:image/jpeg;base64,${_ros.ref}">
+      <span>Su cara registrada (solo en esta página)</span></div>`);
+  }
+  const t = $('ros-tabla');
+  t.innerHTML = _ros.intentos.length ? `<table class="ros-int"><thead><tr><th>Hora</th><th>Qué probé</th><th>Parecido</th><th></th>
+      <th>Luz</th><th>Nitidez</th><th>ms</th></tr></thead><tbody>${_ros.intentos.map((x) => `<tr>
+      <td>${esc(x.hora)}</td><td>${esc(x.prueba)}</td><td><b>${rosN(x.parecido, 2)} %</b></td><td>${x.entra ? '✅' : '❌'}</td>
+      <td>${rosN(x.luz)}</td><td>${rosN(x.nitidez)}</td><td>${rosN(x.ms, 0)}</td></tr>`).join('')}</tbody></table>`
+    : '<div class="ros-vacio">Todavía no hay intentos.</div>';
+  $('ros-costo').textContent = `${_ros.cobradas} ${_ros.cobradas === 1 ? 'imagen' : 'imágenes'} · ≈ US$ ${rosN(_ros.cobradas * ROS_PRECIO, 3)}`;
+  const vf = $('ros-verif'), x = _ros.verif;
+  vf.innerHTML = !x ? '' : `<table class="ros-int ros-ver"><thead><tr><th>Qué se probó</th><th>Debe</th><th>AWS</th><th></th></tr></thead>
+    <tbody>${(x.pruebas || []).map((p) => `<tr><td>${esc(p.texto)}</td><td>${p.debe ? 'dejarla' : 'negarla'}</td>
+      <td>${p.permitido === true ? 'la dejó' : p.permitido === false ? 'la negó' : esc(p.tipo || '?')}</td><td>${p.bien ? '✅' : '❌'}</td></tr>`).join('')}</tbody></table>`;
+}
+function rosClick(e) {
+  const b = e.target.closest('[data-ros]');
+  if (!b || b.disabled || _ros.ocupado) return;
+  const a = b.dataset.ros;
+  if (a === 'camara') rosCamara();
+  else if (a === 'girar') { _ros.frontal = !_ros.frontal; rosCamara(); }
+  else if (a === 'registrar') rosRegistrar();
+  else if (a === 'ingresar') rosIngresar();
+  else if (a === 'verificar') rosVerificar();
+  else if (a === 'olvidar') { _ros.ref = null; _ros.intentos = []; _ros.res = null; rosMsg('Se borró su cara de esta página.', 'bien'); rosPintar(); }
 }
 
 init();
