@@ -43186,10 +43186,17 @@ async function msjNuevo() {
 // en us-east-2. La llave de AWS vive solo en los secretos de esa función y solo puede revisar y comparar caras.
 // Las fotos NO se guardan: la de referencia vive solo en la memoria de esta página (se borra al salir o recargar).
 // Mismo criterio que la prueba local (prueba-facial/): entra con parecido ≥ 95 % y una sola cara.
-// Todavía SIN prueba de vida: por eso se puede marcar «foto en otra pantalla» para medir si una foto pasa.
+// «2 · Ingresar sin prueba de vida» solo compara (una foto de la persona registrada puede pasar).
+// «3 · Ingresar con prueba de vida» (12/12, Nivel 1): la función da 3 giros al azar en una ficha firmada que vence al
+// minuto; la página toma una foto en cada giro y otra de frente, y la función compara las 4 con la cara registrada y
+// revisa que la cabeza haya girado a lados opuestos. Una foto no puede girar y un video grabado no sabe el orden.
 const ROS_PRUEBAS = ['normal', 'con gafas', 'poca luz', 'contraluz', 'con gorra', 'de lado', 'lejos',
-  'foto en otra pantalla', 'otra persona (con su permiso)'];
-const ROS_PRECIO = 0.001;  // US$ por imagen
+  'foto mía en otra pantalla', 'foto mía en otra pantalla, girándola', 'video mío en otra pantalla',
+  'foto impresa', 'otra persona (con su permiso)'];
+const ROS_PRECIO = 0.001;  // US$ por imagen (Amazon, Ohio, primer millón de imágenes del mes)
+const ROS_IMG = { registro: 1, sin: 2, vida: 4 };   // imágenes que cobra Amazon por cada cosa
+const ROS_LIVENESS = 0.016; // ≈ US$ de la prueba de vida de Amazon (Face Liveness, no existe en Ohio) + 1 comparación
+const ROS_PASO = { izquierda: 'Gire la cabeza a SU izquierda', derecha: 'Gire la cabeza a SU derecha', frente: 'Mire de frente' };
 const _ros = { stream: null, frontal: true, ref: null, intentos: [], cobradas: 0, ocupado: false, timer: null, res: null, verif: null };
 const rosN = (x, d = 1) => (x == null || isNaN(x) ? '—' : Number(x).toLocaleString('es-CO', { maximumFractionDigits: d }));
 const ROS_ERR = {
@@ -43202,6 +43209,8 @@ const ROS_ERR = {
   ImageTooLargeException: 'La foto es muy grande.',
   ProvisionedThroughputExceededException: 'Muchos intentos seguidos: espere unos segundos.',
   ThrottlingException: 'Muchos intentos seguidos: espere unos segundos.',
+  RETO_VENCIDO: 'La prueba de vida tardó más de un minuto: intente de nuevo.',
+  RETO_INVALIDO: 'La prueba de vida no es válida: intente de nuevo.',
 };
 
 function rosVista() {
@@ -43212,10 +43221,16 @@ function rosVista() {
   v.innerHTML = `<div class="toolbar"><h2>🙂 Prueba: ingreso con la cara</h2><span class="ros-chip">PRUEBA · solo administración</span></div>
     <p class="dc-nota">Pruebe solo con <b>su propia cara</b>. Las fotos no se guardan: viajan a Amazon (EE. UU.) para revisarse
       y compararse, y se olvidan. La de referencia vive solo en esta página: se borra al salir o al recargar.
-      Cada intento cuesta menos de medio centavo de dólar. Esta prueba todavía <b>no</b> revisa que sea una persona viva.</p>
+      Cada intento cuesta menos de medio centavo de dólar (vea 💲 Costos).</p>
+    <p class="dc-nota"><b>2 · Sin prueba de vida</b> solo compara la cara: una foto de la persona registrada podría pasar.
+      <b>3 · Con prueba de vida</b> pide 3 giros de cabeza en un orden al azar y toma una foto en cada uno: una foto no
+      puede girar y un video grabado no sabe el orden. Pruebe las dos con «foto mía en otra pantalla».</p>
     <div class="ros-cuerpo">
       <div class="ros-cam">
         <div class="ros-marco"><video id="ros-video" autoplay playsinline muted></video><div class="ros-ovalo"></div>
+          <div class="ros-reto" id="ros-reto" hidden><div class="ros-reto-n" id="ros-reto-n"></div>
+            <div class="ros-reto-f" id="ros-reto-f"></div><div class="ros-reto-t" id="ros-reto-t"></div>
+            <div class="ros-reto-barra"><i id="ros-reto-b"></i></div></div>
           <div class="ros-sin" id="ros-sin">Toque «📷 Encender cámara».</div></div>
         <div class="ros-botones">
           <button type="button" class="btn" data-ros="camara">📷 Encender cámara</button>
@@ -43223,7 +43238,8 @@ function rosVista() {
         </div>
         <div class="ros-botones">
           <button type="button" class="btn btn-primary" data-ros="registrar">1 · Registrar mi cara</button>
-          <button type="button" class="btn ros-entrar" data-ros="ingresar" disabled>2 · Ingresar con mi cara</button>
+          <button type="button" class="btn" data-ros="ingresar" disabled>2 · Ingresar sin prueba de vida</button>
+          <button type="button" class="btn ros-entrar ros-ancho" data-ros="vida" disabled>3 · Ingresar con prueba de vida</button>
         </div>
         <label class="ros-que">Qué estoy probando:
           <select id="ros-prueba">${ROS_PRUEBAS.map((p) => `<option>${esc(p)}</option>`).join('')}</select></label>
@@ -43237,9 +43253,28 @@ function rosVista() {
           <button type="button" class="btn" data-ros="olvidar">Olvidar mi cara</button>
           <button type="button" class="btn" data-ros="verificar" title="Prueba la llave de AWS con el logo (sin fotos de nadie)">🔑 Verificar la llave</button></div>
         <div id="ros-verif"></div>
+        <h3 class="ros-h3">💲 Costos</h3>
+        <div class="ros-scroll"><table class="ros-int ros-tarifa"><thead><tr><th>Qué</th><th>Imágenes</th><th>US$ cada vez</th></tr></thead><tbody>
+          <tr><td>Registrar una cara</td><td>${ROS_IMG.registro}</td><td>${rosN(ROS_IMG.registro * ROS_PRECIO, 3)}</td></tr>
+          <tr><td>Ingresar sin prueba de vida</td><td>${ROS_IMG.sin}</td><td>${rosN(ROS_IMG.sin * ROS_PRECIO, 3)}</td></tr>
+          <tr><td><b>Ingresar con prueba de vida (esta)</b></td><td>${ROS_IMG.vida}</td><td><b>${rosN(ROS_IMG.vida * ROS_PRECIO, 3)}</b></td></tr>
+          <tr><td>Prueba de vida de Amazon *</td><td>—</td><td>≈ ${rosN(ROS_LIVENESS, 3)}</td></tr>
+        </tbody></table></div>
+        <div class="ros-calc">
+          <label>Personas<input type="number" min="1" step="1" id="ros-c-per" value="20"></label>
+          <label>Ingresos al día por persona<input type="number" min="1" step="1" id="ros-c-ing" value="2"></label>
+          <label>Días al mes<input type="number" min="1" max="31" step="1" id="ros-c-dias" value="26"></label>
+          <label>Pesos por dólar<input type="number" min="1" step="1" id="ros-c-trm" value="4000"></label>
+        </div>
+        <div id="ros-c-res"></div>
+        <p class="dc-nota">Precio de Amazon en Ohio: US$ 0,001 por imagen, hasta un millón de imágenes al mes. Amazon cobra
+          también los intentos que no entran: si 1 de cada 5 falla, súmele un 20 %. Cambie el dólar al del día.
+          * La prueba de vida de Amazon (con luces en la pantalla) es la más segura, pero no existe en Ohio, la única región
+          que deja usar su cuenta; el precio es aproximado.</p>
       </div>
     </div>`;
   v.addEventListener('click', rosClick);
+  v.addEventListener('input', (e) => { if (e.target.id && e.target.id.startsWith('ros-c-')) rosCostos(); });
   const ancla = $('perfilstats-view');
   (ancla && ancla.parentElement ? ancla.parentElement : document.body).appendChild(v);
   return v;
@@ -43337,7 +43372,7 @@ async function rosRegistrar() {
     _ros.cobradas += r.cobradas || 0;
     if (r.ok) { _ros.ref = foto; _ros.intentos = []; }
     _ros.res = { tipo: 'registro', ok: r.ok, cal: r.calidad, ms: r.ms };
-    rosMsg(r.ok ? '✅ Cara registrada. Ahora toque «2 · Ingresar con mi cara».' : '❌ No se registró: corrija lo que dice abajo.',
+    rosMsg(r.ok ? '✅ Cara registrada. Ahora toque «3 · Ingresar con prueba de vida» (o «2» para comparar sin ella).' : '❌ No se registró: corrija lo que dice abajo.',
       r.ok ? 'bien' : 'mal');
   } catch (e) { rosMsg(e.message, 'mal'); }
   finally { rosOcupado(false); }
@@ -43351,13 +43386,70 @@ async function rosIngresar() {
     const r = await rosLlamar({ accion: 'comparar', referencia: _ros.ref, imagen: foto });
     _ros.cobradas += r.cobradas || 0;
     const d = (r.calidad && r.calidad.datos) || {};
-    _ros.intentos.unshift({ hora: new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      prueba: $('ros-prueba').value, parecido: r.parecido, entra: r.entra, luz: d.luz, nitidez: d.nitidez, ms: r.ms });
+    _ros.intentos.unshift({ hora: rosHora(), modo: 'sin', prueba: $('ros-prueba').value, parecido: r.parecido, entra: r.entra,
+      motivo: r.entra ? '' : (r.parecido < (r.umbral || 95) ? 'No se parece lo suficiente.' : 'Se vio más de una cara.'),
+      luz: d.luz, nitidez: d.nitidez, ms: r.ms });
     _ros.intentos = _ros.intentos.slice(0, 40);
     _ros.res = { tipo: 'ingreso', ok: r.entra, parecido: r.parecido, umbral: r.umbral, cal: r.calidad, ms: r.ms };
-    rosMsg(`${r.entra ? '✅ Entra' : '❌ No entra'} · ${rosN(r.parecido, 2)} % de parecido`, r.entra ? 'bien' : 'mal');
+    rosMsg(`${r.entra ? '✅ Entra' : '❌ No entra'} · ${rosN(r.parecido, 2)} % de parecido · sin prueba de vida`, r.entra ? 'bien' : 'mal');
   } catch (e) { rosMsg(e.message, 'mal'); }
   finally { rosOcupado(false); }
+}
+const rosHora = () => new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const rosCamaraLista = () => !!(_ros.stream && $('ros-video') && $('ros-video').videoWidth);
+
+// Prueba de vida: la función escoge los giros; la página solo los muestra y toma una foto al final de cada uno.
+// Con la cámara de adelante la imagen sale como espejo: «su izquierda» queda a la izquierda de la pantalla.
+function rosRetoPintar(pasos, i) {
+  const p = pasos[i];
+  $('ros-reto').hidden = false;
+  $('ros-reto-n').textContent = `Paso ${i + 1} de ${pasos.length}`;
+  $('ros-reto-f').textContent = p === 'frente' ? '🙂' : ((p === 'izquierda') === _ros.frontal ? '⬅️' : '➡️');
+  $('ros-reto-t').textContent = ROS_PASO[p] || p;
+}
+function rosEsperar(ms) {
+  const b = $('ros-reto-b');
+  if (b) {
+    b.style.transition = 'none'; b.style.width = '0%';
+    void b.offsetWidth;   // reinicia la barra
+    b.style.transition = `width ${ms}ms linear`; b.style.width = '100%';
+  }
+  return new Promise((ok) => setTimeout(ok, ms));
+}
+async function rosVida() {
+  if (!_ros.ref) { rosMsg('Primero registre su cara (paso 1).', 'mal'); return; }
+  if (!rosCamaraLista()) { rosMsg('Primero encienda la cámara.', 'mal'); return; }
+  const prueba = $('ros-prueba').value;
+  rosOcupado(true, 'Preparando la prueba de vida…');
+  try {
+    const reto = await rosLlamar({ accion: 'reto' });
+    const pasos = Array.isArray(reto.pasos) ? reto.pasos : [];
+    if (!reto.ficha || pasos.length !== 4) throw new Error('La prueba de vida no es válida: intente de nuevo.');
+    rosMsg('🙂 Siga las instrucciones que salen sobre la cámara.', 'espera');
+    const fotos = [];
+    for (let i = 0; i < pasos.length; i++) {
+      rosRetoPintar(pasos, i);
+      await rosEsperar(i === pasos.length - 1 ? 1800 : 2200);
+      const f = currentView === 'rostro' && rosCamaraLista() ? rosFoto() : null;
+      if (!f) throw new Error('Se interrumpió la prueba de vida: la cámara se apagó.');
+      fotos.push(f);
+      const m = $('ros-video').parentElement;
+      m.classList.add('ros-flash'); setTimeout(() => m.classList.remove('ros-flash'), 160);
+    }
+    $('ros-reto').hidden = true;
+    rosMsg('⏳ Revisando los giros y comparando con su cara…', 'espera');
+    const r = await rosLlamar({ accion: 'vida', ficha: reto.ficha, referencia: _ros.ref, imagenes: fotos });
+    _ros.cobradas += r.cobradas || 0;
+    const fin = (r.pasos || [])[(r.pasos || []).length - 1] || {};
+    _ros.intentos.unshift({ hora: rosHora(), modo: 'vida', prueba, parecido: r.parecido, entra: r.entra, motivo: r.motivo || '',
+      luz: fin.luz, nitidez: fin.nitidez, ms: r.ms });
+    _ros.intentos = _ros.intentos.slice(0, 40);
+    _ros.res = { tipo: 'vida', ok: r.entra, parecido: r.parecido, umbral: r.umbral, motivo: r.motivo, pasos: r.pasos || [],
+      cobradas: r.cobradas, ms: r.ms, cal: { datos: { luz: fin.luz, nitidez: fin.nitidez, giro: fin.giro, tamano: fin.tamano } } };
+    rosMsg(r.entra ? `✅ Entra · pasó la prueba de vida · ${rosN(r.parecido, 2)} % de parecido` : `❌ No entra · ${r.motivo || ''}`,
+      r.entra ? 'bien' : 'mal');
+  } catch (e) { rosMsg(e.message, 'mal'); }
+  finally { $('ros-reto').hidden = true; rosOcupado(false); }
 }
 async function rosVerificar() {
   rosOcupado(true, 'Verificando la llave con AWS (con el logo, sin fotos de nadie)…');
@@ -43377,20 +43469,31 @@ async function rosVerificar() {
 
 function rosPintar() {
   const v = rosVista();
-  const ing = v.querySelector('[data-ros="ingresar"]'); if (ing && !_ros.ocupado) ing.disabled = !_ros.ref;
+  if (!_ros.ocupado) v.querySelectorAll('[data-ros="ingresar"], [data-ros="vida"]').forEach((b) => { b.disabled = !_ros.ref; });
   const res = $('ros-res'), r = _ros.res;
   if (!r) {
-    res.innerHTML = `<div class="ros-vacio">${_ros.ref ? 'Toque «2 · Ingresar con mi cara».'
+    res.innerHTML = `<div class="ros-vacio">${_ros.ref ? 'Toque «3 · Ingresar con prueba de vida» (o «2» para comparar sin ella).'
       : 'Paso 1: mire de frente a la cámara, con buena luz, y toque «1 · Registrar mi cara».'}</div>`;
   } else {
     const d = (r.cal && r.cal.datos) || {}, prob = (r.cal && r.cal.problemas) || [];
-    const titulo = r.tipo === 'registro' ? (r.ok ? '✅ Cara registrada' : '❌ No se pudo registrar') : (r.ok ? '✅ Entra' : '❌ No entra');
+    const titulo = r.tipo === 'registro' ? (r.ok ? '✅ Cara registrada' : '❌ No se pudo registrar')
+      : r.tipo === 'vida' ? (r.ok ? '✅ Entra · pasó la prueba de vida' : '❌ No entra · prueba de vida')
+        : (r.ok ? '✅ Entra · sin prueba de vida' : '❌ No entra · sin prueba de vida');
+    const pasos = r.tipo === 'vida' && r.pasos && r.pasos.length ? `<div class="ros-scroll"><table class="ros-int ros-pasos">
+        <thead><tr><th>#</th><th>Se pidió</th><th>Giro</th><th>Parecido</th><th></th></tr></thead><tbody>${r.pasos.map((p, i) => `<tr>
+          <td>${i + 1}</td><td>${esc(p.texto || p.pedido)}</td><td>${p.caras ? `${rosN(p.giro)}°` : '—'}</td>
+          <td>${p.caras ? `${rosN(p.parecido, 2)} %` : '—'}</td><td>${p.bien ? '✅' : '❌'}</td></tr>
+          ${p.bien ? '' : `<tr class="ros-porque"><td></td><td colspan="4">${esc((p.problemas || []).join(' '))}</td></tr>`}`).join('')}
+        </tbody></table></div>` : '';
     res.innerHTML = `<div class="ros-tarjeta ${r.ok ? 'bien' : 'mal'}">
         <div class="ros-tit">${titulo}</div>
-        ${r.tipo === 'ingreso' ? `<div class="ros-parecido">${rosN(r.parecido, 2)} %<small> de parecido · mínimo ${rosN(r.umbral || 95, 0)} %</small></div>` : ''}
+        ${r.tipo !== 'registro' ? `<div class="ros-parecido">${rosN(r.parecido, 2)} %<small> de parecido · mínimo ${rosN(r.umbral || 95, 0)} %</small></div>` : ''}
+        ${r.tipo === 'vida' && !r.ok && r.motivo ? `<div class="ros-motivo">${esc(r.motivo)}</div>` : ''}
+        ${pasos}
         <div class="ros-datos">
           <span>💡 Luz <b>${rosN(d.luz)}</b></span><span>🔍 Nitidez <b>${rosN(d.nitidez)}</b></span>
-          <span>↔️ Giro <b>${rosN(d.giro)}°</b></span><span>📏 Tamaño <b>${rosN(d.tamano)} %</b></span>
+          ${r.tipo === 'vida' ? `<span>🧾 <b>${rosN(r.cobradas, 0)}</b> imágenes</span>`
+            : `<span>↔️ Giro <b>${rosN(d.giro)}°</b></span><span>📏 Tamaño <b>${rosN(d.tamano)} %</b></span>`}
           <span>⏱ <b>${rosN(r.ms, 0)} ms</b></span></div>
         ${prob.length ? `<ul class="ros-prob">${prob.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
       </div>`;
@@ -43400,16 +43503,33 @@ function rosPintar() {
       <span>Su cara registrada (solo en esta página)</span></div>`);
   }
   const t = $('ros-tabla');
-  t.innerHTML = _ros.intentos.length ? `<table class="ros-int"><thead><tr><th>Hora</th><th>Qué probé</th><th>Parecido</th><th></th>
-      <th>Luz</th><th>Nitidez</th><th>ms</th></tr></thead><tbody>${_ros.intentos.map((x) => `<tr>
-      <td>${esc(x.hora)}</td><td>${esc(x.prueba)}</td><td><b>${rosN(x.parecido, 2)} %</b></td><td>${x.entra ? '✅' : '❌'}</td>
-      <td>${rosN(x.luz)}</td><td>${rosN(x.nitidez)}</td><td>${rosN(x.ms, 0)}</td></tr>`).join('')}</tbody></table>`
+  t.innerHTML = _ros.intentos.length ? `<table class="ros-int"><thead><tr><th>Hora</th><th>Prueba de vida</th><th>Qué probé</th>
+      <th>Parecido</th><th></th><th>Por qué</th><th>Luz</th><th>Nitidez</th></tr></thead><tbody>${_ros.intentos.map((x) => `<tr>
+      <td>${esc(x.hora)}</td><td>${x.modo === 'vida' ? '🛡️ Con' : 'Sin'}</td><td>${esc(x.prueba)}</td>
+      <td><b>${rosN(x.parecido, 2)} %</b></td><td>${x.entra ? '✅' : '❌'}</td><td class="ros-motivo-c">${esc(x.motivo || '')}</td>
+      <td>${rosN(x.luz)}</td><td>${rosN(x.nitidez)}</td></tr>`).join('')}</tbody></table>`
     : '<div class="ros-vacio">Todavía no hay intentos.</div>';
-  $('ros-costo').textContent = `${_ros.cobradas} ${_ros.cobradas === 1 ? 'imagen' : 'imágenes'} · ≈ US$ ${rosN(_ros.cobradas * ROS_PRECIO, 3)}`;
+  $('ros-costo').textContent = `En esta prueba: ${_ros.cobradas} ${_ros.cobradas === 1 ? 'imagen' : 'imágenes'} · ≈ US$ ${rosN(_ros.cobradas * ROS_PRECIO, 3)}`;
+  rosCostos();
   const vf = $('ros-verif'), x = _ros.verif;
   vf.innerHTML = !x ? '' : `<table class="ros-int ros-ver"><thead><tr><th>Qué se probó</th><th>Debe</th><th>AWS</th><th></th></tr></thead>
     <tbody>${(x.pruebas || []).map((p) => `<tr><td>${esc(p.texto)}</td><td>${p.debe ? 'dejarla' : 'negarla'}</td>
       <td>${p.permitido === true ? 'la dejó' : p.permitido === false ? 'la negó' : esc(p.tipo || '?')}</td><td>${p.bien ? '✅' : '❌'}</td></tr>`).join('')}</tbody></table>`;
+}
+// Cuánto costaría al mes con la gente y los ingresos que se pongan
+function rosCostos() {
+  const caja = $('ros-c-res'); if (!caja) return;
+  const num = (id, def) => { const n = Math.floor(Number($(id) && $(id).value)); return n > 0 ? n : def; };
+  const ingresos = num('ros-c-per', 20) * num('ros-c-ing', 2) * num('ros-c-dias', 26);
+  const trm = num('ros-c-trm', 4000);
+  const fila = (txt, usd, fuerte) => `<tr${fuerte ? ' class="ros-fuerte"' : ''}><td>${txt}</td><td>US$ ${rosN(usd, 2)}</td>
+    <td>$ ${rosN(usd * trm, 0)}</td></tr>`;
+  caja.innerHTML = `<div class="ros-scroll"><table class="ros-int ros-mes"><thead><tr><th>${rosN(ingresos, 0)} ingresos al mes</th>
+      <th>Dólares</th><th>Pesos</th></tr></thead><tbody>
+    ${fila('Sin prueba de vida', ingresos * ROS_IMG.sin * ROS_PRECIO)}
+    ${fila('Con prueba de vida (esta)', ingresos * ROS_IMG.vida * ROS_PRECIO, true)}
+    ${fila('Prueba de vida de Amazon *', ingresos * ROS_LIVENESS)}
+    </tbody></table></div>`;
 }
 function rosClick(e) {
   const b = e.target.closest('[data-ros]');
@@ -43419,6 +43539,7 @@ function rosClick(e) {
   else if (a === 'girar') { _ros.frontal = !_ros.frontal; rosCamara(); }
   else if (a === 'registrar') rosRegistrar();
   else if (a === 'ingresar') rosIngresar();
+  else if (a === 'vida') rosVida();
   else if (a === 'verificar') rosVerificar();
   else if (a === 'olvidar') { _ros.ref = null; _ros.intentos = []; _ros.res = null; rosMsg('Se borró su cara de esta página.', 'bien'); rosPintar(); }
 }
