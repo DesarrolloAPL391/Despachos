@@ -5726,6 +5726,13 @@ body:has(#msj-panel:not([hidden])) #msj-pila { display: none; }
 .ros-reto-barra { width: 78%; height: 6px; border-radius: 999px; background: rgba(255,255,255,.3); overflow: hidden; margin-top: 4px; }
 .ros-reto-barra i { display: block; height: 100%; width: 0; background: #22c55e; }
 .ros-marco.ros-flash::after { content: ''; position: absolute; inset: 0; background: #fff; opacity: .55; pointer-events: none; }
+/* 13/12: guía en vivo — el óvalo reacciona como el desbloqueo del celular (blanco firme = ve la cara · verde = en su sitio) */
+.ros-ovalo { transition: border-color .15s ease, box-shadow .2s ease; }
+.ros-ovalo.cara { border-style: solid; border-color: rgba(255,255,255,.95); }
+.ros-ovalo.bien { border-style: solid; border-color: #22c55e; box-shadow: 0 0 0 999px rgba(0,0,0,.25), 0 0 20px 5px rgba(34,197,94,.8); }
+.ros-ovalo.listo { border: 5px solid #22c55e; box-shadow: 0 0 0 999px rgba(22,101,52,.35), 0 0 28px 8px rgba(34,197,94,.9); }
+.ros-marco.ros-guiado .ros-reto-barra { display: none; }
+.ros-marco.ros-guiado .ros-reto-ayuda { font-size: 15px; font-weight: 700; }
 .ros-motivo { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: #fef2f2; color: #991b1b; font-size: 13.5px; font-weight: 600; }
 .ros-scroll { overflow-x: auto; }
 .ros-pasos { margin-top: 8px; }

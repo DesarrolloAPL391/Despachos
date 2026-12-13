@@ -43322,6 +43322,7 @@ async function openRostroPrueba() {
   window.scrollTo(0, 0);
   rosPintar();
   rosCamara();
+  rosGuiaCargar();   // 13/12: la guía en vivo se va cargando
 }
 
 // La cámara se apaga sola al salir de la página o al pasar a otra app
@@ -43458,6 +43459,115 @@ function rosBarra(b, ms) {
   }
   return new Promise((ok) => setTimeout(ok, ms));
 }
+// ---------- 🧭 Guía en vivo (13/12): la cámara arranca sola y cada foto se toma sola cuando la cabeza está donde se pidió.
+// face-api (licencia MIT, webapp/vendor/face-api) SOLO ubica la cara en el navegador: NO compara ni decide. Eso lo sigue
+// haciendo Amazon en el servidor (rostro-ingreso / rostro-prueba), que vuelve a medir el giro y el parecido de cada foto.
+// Solo se cargan el detector y los 68 puntos de la cara (nunca edad, género ni emociones). ~1,6 MB la primera vez.
+// r = (nariz − mitad de la mandíbula) / media mandíbula, en la imagen SIN espejo: positivo = la persona giró a SU
+// izquierda (comprobado con las fotos de muestra de la librería y su espejo). grados ≈ asin(r).
+// Límites más estrechos que los de Amazon (18°–75°, de frente ≤12°) para que lo que se manda pase allá.
+const ROS_GUIA = { giroMin: 25, giroMax: 62, frenteMax: 8, quieto: 250, pasoMin: 500, pasoMax: 9000, anchoMin: 0.14, anchoMax: 0.8 };
+const rosPausa = (ms) => new Promise((r) => setTimeout(r, ms));
+let _rosGuia = null;
+function rosGuiaCargar() {
+  if (!_rosGuia) {
+    _rosGuia = (async () => {
+      const fa = await import(new URL('vendor/face-api/face-api.esm.js', document.baseURI).href);
+      await fa.tf.ready();
+      const base = new URL('vendor/face-api/model/', document.baseURI).href;
+      await Promise.all([fa.nets.tinyFaceDetector.loadFromUri(base), fa.nets.faceLandmark68TinyNet.loadFromUri(base)]);
+      const op = new fa.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.45 });
+      const detectar = async (fuente) => {
+        try { return rosPose(await fa.detectSingleFace(fuente, op).withFaceLandmarks(true), fuente); } catch (_e) { return null; }
+      };
+      const c = document.createElement('canvas'); c.width = 96; c.height = 96;
+      await detectar(c);   // calienta el motor gráfico (la primera vez tarda)
+      try { await fa.detectFaceLandmarksTiny(c); } catch (_e) { /* también los 68 puntos: si no, la primera cara tarda ~3 s */ }
+      return { detectar };
+    })().catch((e) => { console.warn('Guía de la cara no disponible:', e); _rosGuia = null; return null; });
+  }
+  return _rosGuia;
+}
+// La guía si ya cargó (o carga en menos de ms); si no, null y se usa la prueba por tiempos de antes
+const rosGuiaListo = (ms = 4000) => Promise.race([rosGuiaCargar(), rosPausa(ms).then(() => null)]);
+function rosPose(res, fuente) {
+  if (!res || !res.landmarks) return null;
+  const W = fuente.videoWidth || fuente.width, H = fuente.videoHeight || fuente.height;
+  const q = res.landmarks.positions, b = res.detection.box;
+  const media = (q[16].x - q[0].x) / 2;
+  if (!(media > 0) || !W || !H) return null;
+  const r = Math.max(-1, Math.min(1, (q[30].x - (q[0].x + q[16].x) / 2) / media));
+  return { grados: Math.round(Math.asin(r) * 1800 / Math.PI) / 10, ancho: b.width / W, cx: (b.x + b.width / 2) / W, cy: (b.y + b.height / 2) / H };
+}
+// ¿La cabeza está donde se pidió? { ok, cara, aviso }
+function rosPoseAviso(pedido, po) {
+  const G = ROS_GUIA;
+  if (!po) return { ok: false, cara: false, aviso: 'No veo su cara: póngala dentro del óvalo.' };
+  if (po.ancho < G.anchoMin) return { ok: false, cara: true, aviso: 'Acérquese un poco.' };
+  if (po.ancho > G.anchoMax) return { ok: false, cara: true, aviso: 'Aléjese un poco.' };
+  if (Math.abs(po.cx - 0.5) > 0.22 || Math.abs(po.cy - 0.5) > 0.25) return { ok: false, cara: true, aviso: 'Ponga la cara dentro del óvalo.' };
+  if (pedido === 'frente') return Math.abs(po.grados) <= G.frenteMax ? { ok: true, cara: true } : { ok: false, cara: true, aviso: 'Mire de frente a la cámara.' };
+  const g = pedido === 'izquierda' ? po.grados : -po.grados;   // positivo = hacia el lado pedido
+  if (g < -12) return { ok: false, cara: true, aviso: `Hacia el otro lado: a SU ${pedido}.` };
+  if (g < G.giroMin) return { ok: false, cara: true, aviso: 'Gire un poco más…' };
+  if (g > G.giroMax) return { ok: false, cara: true, aviso: 'Demasiado: vuelva un poco.' };
+  return { ok: true, cara: true };
+}
+// El óvalo reacciona: blanco firme = ve la cara · verde = la cabeza está donde se pidió
+function rosOvalo(vid, e, listo) {
+  const o = vid && vid.parentElement ? vid.parentElement.querySelector('.ros-ovalo') : null;
+  if (!o) return;
+  o.classList.toggle('cara', !!(e && e.cara));
+  o.classList.toggle('bien', !!(e && e.ok));
+  o.classList.toggle('listo', !!listo);
+}
+// Corre el reto con la guía: en cada paso dice qué hacer y toma la foto sola cuando la cabeza está ahí (quieta ¼ s).
+// Si un paso no se logra en 9 s se corta SIN mandar nada a Amazon (no cuesta). Devuelve { fotos, grados }: grados es lo
+// que midió la guía en cada foto (la página 🙂 lo pone al lado de lo que midió Amazon, para calibrar).
+async function rosCorrerRetoGuiado(m, pasos, frontal, sigue, guia) {
+  const fotos = [], grados = [];
+  const marco = m.video.parentElement;
+  marco.classList.add('ros-guiado');
+  m.reto.hidden = false;
+  try {
+    for (let i = 0; i < pasos.length; i++) {
+      const p = pasos[i];
+      m.n.textContent = `Paso ${i + 1} de ${pasos.length} · ${'●'.repeat(i)}${'○'.repeat(pasos.length - i)}`;
+      m.f.textContent = p === 'frente' ? '🙂' : ((p === 'izquierda') === frontal ? '⬅️' : '➡️');
+      m.t.textContent = ROS_PASO[p] || p;
+      const ay = document.createElement('small');
+      ay.className = 'ros-reto-ayuda'; ay.textContent = p === 'frente' ? '' : ROS_AYUDA_GIRO;
+      m.t.appendChild(ay);
+      const t0 = Date.now();
+      let desde = 0, po = null;
+      for (;;) {
+        if (!sigue()) throw new Error('Se interrumpió la prueba de vida: la cámara se apagó.');
+        if (Date.now() - t0 > ROS_GUIA.pasoMax) {
+          throw new Error(`No se logró «${(ROS_PASO[p] || p).toLowerCase()}» a tiempo. No se mandó nada a Amazon (no tuvo costo): intente de nuevo.`);
+        }
+        po = await guia.detectar(m.video);
+        const e = rosPoseAviso(p, po);
+        rosOvalo(m.video, e);
+        if (Date.now() - t0 > 700 || !e.ok) ay.textContent = e.ok ? '¡Así! Quieto…' : e.aviso;
+        if (e.ok) {
+          if (!desde) desde = Date.now();
+          if (Date.now() - desde >= ROS_GUIA.quieto && Date.now() - t0 >= ROS_GUIA.pasoMin) break;
+        } else desde = 0;
+        await rosPausa(40);
+      }
+      const foto = sigue() ? rosFotoVideo(m.video) : null;
+      if (!foto) throw new Error('Se interrumpió la prueba de vida: la cámara se apagó.');
+      fotos.push(foto); grados.push(po ? po.grados : null);
+      marco.classList.add('ros-flash'); setTimeout(() => marco.classList.remove('ros-flash'), 160);
+      if (navigator.vibrate) navigator.vibrate(30);
+    }
+  } finally {
+    m.reto.hidden = true;
+    marco.classList.remove('ros-guiado');
+    rosOvalo(m.video, null);
+  }
+  return { fotos, grados };
+}
 async function rosVida() {
   if (!_ros.ref) { rosMsg('Primero registre su cara (paso 1).', 'mal'); return; }
   if (!rosCamaraLista()) { rosMsg('Primero encienda la cámara.', 'mal'); return; }
@@ -43468,8 +43578,12 @@ async function rosVida() {
     const pasos = Array.isArray(reto.pasos) ? reto.pasos : [];
     if (!reto.ficha || pasos.length !== 4) throw new Error('La prueba de vida no es válida: intente de nuevo.');
     rosMsg('🙂 Siga las instrucciones que salen sobre la cámara.', 'espera');
-    const fotos = await rosCorrerReto({ video: $('ros-video'), reto: $('ros-reto'), n: $('ros-reto-n'), f: $('ros-reto-f'),
-      t: $('ros-reto-t'), b: $('ros-reto-b') }, pasos, _ros.frontal, () => currentView === 'rostro' && rosCamaraLista());
+    const mR = { video: $('ros-video'), reto: $('ros-reto'), n: $('ros-reto-n'), f: $('ros-reto-f'), t: $('ros-reto-t'), b: $('ros-reto-b') };
+    const sigueR = () => currentView === 'rostro' && rosCamaraLista();
+    const guia = await rosGuiaListo();
+    const corrido = guia ? await rosCorrerRetoGuiado(mR, pasos, _ros.frontal, sigueR, guia)
+      : { fotos: await rosCorrerReto(mR, pasos, _ros.frontal, sigueR), grados: [] };
+    const fotos = corrido.fotos;
     rosMsg('⏳ Revisando los giros y comparando con su cara…', 'espera');
     const r = await rosLlamar({ accion: 'vida', ficha: reto.ficha, referencia: _ros.ref, imagenes: fotos });
     _ros.cobradas += r.cobradas || 0;
@@ -43477,7 +43591,8 @@ async function rosVida() {
     _ros.intentos.unshift({ hora: rosHora(), modo: 'vida', prueba, parecido: r.parecido, entra: r.entra, motivo: r.motivo || '',
       luz: fin.luz, nitidez: fin.nitidez, ms: r.ms });
     _ros.intentos = _ros.intentos.slice(0, 40);
-    _ros.res = { tipo: 'vida', ok: r.entra, parecido: r.parecido, umbral: r.umbral, motivo: r.motivo, pasos: r.pasos || [],
+    _ros.res = { tipo: 'vida', ok: r.entra, parecido: r.parecido, umbral: r.umbral, motivo: r.motivo,
+      pasos: (r.pasos || []).map((x, i) => ({ ...x, guia: corrido.grados[i] })),
       cobradas: r.cobradas, ms: r.ms, cal: { datos: { luz: fin.luz, nitidez: fin.nitidez, giro: fin.giro, tamano: fin.tamano } } };
     rosMsg(r.entra ? `✅ Entra · pasó la prueba de vida · ${rosN(r.parecido, 2)} % de parecido` : `❌ No entra · ${r.motivo || ''}`,
       r.entra ? 'bien' : 'mal');
@@ -43513,8 +43628,10 @@ function rosPintar() {
       : r.tipo === 'vida' ? (r.ok ? '✅ Entra · pasó la prueba de vida' : '❌ No entra · prueba de vida')
         : (r.ok ? '✅ Entra · sin prueba de vida' : '❌ No entra · sin prueba de vida');
     const pasos = r.tipo === 'vida' && r.pasos && r.pasos.length ? `<div class="ros-scroll"><table class="ros-int ros-pasos">
-        <thead><tr><th>#</th><th>Se pidió</th><th>Giro</th><th>Parecido</th><th></th></tr></thead><tbody>${r.pasos.map((p, i) => `<tr>
-          <td>${i + 1}</td><td>${esc(p.texto || p.pedido)}</td><td>${p.caras ? `${rosN(p.giro)}°` : '—'}</td>
+        <thead><tr><th>#</th><th>Se pidió</th><th title="Lo que midió Amazon">Giro</th>${r.pasos.some((p) => p.guia != null)
+          ? '<th title="Lo que midió la guía del teléfono antes de tomar la foto (para calibrar)">Guía</th>' : ''}<th>Parecido</th><th></th></tr></thead><tbody>${r.pasos.map((p, i) => `<tr>
+          <td>${i + 1}</td><td>${esc(p.texto || p.pedido)}</td><td>${p.caras ? `${rosN(p.giro)}°` : '—'}</td>${r.pasos.some((x) => x.guia != null)
+          ? `<td class="muted">${p.guia != null ? `${rosN(Math.abs(p.guia))}°` : '—'}</td>` : ''}
           <td>${p.caras ? `${rosN(p.parecido, 2)} %` : '—'}</td><td>${p.bien ? '✅' : p.sinRevisar ? '⏭️' : '❌'}</td></tr>
           ${p.bien ? '' : `<tr class="ros-porque"><td></td><td colspan="4">${p.sinRevisar ? 'No se revisó: un giro ya había fallado (esta foto no se cobró).'
             : esc((p.problemas || []).join(' '))}</td></tr>`}`).join('')}
@@ -43633,7 +43750,7 @@ function rosCerrarCamara(st, vid) {
 }
 
 // ----- la puerta al entrar
-const _rpu = { stream: null, frontal: true, ocupado: false, fin: null, fallos: 0, gen: 0 };   // gen: si cambia mientras la cámara enciende, esa cámara se apaga
+const _rpu = { stream: null, frontal: true, ocupado: false, fin: null, fallos: 0, gen: 0, guia: null, vig: 0, parado: false };   // vig: vigilancia de la guía (13/12)   // gen: si cambia mientras la cámara enciende, esa cámara se apaga
 async function rostroPuerta() {
   let est = null;
   try { const { data, error } = await sb.rpc('mi_rostro'); if (!error) est = data; } catch (_e) { /* sin sql/241: no se pide */ }
@@ -43643,18 +43760,18 @@ async function rostroPuerta() {
 }
 function rpuAbrir(est) {
   const vieja = $('rpu'); if (vieja) vieja.remove();
-  _rpu.fallos = 0; _rpu.ocupado = false;
+  _rpu.fallos = 0; _rpu.ocupado = false; _rpu.parado = false; _rpu.guia = null;
   const prueba = est.modo === 'prueba';
   const d = document.createElement('div');
   d.id = 'rpu'; d.className = 'rpu-fondo';
   d.innerHTML = `<div class="rpu-caja" role="dialog" aria-modal="true" aria-labelledby="rpu-tit">
     <h2 id="rpu-tit">🛡️ Confirme que es usted</h2>
-    <p class="rpu-sub">Esta cuenta entra con la cara. Con buena luz, mire la cámara, toque <b>Empezar</b> y gire la cabeza
-      como le vaya diciendo: hasta mirar hacia su hombro, sin ponerse de perfil.</p>
+    <p class="rpu-sub">Esta cuenta entra con la cara. Con buena luz, mire la cámara de frente: empieza solo. Después gire la
+      cabeza como le vaya diciendo, hasta mirar hacia su hombro, sin ponerse de perfil.</p>
     <div class="ros-marco rpu-marco"><video id="rpu-video" autoplay playsinline muted></video><div class="ros-ovalo"></div>
       ${rosRetoHtml('rpu')}<div class="ros-sin" id="rpu-sin">Encendiendo la cámara…</div></div>
     <div class="ros-msg" id="rpu-msg" hidden></div>
-    <button type="button" class="btn ros-entrar rpu-empezar" data-rpu="empezar">Empezar</button>
+    <button type="button" class="btn ros-entrar rpu-empezar" data-rpu="empezar" hidden>Empezar</button>
     <div class="rpu-pie">
       <button type="button" class="btn" data-rpu="girar">🔄 Cambiar cámara</button>
       ${prueba ? '<button type="button" class="btn" data-rpu="omitir">Entrar sin la cara</button>' : ''}
@@ -43665,6 +43782,46 @@ function rpuAbrir(est) {
   d.addEventListener('click', rpuClick);
   document.body.appendChild(d);
   rpuCamara();
+  rpuVigilar();
+}
+// 13/12: con la guía, en cuanto ve la cara de frente y quieta (0,6 s) empieza sola, como el desbloqueo del celular.
+// Sin la guía (no cargó) aparece el botón «Empezar» y la prueba va por tiempos, como antes. Si falla, NO vuelve a
+// empezar sola (cada intento que llega a Amazon cuesta): sale «Intentar de nuevo».
+async function rpuVigilar() {
+  const token = ++_rpu.vig;
+  const sigue = () => token === _rpu.vig && !!$('rpu');
+  rpuMsg('⏳ Preparando la cámara…', 'espera');
+  const carga = rosGuiaCargar();
+  let guia = await Promise.race([carga, rosPausa(8000).then(() => undefined)]);
+  if (!sigue()) return;
+  if (guia === undefined) {   // red lenta: mientras baja, se puede empezar a mano (por tiempos); si llega, sigue sola
+    rpuBoton('Empezar'); rpuMsg('Toque «Empezar» y siga las instrucciones.', 'espera');
+    guia = await carga;
+    if (!sigue()) return;
+    _rpu.guia = guia;
+    if (!guia || _rpu.parado || _rpu.ocupado) return;   // ya empezó a mano: «Intentar de nuevo» usará la guía
+    const b = document.querySelector('#rpu [data-rpu="empezar"]'); if (b) b.hidden = true;
+  }
+  _rpu.guia = guia;
+  if (!guia) { rpuBoton('Empezar'); rpuMsg('Toque «Empezar» y siga las instrucciones.', 'espera'); return; }
+  let desde = 0;
+  while (sigue()) {
+    const vid = $('rpu-video');
+    if (_rpu.ocupado || _rpu.parado || !rosViva(_rpu.stream) || !vid || !vid.videoWidth) { desde = 0; await rosPausa(200); continue; }
+    const e = rosPoseAviso('frente', await guia.detectar(vid));
+    if (!sigue() || _rpu.ocupado || _rpu.parado) continue;
+    rosOvalo(vid, e);
+    rpuMsg(e.ok ? '🙂 ¡Así! Empezando…' : `🙂 ${e.aviso} Empieza solo.`, 'espera');
+    if (e.ok) {
+      if (!desde) desde = Date.now();
+      else if (Date.now() - desde >= 600) { rpuEmpezar(); desde = 0; }
+    } else desde = 0;
+    await rosPausa(60);
+  }
+}
+function rpuBoton(txt) {
+  const b = document.querySelector('#rpu [data-rpu="empezar"]');
+  if (b) { b.hidden = false; b.textContent = txt; }
 }
 async function rpuCamara() {
   rosCerrarCamara(_rpu.stream, $('rpu-video')); _rpu.stream = null;
@@ -43679,7 +43836,7 @@ function rpuMsg(txt, tipo) {
 }
 function rpuOcupado(si) { _rpu.ocupado = si; document.querySelectorAll('#rpu [data-rpu]').forEach((b) => { b.disabled = si; }); }
 function rpuCerrar(valor) {
-  _rpu.gen++;
+  _rpu.gen++; _rpu.vig++;
   rosCerrarCamara(_rpu.stream, $('rpu-video')); _rpu.stream = null;
   const d = $('rpu'); if (d) d.remove();
   const fin = _rpu.fin; _rpu.fin = null;
@@ -43687,23 +43844,31 @@ function rpuCerrar(valor) {
 }
 async function rpuEmpezar() {
   if (!rosViva(_rpu.stream) || !$('rpu-video').videoWidth) { rpuMsg('Primero permita la cámara (o toque «🔄 Cambiar cámara»).', 'mal'); return; }
+  _rpu.parado = true;   // la vigilancia ya no arranca sola otra prueba
   rpuOcupado(true); rpuMsg('⏳ Preparando…', 'espera');
+  let entro = false;
   try {
     const reto = await rosInvocar('rostro-ingreso', { accion: 'reto', objetivo: 'ingreso' });
     rpuMsg('🙂 Siga las instrucciones que salen sobre la cámara.', 'espera');
-    const fotos = await rosCorrerReto(rosMarcas('rpu'), reto.pasos || [], _rpu.frontal, () => !!$('rpu') && rosViva(_rpu.stream));
+    const sigueP = () => !!$('rpu') && rosViva(_rpu.stream);
+    const fotos = _rpu.guia ? (await rosCorrerRetoGuiado(rosMarcas('rpu'), reto.pasos || [], _rpu.frontal, sigueP, _rpu.guia)).fotos
+      : await rosCorrerReto(rosMarcas('rpu'), reto.pasos || [], _rpu.frontal, sigueP);
     rpuMsg('⏳ Comparando con su cara registrada…', 'espera');
     const r = await rosInvocar('rostro-ingreso', { accion: 'ingresar', ficha: reto.ficha, imagenes: fotos });
     if (r.entra) {
       rpuMsg(`✅ Es usted · ${rosN(r.parecido, 2)} % de parecido`, 'bien');
+      rosOvalo($('rpu-video'), null, true);
       if (ROSTRO) ROSTRO.sesion = 'verificada';
-      setTimeout(() => rpuCerrar(true), 900);
+      entro = true;
+      setTimeout(() => rpuCerrar(true), 700);
       return;
     }
     _rpu.fallos++;
-    rpuMsg(`❌ ${r.motivo || 'No coincidió.'} Intente de nuevo.`, 'mal');
+    rpuMsg(`❌ ${r.motivo || 'No coincidió.'} Toque «Intentar de nuevo».`, 'mal');
   } catch (e) { rpuMsg(e.message, 'mal'); }
-  finally { if ($('rpu')) rpuOcupado(false); }
+  finally {
+    if ($('rpu')) { rpuOcupado(false); if (!entro) rpuBoton('Intentar de nuevo'); }
+  }
 }
 async function rpuOmitir() {
   if (!confirm('¿Entrar sin la cara? Queda anotado en la auditoría de accesos.')) return;
@@ -43779,6 +43944,7 @@ async function openRostroCuenta() {
   window.scrollTo(0, 0);
   await rfaCargar();
   rfaCamara();
+  if (_rfa.est && _rfa.est.habilitada) rosGuiaCargar();   // 13/12: la guía en vivo se va cargando
 }
 async function rfaCargar() {
   try { const { data, error } = await sb.rpc('mi_rostro'); if (!error) { _rfa.est = data; ROSTRO = data; } } catch (_e) { /* sin sql/241 */ }
@@ -43855,7 +44021,10 @@ async function rfaRegistrar(yaAutorizo) {
   try {
     const reto = await rosInvocar('rostro-ingreso', { accion: 'reto', objetivo: 'registro' });
     rfaMsg('🙂 Siga las instrucciones que salen sobre la cámara.', 'espera');
-    const fotos = await rosCorrerReto(rosMarcas('rfa'), reto.pasos || [], _rfa.frontal, () => currentView === 'rostrocuenta' && rosViva(_rfa.stream));
+    const sigueF = () => currentView === 'rostrocuenta' && rosViva(_rfa.stream);
+    const guia = await rosGuiaListo();
+    const fotos = guia ? (await rosCorrerRetoGuiado(rosMarcas('rfa'), reto.pasos || [], _rfa.frontal, sigueF, guia)).fotos
+      : await rosCorrerReto(rosMarcas('rfa'), reto.pasos || [], _rfa.frontal, sigueF);
     rfaMsg('⏳ Revisando y guardando su cara…', 'espera');
     const r = await rosInvocar('rostro-ingreso', { accion: 'registrar', ficha: reto.ficha, imagenes: fotos, autorizo: true });
     if (r.ok) {
