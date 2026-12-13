@@ -5722,6 +5722,7 @@ body:has(#msj-panel:not([hidden])) #msj-pila { display: none; }
 .ros-reto-n { font-size: 12.5px; font-weight: 700; opacity: .9; }
 .ros-reto-f { font-size: 56px; line-height: 1; }
 .ros-reto-t { font-size: 21px; font-weight: 800; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+.ros-reto-ayuda { display: block; font-size: 13.5px; font-weight: 600; margin-top: 3px; opacity: .95; }   /* 13/12: «hasta mirar hacia su hombro» */
 .ros-reto-barra { width: 78%; height: 6px; border-radius: 999px; background: rgba(255,255,255,.3); overflow: hidden; margin-top: 4px; }
 .ros-reto-barra i { display: block; height: 100%; width: 0; background: #22c55e; }
 .ros-marco.ros-flash::after { content: ''; position: absolute; inset: 0; background: #fff; opacity: .55; pointer-events: none; }

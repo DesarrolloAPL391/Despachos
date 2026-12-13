@@ -43217,6 +43217,7 @@ const ROS_PRECIO = 0.001;  // US$ por imagen (Amazon, Ohio, primer millón de im
 const ROS_IMG = { registro: 1, sin: 2, vida: 4 };   // imágenes que cobra Amazon por cada cosa
 const ROS_LIVENESS = 0.016; // ≈ US$ de la prueba de vida de Amazon (Face Liveness, no existe en Ohio) + 1 comparación
 const ROS_PASO = { izquierda: 'Gire la cabeza a SU izquierda', derecha: 'Gire la cabeza a SU derecha', frente: 'Mire de frente' };
+const ROS_AYUDA_GIRO = 'hasta mirar hacia su hombro, sin ponerse de perfil';   // 13/12: el giro va de 18° a 75°
 const _ros = { stream: null, frontal: true, ref: null, intentos: [], cobradas: 0, ocupado: false, timer: null, res: null, verif: null };
 const rosN = (x, d = 1) => (x == null || isNaN(x) ? '—' : Number(x).toLocaleString('es-CO', { maximumFractionDigits: d }));
 const ROS_ERR = {
@@ -43292,7 +43293,7 @@ function rosVista() {
         </div>
         <div id="ros-c-res"></div>
         <p class="dc-nota">Precio de Amazon en Ohio: US$ 0,001 por imagen, hasta un millón de imágenes al mes. Amazon cobra
-          también los intentos que no entran: si 1 de cada 5 falla, súmele un 20 %. Cambie el dólar al del día.
+          también los intentos que no entran (si falla un giro se cobran solo 2 o 3 imágenes, no 4): si 1 de cada 5 falla, súmele hasta un 20 %. Cambie el dólar al del día.
           * La prueba de vida de Amazon (con luces en la pantalla) es la más segura, pero no existe en Ohio, la única región
           que deja usar su cuenta; el precio es aproximado.</p>
       </div>
@@ -43438,6 +43439,7 @@ async function rosCorrerReto(m, pasos, frontal, sigue) {
       m.n.textContent = `Paso ${i + 1} de ${pasos.length}`;
       m.f.textContent = p === 'frente' ? '🙂' : ((p === 'izquierda') === frontal ? '⬅️' : '➡️');
       m.t.textContent = ROS_PASO[p] || p;
+      if (p !== 'frente') { const a = document.createElement('small'); a.className = 'ros-reto-ayuda'; a.textContent = ROS_AYUDA_GIRO; m.t.appendChild(a); }
       await rosBarra(m.b, i === pasos.length - 1 ? 1800 : 2200);
       const foto = sigue() ? rosFotoVideo(m.video) : null;
       if (!foto) throw new Error('Se interrumpió la prueba de vida: la cámara se apagó.');
@@ -43513,12 +43515,13 @@ function rosPintar() {
     const pasos = r.tipo === 'vida' && r.pasos && r.pasos.length ? `<div class="ros-scroll"><table class="ros-int ros-pasos">
         <thead><tr><th>#</th><th>Se pidió</th><th>Giro</th><th>Parecido</th><th></th></tr></thead><tbody>${r.pasos.map((p, i) => `<tr>
           <td>${i + 1}</td><td>${esc(p.texto || p.pedido)}</td><td>${p.caras ? `${rosN(p.giro)}°` : '—'}</td>
-          <td>${p.caras ? `${rosN(p.parecido, 2)} %` : '—'}</td><td>${p.bien ? '✅' : '❌'}</td></tr>
-          ${p.bien ? '' : `<tr class="ros-porque"><td></td><td colspan="4">${esc((p.problemas || []).join(' '))}</td></tr>`}`).join('')}
+          <td>${p.caras ? `${rosN(p.parecido, 2)} %` : '—'}</td><td>${p.bien ? '✅' : p.sinRevisar ? '⏭️' : '❌'}</td></tr>
+          ${p.bien ? '' : `<tr class="ros-porque"><td></td><td colspan="4">${p.sinRevisar ? 'No se revisó: un giro ya había fallado (esta foto no se cobró).'
+            : esc((p.problemas || []).join(' '))}</td></tr>`}`).join('')}
         </tbody></table></div>` : '';
     res.innerHTML = `<div class="ros-tarjeta ${r.ok ? 'bien' : 'mal'}">
         <div class="ros-tit">${titulo}</div>
-        ${r.tipo !== 'registro' ? `<div class="ros-parecido">${rosN(r.parecido, 2)} %<small> de parecido · mínimo ${rosN(r.umbral || 95, 0)} %</small></div>` : ''}
+        ${r.tipo !== 'registro' && r.parecido != null ? `<div class="ros-parecido">${rosN(r.parecido, 2)} %<small> de parecido · mínimo ${rosN(r.umbral || 95, 0)} %</small></div>` : ''}
         ${r.tipo === 'vida' && !r.ok && r.motivo ? `<div class="ros-motivo">${esc(r.motivo)}</div>` : ''}
         ${pasos}
         <div class="ros-datos">
@@ -43537,7 +43540,7 @@ function rosPintar() {
   t.innerHTML = _ros.intentos.length ? `<table class="ros-int"><thead><tr><th>Hora</th><th>Prueba de vida</th><th>Qué probé</th>
       <th>Parecido</th><th></th><th>Por qué</th><th>Luz</th><th>Nitidez</th></tr></thead><tbody>${_ros.intentos.map((x) => `<tr>
       <td>${esc(x.hora)}</td><td>${x.modo === 'vida' ? '🛡️ Con' : 'Sin'}</td><td>${esc(x.prueba)}</td>
-      <td><b>${rosN(x.parecido, 2)} %</b></td><td>${x.entra ? '✅' : '❌'}</td><td class="ros-motivo-c">${esc(x.motivo || '')}</td>
+      <td><b>${x.parecido == null ? '—' : `${rosN(x.parecido, 2)} %`}</b></td><td>${x.entra ? '✅' : '❌'}</td><td class="ros-motivo-c">${esc(x.motivo || '')}</td>
       <td>${rosN(x.luz)}</td><td>${rosN(x.nitidez)}</td></tr>`).join('')}</tbody></table>`
     : '<div class="ros-vacio">Todavía no hay intentos.</div>';
   $('ros-costo').textContent = `En esta prueba: ${_ros.cobradas} ${_ros.cobradas === 1 ? 'imagen' : 'imágenes'} · ≈ US$ ${rosN(_ros.cobradas * ROS_PRECIO, 3)}`;
@@ -43647,7 +43650,7 @@ function rpuAbrir(est) {
   d.innerHTML = `<div class="rpu-caja" role="dialog" aria-modal="true" aria-labelledby="rpu-tit">
     <h2 id="rpu-tit">🛡️ Confirme que es usted</h2>
     <p class="rpu-sub">Esta cuenta entra con la cara. Con buena luz, mire la cámara, toque <b>Empezar</b> y gire la cabeza
-      como le vaya diciendo.</p>
+      como le vaya diciendo: hasta mirar hacia su hombro, sin ponerse de perfil.</p>
     <div class="ros-marco rpu-marco"><video id="rpu-video" autoplay playsinline muted></video><div class="ros-ovalo"></div>
       ${rosRetoHtml('rpu')}<div class="ros-sin" id="rpu-sin">Encendiendo la cámara…</div></div>
     <div class="ros-msg" id="rpu-msg" hidden></div>
