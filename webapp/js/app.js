@@ -155,6 +155,7 @@ function normRuta(s) { return String(s || '').toLowerCase().replace(/\s+/g, '').
 //   ids:[ruta_id], tablas:[{tabla,label}], verDespachos } o null. Se arma con el contexto REAL
 //   del despachador (RPC preview_contexto_despachador) para que la simulación sea fiel.
 let PREVIEW = null;
+let ROSTRO = null;   // 🙂 estado del ingreso con la cara de esta cuenta (mi_rostro, sql/241); null si no aplica
 function filtraComoDespachador() { return !!PREVIEW || !(isAdmin() || isCoordinador()); } // el coordinador ve todas las rutas (sql/233)
 // Rol EFECTIVO para las affordances de UI (columnas de control, botones por fila): en vista
 // previa refleja el rol simulado, no el del admin real, para que "Ver como…" sea fiel.
@@ -600,6 +601,10 @@ async function showApp(user) {
       return;
     }
   } catch { /* si la RPC aún no existe, no bloquea el ingreso */ }
+  // 🙂 Ingreso con la cara (sql/241, MODO PRUEBA): solo las cuentas de administración habilitadas que ya registraron
+  // su cara. Pide la prueba de vida una vez por sesión (al recargar no la vuelve a pedir).
+  ROSTRO = null;
+  if (CTX?.rol === 'admin' && !(await rostroPuerta())) return;
   // Registrar configs de las tablas de despacho del despachador (por si la lectura general falla)
   for (const t of (CTX?.tablas || [])) { if (t.tabla && !TABLES[t.tabla]) TABLES[t.tabla] = configTablaPuesto(t.label); }
   await registerPuestoTables();
@@ -926,6 +931,8 @@ function buildSidebar() {
   if (currentView === 'mensajes') $('nav-msj-adm')?.classList.add('active');
   if (isAdmin()) addNavAction(gAd, '🔐', 'Auditoría de accesos', openAuditoria, 'nav-auditoria');
   if (efIsAdmin()) addNavAction(gAd, '🙂', 'Prueba: ingreso con la cara', openRostroPrueba, 'nav-rostro'); // 12/12, función rostro-prueba
+  if (efIsAdmin() && ROSTRO && ROSTRO.habilitada) addNavAction(gAd, '🛡️', 'Mi ingreso con la cara', openRostroCuenta, 'nav-rostrocuenta'); // sql/241
+  if (currentView === 'rostrocuenta') $('nav-rostrocuenta')?.classList.add('active');
   if (currentView === 'rostro') $('nav-rostro')?.classList.add('active');
   if (isAdmin()) addNavAction(gAd, '⭐', 'Integradas', openIntegradas, 'nav-integradas');
   if (isAdmin()) addNavAction(gAd, '🔄', 'Personal desde la hoja', openSyncPersonal, 'nav-sync-personal');
@@ -34272,9 +34279,22 @@ function audBadge(e) {
     expulsado_por_admin: ['Expulsado por admin', 'chip-red'],
     intento_fallido: ['Intento fallido', 'chip-gray'],
     cierre: ['Cierre', 'chip-gray'],
+    cara_ok: ['🙂 Entró con la cara', 'chip-green'],          // sql/241 (12/12)
+    cara_fallida: ['🙂 La cara no coincidió', 'chip-red'],
+    cara_omitida: ['🙂 Entró sin la cara', 'chip-amber'],
+    cara_registrada: ['🙂 Registró su cara', 'chip-green'],
+    cara_borrada: ['🙂 Cara borrada', 'chip-gray'],
   };
   const [t, c] = m[e] || [e, 'chip-gray'];
   return `<span class="chip ${c}">${esc(t)}</span>`;
+}
+// Detalle corto de los eventos de la cara (parecido o motivo)
+function audDetalleCara(r) {
+  const d = r.detalle || {};
+  if (!String(r.evento || '').startsWith('cara_')) return '';
+  const t = d.motivo ? d.motivo : d.parecido != null ? `${Number(d.parecido).toLocaleString('es-CO', { maximumFractionDigits: 2 })} % de parecido`
+    : d.por ? `La borró ${d.por}` : '';
+  return t ? `<div class="muted aud-cara">${esc(t)}</div>` : '';
 }
 function renderAuditoria() {
   const ev = $('aud-evento').value;
@@ -34292,7 +34312,7 @@ function renderAuditoria() {
       : '—';
     return `<tr>
       <td>${cuando}</td>
-      <td>${audBadge(r.evento)}</td>
+      <td>${audBadge(r.evento)}${audDetalleCara(r)}</td>
       <td>${esc(r.nombre || '')}<br><span class="muted">${esc(r.email || '')}</span></td>
       <td>${esc(r.ip || '—')}</td>
       <td>${gps}</td>
@@ -43211,6 +43231,10 @@ const ROS_ERR = {
   ThrottlingException: 'Muchos intentos seguidos: espere unos segundos.',
   RETO_VENCIDO: 'La prueba de vida tardó más de un minuto: intente de nuevo.',
   RETO_INVALIDO: 'La prueba de vida no es válida: intente de nuevo.',
+  FOTO_NO_ENCONTRADA: 'No se encontró su cara registrada: regístrela otra vez.',   // rostro-ingreso (sql/241)
+  FOTO_NO_GUARDADA: 'No se pudo guardar su cara: intente de nuevo.',
+  FOTO_NO_BORRADA: 'No se pudo borrar la foto: intente de nuevo.',
+  SIN_SERVICIO: 'La función de la cara no está bien configurada.',
 };
 
 function rosVista() {
@@ -43331,9 +43355,9 @@ function rosApagar() {
   const sin = $('ros-sin'); if (sin) { sin.textContent = 'Cámara apagada. Toque «📷 Encender cámara».'; sin.hidden = false; }
 }
 // Foto del video, máximo 720 px de lado, en JPEG (≈100 KB)
-function rosFoto() {
-  const vid = $('ros-video');
-  if (!_ros.stream || !vid || !vid.videoWidth) return null;
+function rosFoto() { return _ros.stream ? rosFotoVideo($('ros-video')) : null; }
+function rosFotoVideo(vid) {
+  if (!vid || !vid.srcObject || !vid.videoWidth) return null;
   const k = Math.min(1, 720 / Math.max(vid.videoWidth, vid.videoHeight));
   const c = document.createElement('canvas');
   c.width = Math.round(vid.videoWidth * k); c.height = Math.round(vid.videoHeight * k);
@@ -43341,16 +43365,20 @@ function rosFoto() {
   return c.toDataURL('image/jpeg', 0.88).split(',')[1];
 }
 
-async function rosLlamar(cuerpo) {
-  const { data, error } = await sb.functions.invoke('rostro-prueba', { body: cuerpo });
+const rosLlamar = (cuerpo) => rosInvocar('rostro-prueba', cuerpo);
+// Llama a una función de la cara (rostro-prueba o rostro-ingreso) y traduce sus errores a un mensaje claro
+async function rosInvocar(nombre, cuerpo) {
+  const { data, error } = await sb.functions.invoke(nombre, { body: cuerpo });
   if (!error) return data;
   let det = null;
   try { det = await error.context.json(); } catch (_e) { /* sin cuerpo */ }
   const st = error.context && error.context.status;
-  if (st === 403) throw new Error('Solo administración puede usar esta prueba.');
   if (st === 401) throw new Error('La sesión venció: vuelva a entrar.');
-  if (det && det.tipo) throw new Error(ROS_ERR[det.tipo] || `AWS respondió con un error (${det.tipo}).`);
-  throw new Error('No se pudo hablar con el servidor de la prueba.');
+  if (det && det.tipo && ROS_ERR[det.tipo]) throw new Error(ROS_ERR[det.tipo]);
+  if (det && det.error && st !== 502) throw new Error(det.error);
+  if (st === 403) throw new Error('Solo administración puede usar esta prueba.');
+  if (det && det.tipo) throw new Error(`El servidor respondió con un error (${det.tipo}).`);
+  throw new Error('No se pudo hablar con el servidor de la cara.');
 }
 function rosMsg(txt, tipo) {
   const m = $('ros-msg'); if (!m) return;
@@ -43400,15 +43428,27 @@ const rosCamaraLista = () => !!(_ros.stream && $('ros-video') && $('ros-video').
 
 // Prueba de vida: la función escoge los giros; la página solo los muestra y toma una foto al final de cada uno.
 // Con la cámara de adelante la imagen sale como espejo: «su izquierda» queda a la izquierda de la pantalla.
-function rosRetoPintar(pasos, i) {
-  const p = pasos[i];
-  $('ros-reto').hidden = false;
-  $('ros-reto-n').textContent = `Paso ${i + 1} de ${pasos.length}`;
-  $('ros-reto-f').textContent = p === 'frente' ? '🙂' : ((p === 'izquierda') === _ros.frontal ? '⬅️' : '➡️');
-  $('ros-reto-t').textContent = ROS_PASO[p] || p;
+// m = { video, reto, n, f, t, b } (los elementos de la cámara); sigue() dice si la pantalla sigue abierta.
+async function rosCorrerReto(m, pasos, frontal, sigue) {
+  const fotos = [];
+  try {
+    for (let i = 0; i < pasos.length; i++) {
+      const p = pasos[i];
+      m.reto.hidden = false;
+      m.n.textContent = `Paso ${i + 1} de ${pasos.length}`;
+      m.f.textContent = p === 'frente' ? '🙂' : ((p === 'izquierda') === frontal ? '⬅️' : '➡️');
+      m.t.textContent = ROS_PASO[p] || p;
+      await rosBarra(m.b, i === pasos.length - 1 ? 1800 : 2200);
+      const foto = sigue() ? rosFotoVideo(m.video) : null;
+      if (!foto) throw new Error('Se interrumpió la prueba de vida: la cámara se apagó.');
+      fotos.push(foto);
+      const marco = m.video.parentElement;
+      marco.classList.add('ros-flash'); setTimeout(() => marco.classList.remove('ros-flash'), 160);
+    }
+  } finally { m.reto.hidden = true; }
+  return fotos;
 }
-function rosEsperar(ms) {
-  const b = $('ros-reto-b');
+function rosBarra(b, ms) {
   if (b) {
     b.style.transition = 'none'; b.style.width = '0%';
     void b.offsetWidth;   // reinicia la barra
@@ -43426,17 +43466,8 @@ async function rosVida() {
     const pasos = Array.isArray(reto.pasos) ? reto.pasos : [];
     if (!reto.ficha || pasos.length !== 4) throw new Error('La prueba de vida no es válida: intente de nuevo.');
     rosMsg('🙂 Siga las instrucciones que salen sobre la cámara.', 'espera');
-    const fotos = [];
-    for (let i = 0; i < pasos.length; i++) {
-      rosRetoPintar(pasos, i);
-      await rosEsperar(i === pasos.length - 1 ? 1800 : 2200);
-      const f = currentView === 'rostro' && rosCamaraLista() ? rosFoto() : null;
-      if (!f) throw new Error('Se interrumpió la prueba de vida: la cámara se apagó.');
-      fotos.push(f);
-      const m = $('ros-video').parentElement;
-      m.classList.add('ros-flash'); setTimeout(() => m.classList.remove('ros-flash'), 160);
-    }
-    $('ros-reto').hidden = true;
+    const fotos = await rosCorrerReto({ video: $('ros-video'), reto: $('ros-reto'), n: $('ros-reto-n'), f: $('ros-reto-f'),
+      t: $('ros-reto-t'), b: $('ros-reto-b') }, pasos, _ros.frontal, () => currentView === 'rostro' && rosCamaraLista());
     rosMsg('⏳ Revisando los giros y comparando con su cara…', 'espera');
     const r = await rosLlamar({ accion: 'vida', ficha: reto.ficha, referencia: _ros.ref, imagenes: fotos });
     _ros.cobradas += r.cobradas || 0;
@@ -43542,6 +43573,317 @@ function rosClick(e) {
   else if (a === 'vida') rosVida();
   else if (a === 'verificar') rosVerificar();
   else if (a === 'olvidar') { _ros.ref = null; _ros.intentos = []; _ros.res = null; rosMsg('Se borró su cara de esta página.', 'bien'); rosPintar(); }
+}
+// ---------- 🛡️ Ingreso con la cara para administración (12/12, sql/241, MODO PRUEBA) ----------
+// Solo las cuentas de administración que estén en rostro_cuentas (Gerencia NO). La función rostro-ingreso guarda la
+// foto de referencia en un compartimento privado y compara contra ELLA: la página nunca manda la referencia.
+// · Al entrar (showApp → rostroPuerta): si la cuenta registró su cara y esta sesión no ha pasado la cara, se tapa el
+//   ERP con la prueba de vida (3 giros al azar). Se pide una vez por sesión. En modo prueba se puede «Entrar sin la
+//   cara»: queda en la 🔐 Auditoría de accesos.
+// · ⚙️ → 🛡️ Mi ingreso con la cara: autorización (Ley 1581), registrar / borrar la cara y la lista de las cuentas.
+const ROSTRO_AUTORIZACION = [
+  'Autorizo a Autobuses El Poblado Laureles (APL) a tratar mi imagen facial, que es un dato sensible, con una sola finalidad: confirmar que soy yo cuando entro al ERP.',
+  'Es voluntario: no estoy obligado a autorizarlo, y mientras dure la prueba puedo entrar sin la cara.',
+  'Se guarda una foto de mi cara en un lugar privado del ERP. Para compararla, la foto se envía a Amazon Web Services (AWS), en Estados Unidos.',
+  'Puedo consultar, cambiar o borrar mi cara cuando quiera desde esta página, y revocar esta autorización.',
+  'Ley 1581 de 2012 y Decreto 1377 de 2013 (protección de datos personales).',
+];
+const rosRetoHtml = (p) => `<div class="ros-reto" id="${p}-reto" hidden><div class="ros-reto-n" id="${p}-reto-n"></div>
+  <div class="ros-reto-f" id="${p}-reto-f"></div><div class="ros-reto-t" id="${p}-reto-t"></div>
+  <div class="ros-reto-barra"><i id="${p}-reto-b"></i></div></div>`;
+const rosMarcas = (p) => ({ video: $(`${p}-video`), reto: $(`${p}-reto`), n: $(`${p}-reto-n`), f: $(`${p}-reto-f`),
+  t: $(`${p}-reto-t`), b: $(`${p}-reto-b`) });
+const rosFecha = (x) => (x ? new Date(x).toLocaleString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric',
+  hour: '2-digit', minute: '2-digit' }) : '—');
+
+// Cámara para la puerta y para la página (la de 🙂 Prueba tiene la suya)
+// vigente(): si ya no lo está cuando la cámara responde (se cerró la ventana o se pidió otra), se apaga sin tocar el video
+async function rosAbrirCamara(vid, sin, frontal, vigente = () => true, apagada = 'La cámara se apagó sola: vuelva a encenderla.') {
+  if (!vid || !sin) return null;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    sin.textContent = 'Este navegador no deja usar la cámara.'; sin.hidden = false; return null;
+  }
+  sin.textContent = 'Encendiendo la cámara…'; sin.hidden = false;
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: frontal ? 'user' : 'environment', width: { ideal: 1280 }, height: { ideal: 960 } } });
+    if (!vigente()) { st.getTracks().forEach((t) => t.stop()); return null; }
+    // si el celular la apaga (otra app la tomó, se bloqueó la pantalla) lo dice; stop() propio no dispara «ended»
+    st.getVideoTracks().forEach((t) => t.addEventListener('ended', () => { if (vigente()) { sin.textContent = apagada; sin.hidden = false; } }));
+    vid.srcObject = st;
+    vid.classList.toggle('espejo', frontal);
+    await vid.play().catch(() => {});
+    sin.hidden = true;
+    return st;
+  } catch (e) {
+    if (!vigente()) return null;
+    sin.textContent = e && e.name === 'NotAllowedError'
+      ? 'No dio permiso para la cámara. Actívelo en el candado de la barra de direcciones.' : 'No se pudo encender la cámara.';
+    sin.hidden = false;
+    return null;
+  }
+}
+const rosViva = (st) => !!st && st.getVideoTracks().some((t) => t.readyState === 'live');
+function rosCerrarCamara(st, vid) {
+  if (st) st.getTracks().forEach((t) => t.stop());
+  if (vid) vid.srcObject = null;
+}
+
+// ----- la puerta al entrar
+const _rpu = { stream: null, frontal: true, ocupado: false, fin: null, fallos: 0, gen: 0 };   // gen: si cambia mientras la cámara enciende, esa cámara se apaga
+async function rostroPuerta() {
+  let est = null;
+  try { const { data, error } = await sb.rpc('mi_rostro'); if (!error) est = data; } catch (_e) { /* sin sql/241: no se pide */ }
+  ROSTRO = est;
+  if (!est || !est.habilitada || !est.registrada || est.sesion) return true;
+  return new Promise((resolve) => { _rpu.fin = resolve; rpuAbrir(est); });
+}
+function rpuAbrir(est) {
+  const vieja = $('rpu'); if (vieja) vieja.remove();
+  _rpu.fallos = 0; _rpu.ocupado = false;
+  const prueba = est.modo === 'prueba';
+  const d = document.createElement('div');
+  d.id = 'rpu'; d.className = 'rpu-fondo';
+  d.innerHTML = `<div class="rpu-caja" role="dialog" aria-modal="true" aria-labelledby="rpu-tit">
+    <h2 id="rpu-tit">🛡️ Confirme que es usted</h2>
+    <p class="rpu-sub">Esta cuenta entra con la cara. Con buena luz, mire la cámara, toque <b>Empezar</b> y gire la cabeza
+      como le vaya diciendo.</p>
+    <div class="ros-marco rpu-marco"><video id="rpu-video" autoplay playsinline muted></video><div class="ros-ovalo"></div>
+      ${rosRetoHtml('rpu')}<div class="ros-sin" id="rpu-sin">Encendiendo la cámara…</div></div>
+    <div class="ros-msg" id="rpu-msg" hidden></div>
+    <button type="button" class="btn ros-entrar rpu-empezar" data-rpu="empezar">Empezar</button>
+    <div class="rpu-pie">
+      <button type="button" class="btn" data-rpu="girar">🔄 Cambiar cámara</button>
+      ${prueba ? '<button type="button" class="btn" data-rpu="omitir">Entrar sin la cara</button>' : ''}
+      <button type="button" class="btn" data-rpu="salir">Cerrar sesión</button>
+    </div>
+    ${prueba ? '<p class="rpu-nota">Modo prueba: si entra sin la cara, queda anotado en la 🔐 Auditoría de accesos.</p>' : ''}
+  </div>`;
+  d.addEventListener('click', rpuClick);
+  document.body.appendChild(d);
+  rpuCamara();
+}
+async function rpuCamara() {
+  rosCerrarCamara(_rpu.stream, $('rpu-video')); _rpu.stream = null;
+  const gen = ++_rpu.gen;
+  const vigente = () => gen === _rpu.gen && !!$('rpu');   // se cerró la ventana o se pidió otra cámara mientras encendía
+  const st = await rosAbrirCamara($('rpu-video'), $('rpu-sin'), _rpu.frontal, vigente, 'La cámara se apagó sola: toque «🔄 Cambiar cámara» para encenderla otra vez.');
+  if (st && vigente()) _rpu.stream = st; else rosCerrarCamara(st, null);
+}
+function rpuMsg(txt, tipo) {
+  const m = $('rpu-msg'); if (!m) return;
+  m.textContent = txt || ''; m.className = 'ros-msg ' + (tipo || ''); m.hidden = !txt;
+}
+function rpuOcupado(si) { _rpu.ocupado = si; document.querySelectorAll('#rpu [data-rpu]').forEach((b) => { b.disabled = si; }); }
+function rpuCerrar(valor) {
+  _rpu.gen++;
+  rosCerrarCamara(_rpu.stream, $('rpu-video')); _rpu.stream = null;
+  const d = $('rpu'); if (d) d.remove();
+  const fin = _rpu.fin; _rpu.fin = null;
+  if (fin) fin(valor);
+}
+async function rpuEmpezar() {
+  if (!rosViva(_rpu.stream) || !$('rpu-video').videoWidth) { rpuMsg('Primero permita la cámara (o toque «🔄 Cambiar cámara»).', 'mal'); return; }
+  rpuOcupado(true); rpuMsg('⏳ Preparando…', 'espera');
+  try {
+    const reto = await rosInvocar('rostro-ingreso', { accion: 'reto', objetivo: 'ingreso' });
+    rpuMsg('🙂 Siga las instrucciones que salen sobre la cámara.', 'espera');
+    const fotos = await rosCorrerReto(rosMarcas('rpu'), reto.pasos || [], _rpu.frontal, () => !!$('rpu') && rosViva(_rpu.stream));
+    rpuMsg('⏳ Comparando con su cara registrada…', 'espera');
+    const r = await rosInvocar('rostro-ingreso', { accion: 'ingresar', ficha: reto.ficha, imagenes: fotos });
+    if (r.entra) {
+      rpuMsg(`✅ Es usted · ${rosN(r.parecido, 2)} % de parecido`, 'bien');
+      if (ROSTRO) ROSTRO.sesion = 'verificada';
+      setTimeout(() => rpuCerrar(true), 900);
+      return;
+    }
+    _rpu.fallos++;
+    rpuMsg(`❌ ${r.motivo || 'No coincidió.'} Intente de nuevo.`, 'mal');
+  } catch (e) { rpuMsg(e.message, 'mal'); }
+  finally { if ($('rpu')) rpuOcupado(false); }
+}
+async function rpuOmitir() {
+  if (!confirm('¿Entrar sin la cara? Queda anotado en la auditoría de accesos.')) return;
+  rpuOcupado(true);
+  try {
+    await rosInvocar('rostro-ingreso', { accion: 'omitir', motivo: _rpu.fallos ? `después de ${_rpu.fallos} intento(s)` : 'sin intentarlo' });
+    if (ROSTRO) ROSTRO.sesion = 'omitida';
+  } catch (_e) { /* modo prueba: si la función no responde, igual entra (sin anotarlo) */ }
+  rpuCerrar(true);
+}
+async function rpuSalir() {
+  rpuCerrar(false);
+  try { await sb.rpc('registrar_cierre'); } catch { /* no bloquea */ }
+  await sb.auth.signOut({ scope: 'local' });
+}
+function rpuClick(e) {
+  const b = e.target.closest('[data-rpu]');
+  if (!b || b.disabled || _rpu.ocupado) return;
+  const a = b.dataset.rpu;
+  if (a === 'empezar') rpuEmpezar();
+  else if (a === 'girar') { _rpu.frontal = !_rpu.frontal; rpuCamara(); }
+  else if (a === 'omitir') rpuOmitir();
+  else if (a === 'salir') rpuSalir();
+}
+
+// ----- la página ⚙️ → 🛡️ Mi ingreso con la cara
+const _rfa = { stream: null, frontal: true, ocupado: false, timer: null, est: null, lista: [], gen: 0 };
+function rfaVista() {
+  let v = $('rostrocuenta-view');
+  if (v) return v;
+  v = document.createElement('div');
+  v.id = 'rostrocuenta-view'; v.className = 'malla-view ros-vista'; v.hidden = true;
+  v.innerHTML = `<div class="toolbar"><h2>🛡️ Mi ingreso con la cara</h2><span class="ros-chip">MODO PRUEBA · administración</span></div>
+    <p class="dc-nota">Después de la clave, el ERP le pide la <b>prueba de vida</b> (3 giros de cabeza al azar) y la compara con
+      la cara que registre aquí. Se pide una vez por sesión. Mientras dure la prueba puede entrar sin la cara: queda anotado
+      en la 🔐 Auditoría de accesos. Cada registro o ingreso cuesta ≈ US$ 0,004.</p>
+    <div class="ros-cuerpo">
+      <div class="ros-cam">
+        <div class="ros-marco"><video id="rfa-video" autoplay playsinline muted></video><div class="ros-ovalo"></div>
+          ${rosRetoHtml('rfa')}<div class="ros-sin" id="rfa-sin">Toque «📷 Encender cámara».</div></div>
+        <div class="ros-botones">
+          <button type="button" class="btn" data-rfa="camara">📷 Encender cámara</button>
+          <button type="button" class="btn" data-rfa="girar" title="Cámara de adelante o de atrás">🔄 Cambiar cámara</button>
+        </div>
+        <div class="ros-msg" id="rfa-msg" hidden></div>
+      </div>
+      <div class="ros-lado">
+        <div id="rfa-accion"></div>
+        <h3 class="ros-h3">Cuentas con ingreso con la cara</h3>
+        <div id="rfa-lista" class="ros-scroll"></div>
+      </div>
+    </div>`;
+  v.addEventListener('click', rfaClick);
+  v.addEventListener('change', (e) => { if (e.target.id === 'rfa-acepto') rfaPintar(); });
+  const ancla = $('perfilstats-view');
+  (ancla && ancla.parentElement ? ancla.parentElement : document.body).appendChild(v);
+  return v;
+}
+async function openRostroCuenta() {
+  if (!efIsAdmin()) return;
+  closeMenu();
+  if (mapaFlotante) cerrarMapaFlotante();
+  cerrarRecorridoBus();
+  cerrarPanelesFlotantes();
+  if (mapTimer) { clearInterval(mapTimer); mapTimer = null; }
+  if (_rutasTimer) { clearInterval(_rutasTimer); _rutasTimer = null; }
+  $('app').classList.remove('view-map');
+  currentView = 'rostrocuenta';
+  ocultarVistas('rostrocuenta-view');
+  rfaVista().hidden = false;
+  document.querySelectorAll('#sidebar button').forEach((b) => b.classList.remove('active'));
+  $('nav-rostrocuenta')?.classList.add('active');
+  window.scrollTo(0, 0);
+  await rfaCargar();
+  rfaCamara();
+}
+async function rfaCargar() {
+  try { const { data, error } = await sb.rpc('mi_rostro'); if (!error) { _rfa.est = data; ROSTRO = data; } } catch (_e) { /* sin sql/241 */ }
+  try { const { data, error } = await sb.rpc('rostro_listar'); _rfa.lista = error ? [] : (data || []); } catch (_e) { _rfa.lista = []; }
+  rfaPintar();
+}
+async function rfaCamara() {
+  rfaApagar();
+  if (!_rfa.est || !_rfa.est.habilitada) return;
+  const gen = ++_rfa.gen;
+  const vigente = () => gen === _rfa.gen && currentView === 'rostrocuenta';   // se salió o se pidió otra cámara mientras encendía
+  const st = await rosAbrirCamara($('rfa-video'), $('rfa-sin'), _rfa.frontal, vigente, 'La cámara se apagó sola: toque «📷 Encender cámara».');
+  if (!st || !vigente()) { rosCerrarCamara(st, null); return; }
+  _rfa.stream = st;
+  if (st) _rfa.timer = setInterval(() => { if (currentView !== 'rostrocuenta' || rfaVista().hidden || document.hidden) rfaApagar(); }, 1000);
+}
+function rfaApagar() {
+  _rfa.gen++;
+  if (_rfa.timer) { clearInterval(_rfa.timer); _rfa.timer = null; }
+  rosCerrarCamara(_rfa.stream, $('rfa-video')); _rfa.stream = null;
+  const sin = $('rfa-sin'); if (sin) { sin.textContent = 'Cámara apagada. Toque «📷 Encender cámara».'; sin.hidden = false; }
+}
+function rfaMsg(txt, tipo) {
+  const m = $('rfa-msg'); if (!m) return;
+  m.textContent = txt || ''; m.className = 'ros-msg ' + (tipo || ''); m.hidden = !txt;
+}
+function rfaOcupado(si, txt) {
+  _rfa.ocupado = si;
+  rfaVista().querySelectorAll('[data-rfa]').forEach((b) => { b.disabled = si; });
+  if (si) rfaMsg('⏳ ' + txt, 'espera');
+  else rfaPintar();
+}
+function rfaPintar() {
+  const v = rfaVista(), est = _rfa.est, acc = $('rfa-accion');
+  v.querySelector('.ros-cam').hidden = !(est && est.habilitada);
+  if (!est || !est.habilitada) {
+    acc.innerHTML = `<div class="ros-vacio">${est ? 'Esta cuenta no tiene habilitado el ingreso con la cara. Por ahora es solo para las cuentas de administración escogidas para la prueba.'
+      : 'Todavía no está instalado el ingreso con la cara.'}</div>`;
+  } else if (!est.registrada) {
+    const acepto = !!($('rfa-acepto') && $('rfa-acepto').checked);
+    acc.innerHTML = `<div class="rfa-aut"><h3>Autorización de datos biométricos</h3>
+        <ul>${ROSTRO_AUTORIZACION.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
+        <label class="rfa-acepto"><input type="checkbox" id="rfa-acepto"${acepto ? ' checked' : ''}>
+          Leí y autorizo el tratamiento de mi imagen facial para entrar al ERP.</label></div>
+      <button type="button" class="btn ros-entrar rfa-ancho" data-rfa="registrar"${acepto ? '' : ' disabled'}>Registrar mi cara (con prueba de vida)</button>`;
+  } else {
+    const s = est.sesion === 'verificada' ? '✅ entró con la cara' : est.sesion === 'omitida' ? '⏭️ entró sin la cara' : '—';
+    acc.innerHTML = `<div class="ros-tarjeta bien"><div class="ros-tit">✅ Su cara está registrada</div>
+      <div class="ros-datos"><span>Desde <b>${esc(rosFecha(est.registrada_en))}</b></span>
+        <span>Modo <b>${est.modo === 'prueba' ? 'prueba' : 'obligatorio'}</b></span><span>En esta sesión: <b>${s}</b></span></div>
+      <p class="rfa-p">Cuando entre al ERP, después de la clave, le pedirá la prueba de vida.</p>
+      <div class="ros-botones">
+        <button type="button" class="btn" data-rfa="rehacer">🔄 Volver a registrar mi cara</button>
+        <button type="button" class="btn" data-rfa="borrar">🗑️ Borrar mi cara</button></div>
+      ${est.sesion === 'verificada' ? '' : '<p class="rfa-p muted">Para cambiar o borrar su cara, primero entre con ella: cierre sesión y vuelva a entrar.</p>'}
+    </div>`;
+  }
+  const L = _rfa.lista || [];
+  $('rfa-lista').innerHTML = !L.length ? '<div class="ros-vacio">Sin cuentas habilitadas.</div>'
+    : `<table class="ros-int"><thead><tr><th>Persona</th><th>Cara</th><th>Último ingreso</th>
+      <th title="Con la cara · no coincidió · sin la cara">Últimos 7 días</th><th></th></tr></thead><tbody>${L.map((x) => `<tr>
+      <td>${esc(x.nombre)}${x.soy_yo ? ' <span class="muted">(usted)</span>' : ''}</td>
+      <td>${x.registrada ? `✅ desde ${esc(rosFecha(x.registrada_en))}` : '— sin registrar'}</td>
+      <td>${esc(rosFecha(x.ultimo_ok))}</td>
+      <td title="Con la cara · no coincidió · sin la cara">✅ ${x.ok_7d || 0} · ❌ ${x.fallidas_7d || 0} · ⏭️ ${x.omitidas_7d || 0}</td>
+      <td>${!x.soy_yo && x.registrada ? `<button type="button" class="btn" data-rfa="quitar" data-uid="${esc(x.user_id)}" title="Quitar la cara de esta cuenta">🗑️ Quitar</button>` : ''}</td>
+    </tr>`).join('')}</tbody></table>`;
+  if (_rfa.ocupado) v.querySelectorAll('[data-rfa]').forEach((b) => { b.disabled = true; });
+}
+async function rfaRegistrar(yaAutorizo) {
+  if (!yaAutorizo && !($('rfa-acepto') && $('rfa-acepto').checked)) { rfaMsg('Primero lea y marque la autorización.', 'mal'); return; }
+  if (!rosViva(_rfa.stream) || !$('rfa-video').videoWidth) { rfaMsg('Primero encienda la cámara (toque «📷 Encender cámara»).', 'mal'); return; }
+  rfaOcupado(true, 'Preparando…');
+  try {
+    const reto = await rosInvocar('rostro-ingreso', { accion: 'reto', objetivo: 'registro' });
+    rfaMsg('🙂 Siga las instrucciones que salen sobre la cámara.', 'espera');
+    const fotos = await rosCorrerReto(rosMarcas('rfa'), reto.pasos || [], _rfa.frontal, () => currentView === 'rostrocuenta' && rosViva(_rfa.stream));
+    rfaMsg('⏳ Revisando y guardando su cara…', 'espera');
+    const r = await rosInvocar('rostro-ingreso', { accion: 'registrar', ficha: reto.ficha, imagenes: fotos, autorizo: true });
+    if (r.ok) {
+      rfaMsg('✅ Su cara quedó registrada. La próxima vez que entre al ERP le pedirá la prueba de vida.', 'bien');
+      await rfaCargar();
+    } else rfaMsg(`❌ No se registró: ${r.motivo || 'intente de nuevo.'}`, 'mal');
+  } catch (e) { rfaMsg(e.message, 'mal'); }
+  finally { rfaOcupado(false); }
+}
+async function rfaBorrar(uid) {
+  const fila = uid ? (_rfa.lista || []).find((x) => x.user_id === uid) : null;
+  if (!confirm(uid ? `¿Quitar la cara de ${fila ? fila.nombre : 'esa cuenta'}? Tendrá que registrarla otra vez.`
+    : '¿Borrar su cara? Para volver a entrar con ella tendrá que registrarla otra vez.')) return;
+  rfaOcupado(true, 'Borrando…');
+  try {
+    await rosInvocar('rostro-ingreso', uid ? { accion: 'borrar', user_id: uid } : { accion: 'borrar' });
+    rfaMsg(uid ? 'Se quitó esa cara.' : 'Se borró su cara.', 'bien');
+    await rfaCargar();
+  } catch (e) { rfaMsg(e.message, 'mal'); }
+  finally { rfaOcupado(false); }
+}
+function rfaClick(e) {
+  const b = e.target.closest('[data-rfa]');
+  if (!b || b.disabled || _rfa.ocupado) return;
+  const a = b.dataset.rfa;
+  if (a === 'camara') rfaCamara();
+  else if (a === 'girar') { _rfa.frontal = !_rfa.frontal; rfaCamara(); }
+  else if (a === 'registrar') rfaRegistrar(false);
+  else if (a === 'rehacer') rfaRegistrar(true);
+  else if (a === 'borrar') rfaBorrar(null);
+  else if (a === 'quitar') rfaBorrar(b.dataset.uid);
 }
 
 init();

@@ -5734,3 +5734,24 @@ body:has(#msj-panel:not([hidden])) #msj-pila { display: none; }
 .ros-calc { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
 .ros-calc label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
 .ros-calc input { min-height: 38px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; width: 100%; box-sizing: border-box; }
+/* 🛡️ ingreso con la cara de administración: la puerta al entrar (rpu-) y la página (rfa-), sql/241 (12/12) */
+.ros-cam[hidden] { display: none; }
+.rpu-fondo { position: fixed; inset: 0; z-index: 5000; background: rgba(15,23,42,.92); display: flex; align-items: flex-start;
+  justify-content: center; padding: 12px; overflow-y: auto; }
+.rpu-caja { width: 100%; max-width: 420px; margin: auto 0; background: var(--surface, #fff); border-radius: 16px; padding: 16px;
+  display: flex; flex-direction: column; gap: 10px; box-shadow: 0 20px 50px rgba(0,0,0,.4); }
+.rpu-caja h2 { margin: 0; font-size: 20px; }
+.rpu-sub { margin: 0; font-size: 13.5px; color: var(--muted); }
+.ros-marco.rpu-marco { max-height: 52vh; }
+.btn.rpu-empezar { min-height: 48px; font-size: 16px; font-weight: 700; }
+.rpu-pie { display: flex; flex-wrap: wrap; gap: 8px; }
+.rpu-pie .btn { flex: 1 1 auto; min-height: 40px; }
+.rpu-nota { margin: 0; font-size: 12px; color: var(--muted); text-align: center; }
+.rfa-aut { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: #f8fafc; }
+.rfa-aut h3 { margin: 0 0 6px; font-size: 15px; }
+.rfa-aut ul { margin: 0 0 10px; padding-left: 18px; font-size: 13px; color: #334155; display: flex; flex-direction: column; gap: 4px; }
+.rfa-acepto { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.rfa-acepto input { margin-top: 2px; width: 18px; height: 18px; flex: none; }
+.btn.rfa-ancho { width: 100%; min-height: 46px; margin-top: 8px; font-weight: 700; }
+.rfa-p { margin: 8px 0 0; font-size: 13px; }
+.aud-cara { font-size: 11.5px; margin-top: 3px; white-space: normal; max-width: 260px; }
