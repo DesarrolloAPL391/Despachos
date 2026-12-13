@@ -5809,6 +5809,7 @@ async function recorridoAlEntrar() {
 // Lo que sale al entrar, en orden: el recorrido (si toca) y si no, ✨ Novedades. Nunca los dos juntos.
 async function avisarAlEntrar() {
   if (await recorridoAlEntrar()) return;
+  if (rfaInvitar(avisarNovedades)) return;   // 🛡️ (13/12): si invita a registrar la cara, ✨ Novedades sale al tocar «Después»
   avisarNovedades();
 }
 
@@ -43926,6 +43927,45 @@ function rfaVista() {
   const ancla = $('perfilstats-view');
   (ancla && ancla.parentElement ? ancla.parentElement : document.body).appendChild(v);
   return v;
+}
+// 🛡️ Invitación al entrar (13/12): SOLO a la cuenta de administración habilitada para entrar con la cara que todavía no la
+// registró, una vez al día. NO obliga: registrar la cara es voluntario y con autorización (Ley 1581). «Registrar ahora»
+// abre 🛡️ Mi ingreso con la cara; «Después» (o cerrar) la deja para mañana y sigue con lo que tocara (✨ Novedades).
+// Devuelve true si la mostró. Prefijo rfi- (libre).
+function rfaInvitar(alCerrar) {
+  if (!efIsAdmin() || !ROSTRO || !ROSTRO.habilitada || ROSTRO.registrada) return false;
+  const hoy = hoyServidor();
+  try {
+    if (localStorage.getItem('rfi-visto') === hoy) return false;
+    localStorage.setItem('rfi-visto', hoy);
+  } catch (_e) { /* sin almacenamiento: se invita igual */ }
+  const vieja = $('rfi-modal'); if (vieja) vieja.remove();
+  const m = document.createElement('div');
+  m.id = 'rfi-modal'; m.className = 'modal';
+  m.innerHTML = `<div class="modal-card rfi-card" role="dialog" aria-modal="true" aria-labelledby="rfi-tit">
+    <div class="modal-head"><h3 id="rfi-tit">🛡️ Esta cuenta puede entrar con la cara</h3><span class="spacer"></span>
+      <button type="button" class="icon-btn" data-rfi="despues" aria-label="Cerrar">✕</button></div>
+    <div class="rfi-body">
+      <p>Administración tiene en <b>prueba</b> la entrada con la cara: después de la clave, la app confirma que es usted
+        con la cámara (3 giros de cabeza en un orden al azar, que revisa Amazon).</p>
+      <p>Para usarla, registre <b>su propia cara</b> una sola vez. Antes se le pide la autorización de datos biométricos
+        (Ley 1581): es voluntario y la puede borrar en esa misma página.</p>
+      <p class="rfi-nota">Toma menos de un minuto: buena luz y el celular a la altura de la cara. Si toca «Después», se lo
+        recordamos mañana; también está en ⚙️ Administración → 🛡️ Mi ingreso con la cara.</p>
+    </div>
+    <div class="modal-foot"><span class="spacer"></span>
+      <button type="button" class="btn" data-rfi="despues">Después</button>
+      <button type="button" class="btn btn-primary" data-rfi="ahora">Registrar ahora</button></div>
+  </div>`;
+  m.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rfi]');
+    if (e.target !== m && !b) return;
+    m.remove();
+    if (b && b.dataset.rfi === 'ahora') openRostroCuenta();
+    else if (alCerrar) alCerrar();
+  });
+  document.body.appendChild(m);
+  return true;
 }
 async function openRostroCuenta() {
   if (!efIsAdmin()) return;

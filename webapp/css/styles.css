@@ -5733,6 +5733,11 @@ body:has(#msj-panel:not([hidden])) #msj-pila { display: none; }
 .ros-ovalo.listo { border: 5px solid #22c55e; box-shadow: 0 0 0 999px rgba(22,101,52,.35), 0 0 28px 8px rgba(34,197,94,.9); }
 .ros-marco.ros-guiado .ros-reto-barra { display: none; }
 .ros-marco.ros-guiado .ros-reto-ayuda { font-size: 15px; font-weight: 700; }
+/* 🛡️ Invitación a registrar la cara al entrar (13/12) */
+.rfi-card { max-width: 480px; }
+.rfi-body { padding: 14px 20px 4px; overflow: auto; line-height: 1.5; }
+.rfi-body p { margin: 0 0 10px; }
+.rfi-nota { font-size: 13px; color: var(--muted, #64748b); }
 .ros-motivo { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: #fef2f2; color: #991b1b; font-size: 13.5px; font-weight: 600; }
 .ros-scroll { overflow-x: auto; }
 .ros-pasos { margin-top: 8px; }
