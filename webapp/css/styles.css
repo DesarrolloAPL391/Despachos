@@ -5467,6 +5467,28 @@ body:has(#msj-panel:not([hidden])) #msj-pila { display: none; }
 .revl-res { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: #fffbeb; border: 1px solid #fde68a; font-size: 13px; }
 .revl-res p { margin: 0; }
 .revl-res ul { margin: 4px 0 0; padding-left: 18px; max-height: 200px; overflow: auto; }
+/* 🚨 Los casos del vigilante dentro de «Revisar varios» (13/12/2026) */
+.revl-vigsec { margin: 10px 0 6px; padding: 10px 12px; border: 1px solid #fed7aa; background: #fff7ed; border-radius: 10px; display: grid; gap: 6px; }
+.revl-vigsec h4 { margin: 0; font-size: 14px; color: #9a3412; }
+.revl-vigsec h4 small { font-weight: 400; color: var(--muted); }
+.revl-casos summary { cursor: pointer; font-size: 13px; color: var(--primary); }
+.revl-casos[open] { max-height: 340px; overflow: auto; }
+.revl-caso { border-top: 1px dashed #fdba74; padding: 8px 0 4px; font-size: 13px; line-height: 1.4; display: grid; gap: 4px; }
+.revl-caso:first-of-type { margin-top: 6px; }
+.revl-caso-t small { color: var(--muted); }
+.revl-caso-r { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.revl-caso-r label { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; }
+.revl-caso-r label[hidden] { display: none; }
+.revl-caso-r select { font-size: 12.5px; padding: 3px 6px; max-width: 100%; }
+.revl-caso-hecho { opacity: .7; }
+.revl-caso-ya { color: #166534; font-weight: 600; font-size: 12.5px; }
+.revl-vig-ok { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; font-weight: 600; color: #7c2d12; cursor: pointer; }
+.revl-vig-ok input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: #ea580c; flex: none; }
+/* 🛰️ La salida por GPS debajo de la hora en ✅ Revisión de viajes (13/12/2026) */
+.rev-tabla td.rev-hora { white-space: nowrap; }
+.rev-tabla .rev-gps { display: block; font-size: 11.5px; color: #047857; font-weight: 600; }
+.rev-tabla .rev-gps i { font-style: normal; font-weight: 400; color: var(--muted); }
+.rev-tabla .rev-gps i.rev-gps-ojo { color: #b91c1c; font-weight: 600; }
 
 /* 📊 Cumplimiento de revisiones (09/12, LOCAL): azul = a tiempo, azul claro = tarde, naranja = falta (validados para daltonismo) */
 .rcu { display: grid; gap: 12px; }
@@ -5531,11 +5553,11 @@ body:has(#msj-panel:not([hidden])) #msj-pila { display: none; }
 .rcu-aviso { background: #fff7ed; border: 1px solid #fed7aa; color: #7c2d12; border-radius: 10px; padding: 8px 10px; font-size: 12.5px; margin-top: 10px; }
 .rcu-mas { margin-top: 8px; margin-right: 6px; }
 .rcu-wrap { overflow-x: auto; }
-.rcu-mon { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 13px; }
+.rcu-mon { width: 100%; min-width: 1080px; border-collapse: collapse; font-size: 13px; }
 .rcu-mon th { text-align: left; font-size: 12px; color: #6b6b6b; font-weight: 600; padding: 6px 8px; border-bottom: 1px solid #e7e5e4; white-space: nowrap; }
 .rcu-mon td { padding: 7px 8px; border-bottom: 1px solid #f1f0ee; vertical-align: middle; }
 .rcu-mon .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.rcu-mon td:nth-child(6) { min-width: 120px; }
+.rcu-mon td:nth-child(9) { min-width: 120px; }
 .rcu-nbar { display: flex; align-items: center; gap: 8px; min-width: 150px; }
 .rcu-nbar .rcu-hb-bar { flex: 1; }
 .rcu-tabla { margin-top: 6px; font-size: 13px; }
@@ -5768,3 +5790,59 @@ body:has(#msj-panel:not([hidden])) #msj-pila { display: none; }
 .btn.rfa-ancho { width: 100%; min-height: 46px; margin-top: 8px; font-weight: 700; }
 .rfa-p { margin: 8px 0 0; font-size: 13px; }
 .aud-cara { font-size: 11.5px; margin-top: 3px; white-space: normal; max-width: 260px; }
+/* 🔔 Alertas de GPS para los monitores (sql/242, 13/12/2026, LOCAL): van en la pila de los 💬 mensajes y no se cierran hasta reportar */
+.alg-card { pointer-events: auto; background: var(--surface); border-radius: 14px; border-left: 5px solid #f47230;
+  box-shadow: 0 12px 32px rgba(0,0,0,.22); padding: 12px 14px; animation: msj-entra .25s ease-out; }
+.alg-card.t-gps_mudo, .alg-card.t-cargador { border-left-color: var(--primary); background: #fff5f5; }
+.alg-card.resumen { border-left-color: #64748b; background: var(--surface); }
+.msj-pila.alg-min .alg-card[data-alg] { display: none; }
+.msj-pila.alg-oculta .alg-card { display: none; }
+.alg-card-pie { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.alg-card-pie .btn { padding: 6px 12px; font-size: 13px; }
+.alg-top { display: flex; gap: 8px; align-items: center; }
+.alg-top b { flex: 1; font-size: 15px; line-height: 1.3; }
+.alg-ico { font-size: 20px; line-height: 1; flex: none; }
+.alg-btn-min { background: transparent; border: 0; color: var(--muted); font-size: 14px; cursor: pointer; padding: 0 4px; line-height: 1; }
+.alg-bus { font-weight: 700; font-size: 13.5px; color: #1f2937; margin-top: 4px; }
+.alg-txt { font-size: 13.5px; line-height: 1.45; color: #1f2937; margin-top: 4px; }
+.alg-donde, .alg-cuando { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+.alg-res { margin-top: 6px; font-size: 12.5px; color: #166534; background: #f0fdf4; border-radius: 8px; padding: 4px 8px; }
+.alg-form { display: grid; gap: 6px; margin-top: 8px; }
+.alg-form select, .alg-form textarea { font: inherit; font-size: 13.5px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px;
+  background: #fff; width: 100%; box-sizing: border-box; }
+.alg-form textarea { resize: vertical; min-height: 44px; }
+.alg-form-pie { display: flex; align-items: center; gap: 8px; }
+.alg-form-pie .btn { padding: 6px 12px; font-size: 13px; }
+.alg-err { font-size: 12px; color: #b91c1c; }
+.alg-lista { display: grid; gap: 10px; }
+.alg-item { background: #fff; border: 1px solid var(--border); border-left: 5px solid #f47230; border-radius: 12px; padding: 10px 14px; }
+.alg-item.ok { border-left-color: #257de0; }
+.alg-item-top { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.alg-item-t { flex: 1; min-width: 0; }
+.alg-item-t .alg-bus { display: inline; margin: 0 0 0 8px; font-weight: 600; color: #52514e; }
+.alg-estado { font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.alg-reps { margin: 8px 0 0; padding: 0 0 0 18px; font-size: 13px; line-height: 1.45; }
+.alg-de { color: var(--muted); font-size: 12px; }
+.alg-item .alg-form { max-width: 640px; }
+.alg-item > .btn { margin-top: 8px; }
+.alg-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1100px) { .alg-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .alg-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 420px) { .alg-kpis { grid-template-columns: 1fr; } }
+.pst-tabla.alg-tabla td:not(:first-child), .pst-tabla.alg-tabla th:not(:first-child) { text-align: left; }
+.pst-tabla.alg-tabla td.n, .pst-tabla.alg-tabla th.n { text-align: right; }
+.pst-tabla.alg-tabla td.alg-com { min-width: 220px; white-space: normal; }
+/* 🏆 Ranking de monitores en 📊 Cumplimiento de revisiones (13/12/2026) */
+.rcu-rk { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 10px 0 8px; }
+.rcu-rk-t { display: grid; gap: 2px; text-align: left; background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 9px 11px; cursor: pointer; font: inherit; color: inherit; min-width: 0; }
+.rcu-rk-t:hover { border-color: #93c5fd; background: #f8fbff; }
+.rcu-rk-t.on { border-color: #257de0; box-shadow: 0 0 0 2px #dbeafe; }
+.rcu-rk-i { font-size: 20px; line-height: 1; }
+.rcu-rk-l { font-size: 12px; font-weight: 600; color: #52514e; }
+.rcu-rk-n { font-size: 14px; color: #0b0b0b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rcu-rk-v { font-size: 13px; color: #1757ac; font-weight: 600; font-variant-numeric: tabular-nums; }
+.rcu-rk-t small { font-size: 11.5px; color: #6b6b6b; line-height: 1.3; }
+.rcu-mon th .rcu-ord { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.rcu-mon th.rcu-ord-on .rcu-ord { color: #1757ac; text-decoration: none; }
+.rcu-mon td.rcu-pto { font-size: 15px; width: 34px; }
+.rcu-mon tr.rcu-poco td { color: #8a8986; }

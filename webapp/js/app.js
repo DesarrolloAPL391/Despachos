@@ -453,7 +453,7 @@ async function init() {
     if (!session) {
       bootedFor = null; sessionUser = null;
       if (sessTimer) { clearInterval(sessTimer); sessTimer = null; }
-      msjReiniciar(); showLogin(); return;
+      msjReiniciar(); algReiniciar(); showLogin(); return;
     }
     if (session.user.email === bootedFor) return; // mismo usuario (refresh de token): no reiniciar
     bootedFor = session.user.email;
@@ -517,6 +517,8 @@ async function verificarSesionVigente() {
     _gpsAlertPedido = Date.now();
     refrescarGpsAlertas(true);
   }
+  // 🔔 Alertas de GPS por ruta para los monitores (sql/242): cada 30 s, sin await
+  if (algPuede()) { algVistaPila(); if (Date.now() - _alg.pedido > 30000) { _alg.pedido = Date.now(); algRefrescar(); } }
   // Conductores que pasan el tope de la cartera: cada 10 minutos
   if (isAdmin() && Date.now() - _carAlertPedido > 600000) {
     _carAlertPedido = Date.now();
@@ -722,6 +724,15 @@ function buildSidebar() {
   if (isAdmin() || isAuditor()) {
     const avGps = GPS_ALERTAS ? ` <span class="nav-badge">${GPS_ALERTAS}</span>` : '';
     addNavAction(gOp, '🛰️', 'Salud del GPS' + avGps, openGpsSalud, 'nav-gpssalud');
+  }
+  // 🔔 Alertas de GPS (sql/242, 13/12, LOCAL): ventanitas por ruta que se quedan hasta que el monitor reporta; 📊 su tablero.
+  if (algPuede() && !_alg.sin) {
+    addNavAction(gOp, '🔔', 'Alertas de GPS' + (_alg.n ? ` <span class="nav-badge">${_alg.n}</span>` : ''), () => openAlertasGps(), 'nav-alertasgps');
+    if (currentView === 'alertasgps') $('nav-alertasgps')?.classList.add('active');
+  }
+  if ((efIsAdmin() || isCoordinador()) && !_alg.sin) {
+    addNavAction(gOp, '📊', 'Tablero de alertas', openAlertasTablero, 'nav-alertastab');
+    if (currentView === 'alertastab') $('nav-alertastab')?.classList.add('active');
   }
   // 🚨 Vigilante de ruta (sql/172). Solo administración (sql/173); para abrirlo a auditores ver sql/173.
   if (isAdmin()) addNavAction(gOp, '🚨', 'Vigilante de ruta', openVigilante, 'nav-vigilante');
@@ -2944,7 +2955,8 @@ async function refrescarGpsAlertas(rebuild = true) {
 
   // Avisa solo de lo que NO estaba antes: al entrar no suena por las que ya venían de ayer.
   const ids = new Set((d.lista || []).filter((a) => !a.vista).map((a) => a.id));
-  if (_gpsAlertasVistas) {
+  // Con 🔔 Alertas de GPS (sql/242) el aviso sale en la ventanita: no se repite aquí.
+  if (_gpsAlertasVistas && (_alg.sin || !algPuede())) {
     const nuevas = (d.lista || []).filter((a) => !a.vista && !_gpsAlertasVistas.has(a.id));
     if (nuevas.length === 1) {
       toast(`🛰️ El bus ${nuevas[0].movil} dejó de reportar posición`, 'err');
@@ -6275,7 +6287,7 @@ function actualizarProximoBar(cfg, pend, diaSel) {
 
 function renderTable(cfg, rows, count, diaSel = false) {
   const head = $('thead-row'); head.innerHTML = '';
-  // ⏱ Las 3 horas en una sola celda + tocar la fila despliega el detalle (09/12/2026; por ahora solo administración)
+  // ⏱ Las 3 horas en una sola celda + tocar la fila despliega el detalle (09/12/2026; administración y monitores desde el 13/12)
   const h3 = h3Activo(cfg);
   const dsp = dspActivo(cfg);   // tocar la fila: administración y monitores (09/12)
   const dspFilas = new Map();   // id de la fila -> { tr, row }: para volver a desplegar la que estaba abierta
@@ -6361,7 +6373,7 @@ function renderTable(cfg, rows, count, diaSel = false) {
         tr.appendChild(td);
         continue;
       }
-      // ⏱ Programada · Salida · Despachó y si cumplió (solo administración por ahora)
+      // ⏱ Programada · Salida · Despachó y si cumplió (administración y, desde el 13/12/2026, los monitores)
       if (h3 && c.key === 'hora') {
         td.dataset.label = '⏱ Horas'; td.classList.add('h3-td');
         td.appendChild(h3Celda(row)); tr.appendChild(td); continue;
@@ -32068,10 +32080,10 @@ async function sinExportarLista(titulo, filas) {
 
 ['pst-estado', 'pst-tipo', 'pst-area'].forEach((id) => $(id)?.addEventListener('change', renderPerfilStats));
 ['sst-anio', 'sst-mes', 'sst-gravedad', 'sst-resp'].forEach((id) => $(id)?.addEventListener('change', renderSiniestrosStats));
-$('pst-recargar')?.addEventListener('click', () => (currentView === 'revviajes' ? revRecargar() : currentView === 'revcump' ? rcuCargar() : currentView === 'correspondencia' ? corrRecargar() : currentView === 'liquidaciones' ? liqRecargar()
+$('pst-recargar')?.addEventListener('click', () => (currentView === 'alertasgps' ? algCargar() : currentView === 'alertastab' ? algTabCargar() : currentView === 'revviajes' ? revRecargar() : currentView === 'revcump' ? rcuCargar() : currentView === 'correspondencia' ? corrRecargar() : currentView === 'liquidaciones' ? liqRecargar()
   : currentView === 'mora' ? (_liqCarCache.clear(), cargarMora()) : currentView === 'cartera' ? cargarCartera() : currentView === 'pqrstats' ? cargarPqrsfStats()
   : currentView === 'sinstats' ? cargarSiniestrosStats() : cargarPerfilStats()));
-$('pst-excel')?.addEventListener('click', () => (currentView === 'revviajes' ? revExcel() : currentView === 'revcump' ? rcuExcel() : currentView === 'mora' ? exportarMora() : currentView === 'cartera' ? exportarCartera() : currentView === 'pqrstats' ? exportarPqrsfStats()
+$('pst-excel')?.addEventListener('click', () => (currentView === 'alertasgps' ? algExcel() : currentView === 'alertastab' ? algTabExcel() : currentView === 'revviajes' ? revExcel() : currentView === 'revcump' ? rcuExcel() : currentView === 'mora' ? exportarMora() : currentView === 'cartera' ? exportarCartera() : currentView === 'pqrstats' ? exportarPqrsfStats()
   : currentView === 'sinstats' ? exportarSiniestrosStats() : exportarPerfilStats()));
 // Cambiar de año o de mes vuelve a pedir el resumen: el recorte lo hace el servidor
 ['pqs-anio', 'pqs-mes'].forEach((id) => $(id)?.addEventListener('change', () => {
@@ -38080,9 +38092,36 @@ async function revCargar(op = {}) {
   if (!vivo()) return;
   if (!d || !d.ok) { body.innerHTML = `<div class="cump-empty">${esc((d && d.error) || 'Sin datos.')}</div>`; return; }
   _rev.d = d;
+  await revGpsCargar(d.viajes || []);   // 🛰️ la salida verificada por GPS de cada viaje (sql/235), junto a la hora
+  if (!vivo()) return;
   if (!_rev.dias) { await revContarDias(); if (!vivo()) return; }
   else if (_rev.fecha in _rev.dias) _rev.dias[_rev.fecha] = Number((d.resumen || {}).pendiente || 0);   // lo que se acaba de revisar
   revPintar();
+}
+// 🛰️ La salida VERIFICADA POR GPS de los viajes de la lista (13/12/2026: «que los monitores sepan ahí directamente» las horas).
+// Es el punto 0 del viaje en SONAR, el mismo de la celda ⏱ de Despachos. Si no hay, la fila sigue como antes.
+const _revGps = new Map();   // itl_id -> milisegundos
+async function revGpsCargar(vs) {
+  _revGps.clear();
+  const regs = [...new Set(vs.map((v) => String(v.id || '')).filter((x) => /^\d{1,18}$/.test(x)))];
+  for (let i = 0; i < regs.length; i += 1500) {
+    try {
+      const { data, error } = await sb.rpc('salida_gps_por_viajes', { p_regids: regs.slice(i, i + 1500) });
+      if (error || !data || !data.ok) return;
+      for (const [k, v] of Object.entries(data.salidas || {})) {
+        const t = Date.parse(v);
+        if (!isNaN(t)) _revGps.set(String(k), t);
+      }
+    } catch { return; }
+  }
+}
+// La hora de la fila: la del despacho y, debajo, la del GPS con los minutos de diferencia
+function revHoraHtml(v) {
+  const t = _revGps.get(String(v.id));
+  if (t == null) return `<b>${esc(v.hora || '')}</b>`;
+  const g = h3Hm(new Date(t));
+  const mD = h3Min(v.fecha, v.hora), d = mD == null ? null : Math.floor(t / 60000) - mD;
+  return `<b>${esc(v.hora || '')}</b><small class="rev-gps" title="🛰️ Salida VERIFICADA POR GPS: SONAR marcó a las ${esc(g)} que el bus salió de la geocerca de salida.${d ? `\n${Math.abs(d)} min ${d > 0 ? 'después' : 'antes'} de la hora del despacho.` : ''}">🛰️ ${esc(g)}${d ? ` <i class="${Math.abs(d) > H3_GRACIA ? 'rev-gps-ojo' : ''}">${h3Dif(d)}</i>` : ''}</small>`;
 }
 const revDia = (n) => vigDia(hoyServidor(), n);
 // Los viajes del día que le tocan: todos al admin; en «Ver como auditor», los de las rutas de ese monitor (como se los da la base)
@@ -38220,11 +38259,11 @@ function revPintarTabla() {
     box.innerHTML = `<div class="pst-vacio">${vacio[_rev.grupo] || 'Sin viajes.'}</div>`;
     return;
   }
-  box.innerHTML = `<table class="pst-tabla rev-tabla"><thead><tr>${lote ? '<th class="revl-th" title="Seleccionar">☑</th>' : ''}<th>Hora</th><th>Ruta</th><th>Móvil</th><th>Conductor</th>
+  box.innerHTML = `<table class="pst-tabla rev-tabla"><thead><tr>${lote ? '<th class="revl-th" title="Seleccionar">☑</th>' : ''}<th title="La hora del despacho y, debajo, 🛰️ la salida VERIFICADA POR GPS: cuándo el GPS marcó en SONAR que el bus salió de la geocerca de salida.">Hora · 🛰️ salió</th><th>Ruta</th><th>Móvil</th><th>Conductor</th>
       <th>Lo que dijo SONAR</th><th>Lo que vio el vigilante</th><th>Revisión</th></tr></thead><tbody>
     ${vs.map((v) => `<tr class="pst-clic rev-fila" tabindex="0" data-id="${esc(v.id)}" aria-expanded="false" title="Toca para ver el detalle aquí mismo">
         ${lote ? `<td class="revl-td">${v.revision === 'PENDIENTE' ? revLoteCasilla(v) : ''}</td>` : ''}
-        <td><b>${esc(v.hora || '')}</b></td><td>${esc(v.ruta || '')}</td><td><b>${esc(v.movil || '')}</b></td>
+        <td class="rev-hora">${revHoraHtml(v)}</td><td>${esc(v.ruta || '')}</td><td><b>${esc(v.movil || '')}</b></td>
         <td class="rev-cond">${esc(v.conductor || '')}</td>
         <td class="rev-txt rev-son">${revSonarCorto(v)}</td>
         <td class="rev-txt rev-vig">${revVigCorto(v)}</td>
@@ -38583,11 +38622,14 @@ async function revGuardar(seguir) {
 // seleccionar varios para revisarlos de golpe; debe quedar con las acciones de ellos, hora y fecha») ----
 // Cada viaje se guarda con revisar_viaje, la MISMA función de uno por uno: queda a nombre de quien lo revisa (auditor_email)
 // con la fecha y la hora en que lo guardó (auditado_en), con las mismas reglas (solo «Por revisar», solo sus rutas).
-// Los que tienen casos del vigilante SIN responder (que no son ruido) no entran: cada caso se responde aparte (es la
-// verificación del vigilante). Se usa en Despachos / tablas de puesto (casilla en la celda ✅ Revisión) y en ✅ Revisión de viajes.
+// Desde el 13/12/2026 entran TODOS los «Por revisar», también los que tienen casos del vigilante sin responder (pedido: «que se
+// puedan seleccionar todos los viajes para que ellos revisen todos los viajes sin excepción alguna, de acuerdo a lo del
+// vigilante»): en la misma ventana salen esos casos, se responden con la misma respuesta del viaje (o uno por uno si alguno
+// fue distinto) y el monitor confirma con una casilla que los revisó. Cada caso queda a su nombre, como si lo respondiera solo.
+// Se usa en Despachos / tablas de puesto (casilla en la celda ✅ Revisión) y en ✅ Revisión de viajes.
 const revLoteCasosPend = (v) => (v.casos || []).some((c) => !c.decision && !c.ruido);
-const revLotePuede = (v) => !!v && v.revision === 'PENDIENTE' && !revLoteCasosPend(v);
-// on: se ven las casillas · sel: ids (itl_id) elegidos · cands: los que se pueden elegir en lo que se ve · vig: los que van uno por uno
+const revLotePuede = (v) => !!v && v.revision === 'PENDIENTE';
+// on: se ven las casillas · sel: ids (itl_id) elegidos · cands: los que se pueden elegir en lo que se ve · vig: los que traen casos
 const _revLote = { on: false, sel: new Set(), cands: new Map(), vig: 0, ctx: '' };
 function revLoteReiniciar(ctx) { Object.assign(_revLote, { on: false, cands: new Map(), vig: 0, ctx: ctx || '' }); _revLote.sel.clear(); }
 // Lo que se puede elegir en lo que se ve ahora (y lo elegido que ya no se ve, se suelta)
@@ -38600,21 +38642,22 @@ function revLoteCandidatos(viajes) {
 function revLoteHtml() {
   const L = _revLote, n = L.sel.size, m = L.cands.size;
   return `<span class="revl-n">☑ <b>${pstNum(n)}</b> seleccionado${n === 1 ? '' : 's'}</span>
-    <button type="button" class="rev-dia" data-lote-todos${m && n < m ? '' : ' disabled'}>Seleccionar todos los que se pueden (${pstNum(m)})</button>
+    <button type="button" class="rev-dia" data-lote-todos${m && n < m ? '' : ' disabled'}>Seleccionar todos (${pstNum(m)})</button>
     ${n ? '<button type="button" class="rev-dia" data-lote-ninguno>Quitar la selección</button>' : ''}
     <button type="button" class="btn btn-sm btn-primary" data-lote-revisar${n ? '' : ' disabled'}>📝 Revisar ${n === 1 ? '1 viaje' : n ? `los ${pstNum(n)}` : 'los seleccionados'}</button>
     <button type="button" class="btn btn-sm btn-sec" data-lote-salir>✕ Salir</button>
-    ${L.vig ? `<small class="revl-vig" title="Los casos del vigilante se responden uno por uno: es la verificación de que el vigilante cumpla su función.">🚨 ${pstNum(L.vig)} con casos del vigilante sin responder: esos van uno por uno</small>` : ''}`;
+    ${L.vig ? `<small class="revl-vig" title="Al revisarlos salen sus casos del vigilante en la misma ventana: se responden ahí, con la misma respuesta o uno por uno.">🚨 ${pstNum(L.vig)} con casos del vigilante: se responden en la misma ventana</small>` : ''}`;
 }
 // Repinta la barra de selección y las casillas (sin volver a pintar la tabla)
 function revLotePintar() {
-  const c = $('revl-barra'); if (c) c.innerHTML = revLoteHtml();
+  // la barra puede estar en la pantalla de ✅ Revisión y en la tabla de Despachos (escondida detrás): las dos con lo mismo
+  document.querySelectorAll('.revl-barra').forEach((c) => { c.innerHTML = revLoteHtml(); });
   document.querySelectorAll('input[data-lote]').forEach((x) => { x.checked = _revLote.sel.has(x.dataset.lote); });
 }
 // La casilla de un viaje (en la celda de Despachos o en la fila de la pantalla)
 function revLoteCasilla(v) {
   const id = String(v.id), puede = revLotePuede(v);
-  return `<label class="revl-chk" title="${esc(puede ? 'Seleccionar para revisar varios de una vez' : 'Tiene casos del vigilante sin responder: se revisa uno por uno')}">`
+  return `<label class="revl-chk" title="${esc(revLoteCasosPend(v) ? 'Seleccionar para revisar varios de una vez (tiene casos del vigilante: se responden en la misma ventana)' : 'Seleccionar para revisar varios de una vez')}">`
     + `<input type="checkbox" data-lote="${esc(id)}"${_revLote.sel.has(id) ? ' checked' : ''}${puede ? '' : ' disabled'} aria-label="Seleccionar este viaje"></label>`;
 }
 // Clics de la barra y de las casillas. ctx: 'tabla' (Despachos y tablas de puesto) o 'pantalla' (✅ Revisión de viajes);
@@ -38651,21 +38694,120 @@ function revLoteModal() {
     <div class="revc-body"></div></div>`;
   m.addEventListener('click', (e) => {
     if (m.dataset.guardando === '1') return;   // mientras guarda no se cierra
+    const ver = e.target.closest('[data-lc-ver]');
+    if (ver) {   // 📍 el mapa del caso, encima de esta ventana; si lo responde allá, aquí queda como respondido
+      const id = Number(ver.dataset.lcVer);
+      document.body.appendChild(vigCasoModal());
+      _vig.alGuardar = () => revLoteCasoHecho(id);
+      openVigCaso(id);
+      return;
+    }
     if (e.target === m || e.target.closest('[data-x]')) m.hidden = true;
   });
   m.addEventListener('change', (e) => {
     const msg = m.querySelector('[data-msg]'); if (msg && m.dataset.guardando !== '1') msg.textContent = '';
-    if (e.target.id !== 'revl-motivo') return;
-    const dec = REV_MOTIVO_DEC[e.target.value];
-    const marcada = m.querySelector('input[name="revl-dec"]:checked');
-    if (dec && (!marcada || marcada.dataset.auto === '1')) {
-      const r = m.querySelector(`input[name="revl-dec"][value="${dec}"]`);
-      if (r) { r.checked = true; r.dataset.auto = '1'; }
+    if (e.target.id === 'revl-motivo') {
+      const dec = REV_MOTIVO_DEC[e.target.value];
+      const marcada = m.querySelector('input[name="revl-dec"]:checked');
+      if (dec && (!marcada || marcada.dataset.auto === '1')) {
+        const r = m.querySelector(`input[name="revl-dec"][value="${dec}"]`);
+        if (r) { r.checked = true; r.dataset.auto = '1'; }
+      }
     }
+    revLoteCasosPintar();
   });
   m.addEventListener('input', (e) => { if (e.target.name === 'revl-dec') m.querySelectorAll('input[name="revl-dec"]').forEach((x) => { x.dataset.auto = ''; }); });
   document.body.appendChild(m);
   return m;
+}
+// 🚨 Los casos del vigilante SIN responder de los elegidos (los de «probable ruido» no hace falta responderlos). Un caso puede
+// estar en dos viajes (el adelantamiento sale en el de atrás y en el de adelante): aquí sale una sola vez.
+function revLoteCasos(vs) {
+  const out = new Map();
+  vs.forEach((v) => (v.casos || []).forEach((c) => {
+    if (!c.decision && !c.ruido && !out.has(String(c.id))) out.set(String(c.id), { c, v });
+  }));
+  return [...out.values()];
+}
+// Quién incumplió en un adelantamiento confirmado: lo que encontró el vigilante (la causa probable), como en el de uno por uno
+const revLoteResp = (c) => c.responsable || (String(c.causa || '').startsWith('ADELANTE') ? 'ADELANTE' : 'ATRAS');
+function revLoteCasoHtml({ c, v }) {
+  const adel = c.tipo === 'ADELANTAMIENTO', rd = revLoteResp(c);
+  const mAdel = c.rol === 'ADELANTE' ? v.movil : c.movil_rel, mAtr = c.rol === 'ADELANTE' ? c.movil : v.movil;
+  return `<div class="revl-caso" data-lc="${c.id}" data-tipo="${esc(c.tipo)}">
+    <div class="revl-caso-t">${(VIG_TIPOS[c.tipo] || ['🚨'])[0]} <b>${adel ? 'Adelantamiento: ' : ''}${esc(vigFraseCorta(c, c.rol))}</b>
+      <small>· ${esc(v.hora || '')} · ${esc(v.ruta || '')} · móvil ${esc(v.movil || '')}</small></div>
+    ${c.causa ? `<div class="vig-causa">Lo que encontró el vigilante: ${esc(VIG_CAUSAS[c.causa] || c.causa)}</div>` : ''}
+    <div class="revl-caso-r">
+      <label>¿Fue cierto? <select data-lc-dec><option value="">Igual que el viaje</option>${Object.entries(REV_DEC_CASO).map(([k, t]) =>
+    `<option value="${k}">${esc(t)}</option>`).join('')}</select></label>
+      ${adel ? `<label data-lc-resp-box>¿Quién incumplió? <select data-lc-resp>
+        <option value="ADELANTE"${rd === 'ADELANTE' ? ' selected' : ''}>El de adelante (${esc(mAdel || '')}): se demoró</option>
+        <option value="ATRAS"${rd === 'ATRAS' ? ' selected' : ''}>El de atrás (${esc(mAtr || '')}): se adelantó</option></select></label>` : ''}
+      <span class="revl-caso-ya" hidden>✅ Ya lo respondió en el mapa</span>
+      <button type="button" class="lnk" data-lc-ver="${c.id}">📍 Ver el mapa ›</button>
+    </div></div>`;
+}
+// La respuesta de cada caso (la del viaje si no la cambiaron) y el resumen de arriba; «¿Quién incumplió?» solo si quedó confirmado
+function revLoteCasosPintar() {
+  const m = $('revl-modal'); if (!m) return;
+  const sec = m.querySelector('.revl-vigsec'); if (!sec) return;
+  const dec = m.querySelector('input[name="revl-dec"]:checked')?.value || '';
+  let cambiados = 0, conf = 0, hechos = 0, adelConf = 0;
+  m.querySelectorAll('.revl-caso').forEach((box) => {
+    if (box.dataset.hecho === '1') { hechos++; return; }
+    const propia = box.querySelector('[data-lc-dec]').value;
+    if (propia) cambiados++;
+    const ef = propia || dec;
+    if (ef === 'CONFIRMADO') { conf++; if (box.dataset.tipo === 'ADELANTAMIENTO') adelConf++; }
+    const rb = box.querySelector('[data-lc-resp-box]');
+    if (rb) rb.hidden = ef !== 'CONFIRMADO';
+    const op = box.querySelector('[data-lc-dec] option[value=""]');
+    if (op) op.textContent = dec ? `Igual que el viaje: ${REV_DEC_CASO[dec]}` : 'Igual que el viaje';
+  });
+  const res = sec.querySelector('[data-lc-resumen]');
+  if (res) {
+    res.innerHTML = (dec ? `Se responden con la misma respuesta del viaje: <b>${esc(REV_DEC_CASO[dec])}</b>`
+      : 'Se responden con la misma respuesta del viaje: <b>elija arriba si es falta del conductor</b>')
+      + (cambiados ? ` · <b>${pstNum(cambiados)}</b> cambiado${cambiados === 1 ? '' : 's'} a mano` : '')
+      + (hechos ? ` · <b>${pstNum(hechos)}</b> ya respondido${hechos === 1 ? '' : 's'} en el mapa` : '')
+      + (adelConf ? `. En ${adelConf === 1 ? 'el adelantamiento confirmado' : `los ${pstNum(adelConf)} adelantamientos confirmados`}, quién incumplió sale de lo que encontró el vigilante (se puede cambiar abajo).` : '.');
+  }
+  return { cambiados, conf, hechos };
+}
+// Lo respondió en el mapa del caso: aquí queda como respondido y no se vuelve a mandar
+function revLoteCasoHecho(id) {
+  const m = $('revl-modal');
+  const box = m && m.querySelector(`.revl-caso[data-lc="${Number(id)}"]`);
+  if (!box) return;
+  box.dataset.hecho = '1';
+  box.classList.add('revl-caso-hecho');
+  box.querySelectorAll('select').forEach((x) => { x.disabled = true; });
+  const ya = box.querySelector('.revl-caso-ya'); if (ya) ya.hidden = false;
+  revLoteCasosPintar();
+}
+// Los viajes que comparten un caso (el adelantamiento está en el de atrás y en el de adelante) se guardan uno detrás del otro:
+// el caso se manda con el primero y el segundo ya lo encuentra respondido. Cada tanda va en orden de hora.
+function revLoteTandas(vs, resp) {
+  const porCaso = new Map();
+  vs.forEach((v, i) => (v.casos || []).forEach((c) => {
+    const id = String(c.id);
+    if (!resp.has(id)) return;
+    if (!porCaso.has(id)) porCaso.set(id, []);
+    porCaso.get(id).push(i);
+  }));
+  const visto = vs.map(() => false), tandas = [];
+  vs.forEach((_, i) => {
+    if (visto[i]) return;
+    const t = [], pila = [i]; visto[i] = true;
+    while (pila.length) {
+      const j = pila.pop(); t.push(vs[j]);
+      (vs[j].casos || []).forEach((c) => (porCaso.get(String(c.id)) || []).forEach((k) => { if (!visto[k]) { visto[k] = true; pila.push(k); } }));
+    }
+    t.sort((a, b) => `${a.fecha} ${a.hora || ''}`.localeCompare(`${b.fecha} ${b.hora || ''}`));
+    tandas.push(t);
+  });
+  return tandas;
 }
 // La ventana: el resumen de los elegidos y UNA respuesta para todos
 function revLoteAbrir(viajes, alTerminar) {
@@ -38676,15 +38818,17 @@ function revLoteAbrir(viajes, alTerminar) {
   const rutas = [...new Set(vs.map((v) => v.ruta).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
   const porN = {};
   vs.forEach((v) => (v.por || []).forEach((p) => { porN[p] = (porN[p] || 0) + 1; }));
+  const casos = revLoteCasos(vs), nCv = vs.filter(revLoteCasosPend).length;
   m.querySelector('[data-tit]').textContent = `☑ Revisar ${n} viaje${n === 1 ? '' : 's'} de una vez`;
   body.innerHTML = `
     <div class="revc-cab">${esc(fechas.join(', '))} · ${n === 1 ? '1 viaje' : `${pstNum(n)} viajes`} · de ${esc(vs[0].hora || '—')} a ${esc(vs[n - 1].hora || '—')}
       · ruta${rutas.length === 1 ? '' : 's'} ${esc(rutas.join(', ') || '—')}
       <div class="revc-por">${Object.entries(porN).map(([p, k]) => `<span class="chip chip-amber">${(REV_POR[p] || ['', p])[0]} ${esc((REV_POR[p] || ['', p])[1])} · ${pstNum(k)}</span>`).join(' ')}</div></div>
     <details class="revl-lista"><summary>${n === 1 ? 'Ver el viaje' : `Ver los ${pstNum(n)} viajes`}</summary>
-      <table class="pst-tabla"><thead><tr><th>Fecha</th><th>Hora</th><th>Ruta</th><th>Móvil</th><th>Conductor</th><th>Lo que dijo SONAR</th></tr></thead><tbody>
-      ${vs.map((v) => `<tr><td>${esc(fechaLegible(v.fecha))}</td><td>${esc(v.hora || '')}</td><td>${esc(v.ruta || '')}</td><td><b>${esc(v.movil || '')}</b></td>
-        <td>${esc(v.conductor || '')}</td><td class="rev-txt">${revSonarCorto(v)}</td></tr>`).join('')}</tbody></table></details>
+      <table class="pst-tabla"><thead><tr><th>Fecha</th><th>Hora</th><th>Ruta</th><th>Móvil</th><th>Conductor</th><th>Lo que dijo SONAR</th><th>🚨</th></tr></thead><tbody>
+      ${vs.map((v) => { const k = (v.casos || []).filter((c) => !c.decision && !c.ruido).length;
+    return `<tr><td>${esc(fechaLegible(v.fecha))}</td><td>${esc(v.hora || '')}</td><td>${esc(v.ruta || '')}</td><td><b>${esc(v.movil || '')}</b></td>
+        <td>${esc(v.conductor || '')}</td><td class="rev-txt">${revSonarCorto(v)}</td><td>${k ? `<b class="revl-vig">${k}</b>` : ''}</td></tr>`; }).join('')}</tbody></table></details>
     <section class="revc-sec revc-form">
       <h4>📝 ¿Qué pasó? <small>(la misma respuesta para todos)</small></h4>
       <label class="rev-f">Motivo <select id="revl-motivo"><option value="">— Elige qué pasó —</option>${REV_MOTIVOS.map(([k, t]) =>
@@ -38693,7 +38837,14 @@ function revLoteAbrir(viajes, alTerminar) {
     `<label><input type="radio" name="revl-dec" value="${k}"> ${t[0]} ${esc(t[1])}</label>`).join('')}</div>
       <label class="rev-f">Nota (obligatoria) <textarea id="revl-nota" rows="3" maxlength="700"
         placeholder="Cuenta qué pasó con estos viajes: qué se verificó en SONAR o con el despacho…"></textarea></label>
-      <div class="pst-nota">Cada viaje queda revisado <b>a su nombre, con la fecha y la hora</b> en que lo guarda, y en la nota queda que fue
+      ${casos.length ? `<section class="revl-vigsec">
+        <h4>🚨 Casos del vigilante <small>(${pstNum(casos.length)} sin responder en ${pstNum(nCv)} viaje${nCv === 1 ? '' : 's'})</small></h4>
+        <div class="pst-nota" data-lc-resumen></div>
+        <details class="revl-casos"${casos.length <= 3 ? ' open' : ''}><summary>Ver y cambiar caso por caso (${pstNum(casos.length)})</summary>
+          ${casos.map(revLoteCasoHtml).join('')}</details>
+        <label class="revl-vig-ok"><input type="checkbox" id="revl-vig-ok"> Revisé los casos del vigilante de estos viajes y la respuesta de cada uno es la correcta</label>
+      </section>` : ''}
+      <div class="pst-nota">Cada viaje${casos.length ? ' y cada caso del vigilante' : ''} queda revisado <b>a su nombre, con la fecha y la hora</b> en que lo guarda, y en la nota queda que fue
         una revisión en grupo. Si alguno fue distinto, quítelo de la selección y revíselo aparte.</div>
       ${PREVIEW ? '<div class="rev-aviso">👁️ Estás en «Ver como»: si guardas, la revisión queda hecha de verdad y a tu nombre.</div>' : ''}
       <div class="revl-prog" hidden><i></i></div>
@@ -38706,6 +38857,7 @@ function revLoteAbrir(viajes, alTerminar) {
   m.querySelectorAll('.modal-head [data-x]').forEach((x) => { x.disabled = false; });   // la vez pasada quedó apagado al guardar
   m.hidden = false;
   body.querySelector('[data-lote-guardar]').onclick = () => revLoteGuardar(vs, alTerminar);
+  revLoteCasosPintar();
   setTimeout(() => body.querySelector('#revl-motivo')?.focus(), 0);
 }
 async function revLoteGuardar(vs, alTerminar) {
@@ -38716,26 +38868,49 @@ async function revLoteGuardar(vs, alTerminar) {
   if (!motivo) { msg.textContent = 'Elige qué pasó.'; return; }
   if (!dec) { msg.textContent = 'Di si es falta del conductor, si se justifica o si no pasó.'; return; }
   if (nota.length < 10) { msg.textContent = 'Escribe qué pasó (mínimo 10 letras).'; return; }
+  // 🚨 la respuesta de cada caso del vigilante: la suya si la cambiaron, si no la del viaje
+  const resp = new Map();
+  const cajas = [...m.querySelectorAll('.revl-caso')];
+  if (cajas.length) {
+    if (!m.querySelector('#revl-vig-ok')?.checked) {
+      msg.textContent = 'Confirme que revisó los casos del vigilante (la casilla de abajo de los casos).';
+      m.querySelector('.revl-vig-ok')?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    for (const box of cajas) {
+      if (box.dataset.hecho === '1') continue;   // ya lo respondió en el mapa
+      const id = Number(box.dataset.lc);
+      const d = box.querySelector('[data-lc-dec]').value || dec;
+      const r = d === 'CONFIRMADO' && box.dataset.tipo === 'ADELANTAMIENTO' ? (box.querySelector('[data-lc-resp]')?.value || '') : null;
+      if (r === '') { msg.textContent = 'Di quién incumplió en cada adelantamiento confirmado.'; return; }
+      resp.set(String(id), { id, decision: d, responsable: r });
+    }
+  }
   const n = vs.length;
   const notaFinal = `${nota} · (revisión en grupo de ${n} viaje${n === 1 ? '' : 's'})`;
   const prog = m.querySelector('.revl-prog'), barra = prog.querySelector('i');
   m.dataset.guardando = '1';
   m.querySelectorAll('button, select, textarea, input').forEach((x) => { x.disabled = true; });
   prog.hidden = false;
-  const fallas = []; let hechos = 0, k = 0;
+  const fallas = []; let hechos = 0, k = 0, nCasos = 0;
   const pintarProg = () => { barra.style.width = `${Math.round((100 * (hechos + fallas.length)) / n)}%`; msg.textContent = `Guardando ${pstNum(hechos + fallas.length)} de ${pstNum(n)}…`; };
   pintarProg();
-  // de a 3 a la vez: cada uno es una revisión completa (todo o nada por viaje)
+  // de a 3 tandas a la vez: cada viaje es una revisión completa (todo o nada por viaje, con sus casos del vigilante)
+  const tandas = revLoteTandas(vs, resp), enviados = new Set();
   const trabajar = async () => {
-    while (k < n) {
-      const v = vs[k++];
-      try {
-        const { data, error } = await sb.rpc('revisar_viaje', { p_itl_id: Number(v.id), p_motivo: motivo, p_decision: dec, p_nota: notaFinal, p_casos: [] });
-        if (error) throw error;
-        if (!data?.ok) throw new Error(data?.error || 'no se pudo');
-        hechos++;
-      } catch (e) { fallas.push({ v, error: e.message || String(e) }); }
-      pintarProg();
+    while (k < tandas.length) {
+      for (const v of tandas[k++]) {
+        const mios = (v.casos || []).map((c) => String(c.id)).filter((id) => resp.has(id) && !enviados.has(id));
+        try {
+          const { data, error } = await sb.rpc('revisar_viaje', { p_itl_id: Number(v.id), p_motivo: motivo, p_decision: dec, p_nota: notaFinal,
+            p_casos: mios.map((id) => resp.get(id)) });
+          if (error) throw error;
+          if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+          hechos++; nCasos += Number(data.casos || 0);
+          mios.forEach((id) => enviados.add(id));
+        } catch (e) { fallas.push({ v, error: e.message || String(e) }); }
+        pintarProg();
+      }
     }
   };
   await Promise.all([trabajar(), trabajar(), trabajar()]);
@@ -38744,7 +38919,8 @@ async function revLoteGuardar(vs, alTerminar) {
   try { if (alTerminar) await alTerminar(); } catch (_) { /* la tabla se recarga con ↻ */ }
   if (!fallas.length) {
     m.hidden = true;
-    toast(`✅ ${pstNum(hechos)} viaje${hechos === 1 ? '' : 's'} revisado${hechos === 1 ? '' : 's'} a su nombre.`, 'ok');
+    toast(`✅ ${pstNum(hechos)} viaje${hechos === 1 ? '' : 's'} revisado${hechos === 1 ? '' : 's'} a su nombre`
+      + (nCasos ? ` (y ${pstNum(nCasos)} caso${nCasos === 1 ? '' : 's'} del vigilante).` : '.'), 'ok');
     return;
   }
   // lo que no se pudo, con el porqué (los demás sí quedaron)
@@ -38768,11 +38944,12 @@ async function revLoteGuardar(vs, alTerminar) {
 //   cuenta es la MÁS TARDÍA entre la hora de salida y cuando lo despacharon (no sale antes de que lo despachen).
 // Tocar la fila despliega debajo todo el viaje (horas, móvil y conductor, SONAR, revisión y vigilante, novedad) con los
 // botones de la fila CON NOMBRE. Una a la vez; tocar otra vez o «▴ Ocultar» la cierra.
-// Por ahora SOLO administración (regla del 22/10: lo nuevo se ve primero en local y solo el admin).
+// Administración y, desde el 13/12/2026, también los MONITORES (pedido: «pongas la hora de despacho, la hora programada y la
+// hora de salida del vehículo, para que ellos sepan ahí directamente»). El despachador sigue con su columna de hora de siempre.
 const H3_GRACIA = 5;                // minutos de gracia: la misma del cumplimiento (_CUMP_GRACIA)
-const h3Activo = (cfg) => !!(cfg && cfg.dispatchable && efIsAdmin());
+const h3Activo = (cfg) => !!(cfg && cfg.dispatchable && puedeVerRevision());
 // 👁 Tocar la fila despliega TODO el viaje: administración y, desde el 09/12/2026, también los monitores (pedido: «darle clic y
-// que me muestre todo súper detallado, y lo de control que deben poner, que les salga ya organizado»). La celda ⏱ sigue solo admin.
+// que me muestre todo súper detallado, y lo de control que deben poner, que les salga ya organizado»). La celda ⏱ también (13/12).
 const dspActivo = (cfg) => !!(cfg && cfg.dispatchable && (efIsAdmin() || efIsAuditor()));
 // 📋 El control del monitor dentro del desplegado: lo guarda quien de verdad puede (monitor o administración, también en «Ver como»)
 const dspPuedeControl = (cfg) => dspActivo(cfg) && (isAdmin() || isAuditor()) && (cfg.fields || []).some((f) => f.audit);
@@ -39471,7 +39648,7 @@ const RCU_DEC = [['CONFIRMADO', 'Falta del conductor', '#ec4647'], ['JUSTIFICADO
 const RCU_DOW = ['do', 'lu', 'ma', 'mi', 'ju', 'vi', 'sá'];
 const RCU_DOW_L = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 const RCU_COLS = 'itl_id,fecha,hora_inicio,ruta,revision,revision_por,auditor_email,auditado_en,decision,motivo,observacion';
-const _rcu = { per: '14', desde: '', hasta: '', ruta: '', tok: 0, d: null, S: null, rutasTodas: false };
+const _rcu = { per: '14', desde: '', hasta: '', ruta: '', tok: 0, d: null, S: null, rutasTodas: false, orden: 'n' };
 
 async function openRevCumplimiento() {
   if (!efIsAdmin()) return;
@@ -39541,11 +39718,14 @@ async function rcuCargar() {
   $('pst-sub').textContent = '';
   const iniCol = (f) => f + 'T05:00:00Z';    // las 00:00 de ese día en Colombia
   try {
-    const [filas, viejos] = await Promise.all([
+    const [filas, viejos, alg] = await Promise.all([
       rcuLeer((q) => q.gte('fecha', R.desde).lte('fecha', R.fin), vivo),
       // Lo que revisaron en estos días de viajes de ANTES (cuenta como trabajo del monitor)
       rcuLeer((q) => q.eq('revision', 'REVISADO').gte('fecha', vigDia(R.desde, -60)).lt('fecha', R.desde)
         .gte('auditado_en', iniCol(R.desde)).lt('auditado_en', iniCol(vigDia(R.fin, 1))), vivo),
+      // 🔔 las alertas de GPS de esos días (sql/242): quién las reportó y en cuánto. Si no hay, el ranking sale sin ellas.
+      sb.rpc('alertas_aud_tablero', { p_desde: R.desde, p_hasta: R.fin })
+        .then((r) => (!r.error && r.data && r.data.ok ? r.data.lista || [] : null), () => null),
     ]);
     if (!vivo() || !filas || !viejos) return;
     const correos = [...new Set([...filas, ...viejos].map((x) => String(x.auditor_email || '').toLowerCase()).filter(Boolean))];
@@ -39555,7 +39735,7 @@ async function rcuCargar() {
       nombres = new Map((data || []).map((p) => [String(p.email || '').toLowerCase(), p.nombre]));
     }
     if (!vivo()) return;
-    _rcu.d = { R, filas, viejos, nombres };
+    _rcu.d = { R, filas, viejos, nombres, alg };
     if (_rcu.ruta && !filas.some((x) => x.ruta === _rcu.ruta)) _rcu.ruta = '';
     rcuPintar();
   } catch (e) { if (vivo()) body.innerHTML = `<div class="cump-empty">No se pudo consultar: ${esc(e.message || e)}</div>`; }
@@ -39575,8 +39755,9 @@ function rcuCalcular() {
     if (!dr || dr < R.desde || dr > R.fin) return;
     const k = String(x.auditor_email || '').toLowerCase() || '—';
     let m = S.mon.get(k);
-    if (!m) S.mon.set(k, m = { k, n: 0, dias: new Set(), tiempo: 0, horas: [], dec: {}, otro: 0, grupo: 0, ult: '' });
+    if (!m) S.mon.set(k, m = { k, n: 0, dias: new Set(), tiempo: 0, horas: [], dec: {}, otro: 0, grupo: 0, vig: 0, ult: '', alN: 0, alMin: [] });
     m.n++; m.dias.add(dr);
+    if ((x.revision_por || []).includes('VIGILANTE')) m.vig++;
     if (dd != null && dd <= 1) m.tiempo++;
     const h = rcuHoras(x); if (h != null) m.horas.push(h);
     if (x.decision) m.dec[x.decision] = (m.dec[x.decision] || 0) + 1;
@@ -39609,6 +39790,26 @@ function rcuCalcular() {
     if (enGrupo(x)) S.grupo++;
   }
   for (const x of viejos) { if (!enRuta(x)) continue; const dr = rcuDiaRev(x); trabajo(x, dr, dr ? rcuDias(x.fecha, dr) : null); }
+  // 🔔 Las alertas de GPS que reportó cada uno (la alerta queda a nombre del primero que la reportó) y en cuánto
+  S.alg = _rcu.d.alg ? { n: 0, rep: 0 } : null;
+  if (S.alg) {
+    const porNom = new Map([...S.mon.values()].map((m) => [_sinTilde(rcuNombre(m.k)).toLowerCase(), m]));
+    const rutaOk = (r) => !_rcu.ruta || _sinTilde(String(r || '')).toLowerCase().split(/\s+/)[0] === _sinTilde(_rcu.ruta).toLowerCase().split(/\s+/)[0];
+    for (const a of _rcu.d.alg) {
+      if (!rutaOk(a.ruta)) continue;
+      S.alg.n++;
+      if (!a.reportada || !a.reportada_por) continue;
+      S.alg.rep++;
+      const kn = _sinTilde(String(a.reportada_por)).toLowerCase();
+      let m = porNom.get(kn) || S.mon.get(kn);
+      if (!m) {   // reportó alertas pero no revisó viajes en estos días
+        m = { k: kn, nom: String(a.reportada_por), n: 0, dias: new Set(), tiempo: 0, horas: [], dec: {}, otro: 0, grupo: 0, vig: 0, ult: '', alN: 0, alMin: [] };
+        S.mon.set(kn, m); porNom.set(kn, m);
+      }
+      m.alN++;
+      if (a.min_respuesta != null) m.alMin.push(Number(a.min_respuesta));
+    }
+  }
   return S;
 }
 // Anillo: a tiempo / tarde / faltan, con 2 px de separación entre partes
@@ -39710,7 +39911,24 @@ function rcuStk(partes, tip) {
   return `<span class="rcu-stk"${tip ? ` data-tip="${esc(tip)}"` : ''}>${partes.filter((p) => p.v > 0).map((p) =>
     `<i style="flex:${p.v} 1 0;background:${p.c}"></i>`).join('')}</span>`;
 }
+// Cómo se ordena la tabla del ranking: [título, valor de cada monitor, true = menos es mejor]. null = no compite.
+function rcuOrdenes(minN) {
+  return {
+    n: ['Revisó', (m) => m.n || null, false],
+    dia: ['Por día', (m) => (m.n && m.dias.size ? m.n / m.dias.size : null), false],
+    tiempo: ['A tiempo', (m) => (m.n >= minN ? rcuPct(m.tiempo, m.n) : null), false],
+    rapido: ['La mitad en', (m) => (m.n >= minN && m.horas.length ? vigMediana(m.horas) : null), true],
+    otro: ['«Otro»', (m) => (m.n >= minN ? rcuPct(m.otro, m.n) : null), true],
+    vig: ['🚨 Vigilante', (m) => m.vig || null, false],
+    alertas: ['🔔 Alertas', (m) => m.alN || null, false],
+  };
+}
+const rcuTh = (k, t, cls) => `<th class="${cls}${_rcu.orden === k ? ' rcu-ord-on' : ''}"><button type="button" class="rcu-ord" data-rcu-ord="${k}"
+  title="Ordenar por esto"${_rcu.orden === k ? ' aria-sort="descending"' : ''}>${t}${_rcu.orden === k ? ' ▾' : ''}</button></th>`;
+const rcuMinTxt = (n) => (n == null ? '—' : n < 60 ? `${Math.round(n)} min` : rcuHorasTxt(n / 60));
 function rcuNombre(k) {
+  const mm = _rcu.S && _rcu.S.mon.get(k);
+  if (mm && mm.nom) return mm.nom;
   const n = _rcu.d && _rcu.d.nombres.get(k);
   return n || (k === '—' ? 'Sin nombre' : k.split('@')[0]);
 }
@@ -39780,25 +39998,60 @@ function rcuPintar() {
     <div class="rcu-ley"><span><i style="background:${RCU_C.tiempo}"></i>Revisaron más de lo que llegó: baja lo pendiente</span>
       <span><i style="background:${RCU_C.falta}"></i>Llegó más de lo que revisaron: se acumula</span></div>
     ${rcuNetoSvg(S, W)}<div class="ghi-tip" hidden></div></section>`;
-  // ---- por monitor
-  const mons = [...S.mon.values()].sort((a, b) => b.n - a.n);
+  // ---- 🏆 Ranking de monitores (13/12/2026: «que los monitores siempre tengan su auditoría de quién es el que más verifica la
+  // información, quién es el que más rápido…, para poder medir»). Los porcentajes y la rapidez solo compiten entre los que
+  // revisaron lo suficiente (10 o más, si alguno llega) para que 2 revisiones rápidas no ganen.
+  const mons = [...S.mon.values()];
+  const minN = mons.some((m) => m.n >= 10) ? 10 : 1;
+  const ORD = rcuOrdenes(minN);
+  const [, fOrd, menor] = ORD[_rcu.orden] || ORD.n;
+  mons.sort((a, b) => {
+    const va = fOrd(a), vb = fOrd(b);
+    if (va == null || vb == null) return va == null && vb == null ? b.n - a.n : va == null ? 1 : -1;
+    return (menor ? va - vb : vb - va) || (b.n - a.n);
+  });
   const maxN = Math.max(1, ...mons.map((m) => m.n));
-  h += `<section class="rcu-box"><h4>👤 Por monitor</h4>
-    <div class="rcu-nota">Lo que revisó cada uno entre el ${fechaLegible(R.desde).slice(0, 5)} y ${R.fin === R.hoy ? 'hoy' : 'el ' + fechaLegible(R.fin).slice(0, 5)}, con lo que encontró.
-      «Otro» alto quiere decir que no escogen el motivo y así no se sabe qué pasó.</div>
+  const cand = mons.filter((m) => m.n >= minN);
+  const gana = (arr, f, men) => arr.filter((m) => f(m) != null).sort((a, b) => (men ? f(a) - f(b) : f(b) - f(a)) || (b.n - a.n))[0];
+  const tarjeta = (ico, tit, m, val, sub, ord) => `<button type="button" class="rcu-rk-t${_rcu.orden === ord ? ' on' : ''}" data-rcu-ord="${ord}"
+      title="Ordenar la tabla por esto"><span class="rcu-rk-i" aria-hidden="true">${ico}</span><span class="rcu-rk-l">${tit}</span>
+      <b class="rcu-rk-n">${m ? esc(rcuNombre(m.k)) : '—'}</b><span class="rcu-rk-v">${m ? val(m) : 'sin datos'}</span>${sub ? `<small>${sub}</small>` : ''}</button>`;
+  const fDia = ORD.dia[1], fRap = ORD.rapido[1], fTie = ORD.tiempo[1], fOtro = ORD.otro[1];
+  const g1 = gana(mons, (m) => m.n || null);
+  const nMin = minN > 1 ? `entre los que revisaron ${minN} o más` : '';
+  h += `<section class="rcu-box"><h4>🏆 Ranking de monitores</h4>
+    <div class="rcu-nota">Lo que revisó cada uno entre el ${fechaLegible(R.desde).slice(0, 5)} y ${R.fin === R.hoy ? 'hoy' : 'el ' + fechaLegible(R.fin).slice(0, 5)}.
+      Toca un cuadro o el título de una columna para ordenar la tabla por eso. «Rápido» = la mitad de sus revisiones las hizo antes de ese tiempo, contado desde que salió el viaje.</div>
+    <div class="rcu-rk">
+      ${tarjeta('🥇', 'Más revisiones', g1, (m) => `${pstNum(m.n)} viaje${m.n === 1 ? '' : 's'}`, g1 ? `en ${g1.dias.size} día${g1.dias.size === 1 ? '' : 's'}` : '', 'n')}
+      ${tarjeta('📈', 'Más por día', gana(mons, fDia), (m) => `${fDia(m).toFixed(1).replace('.', ',')} por día`, 'los días que revisó', 'dia')}
+      ${tarjeta('⚡', 'Más rápido', gana(cand, fRap, true), (m) => `la mitad en ${rcuHorasTxt(fRap(m))}`, nMin, 'rapido')}
+      ${tarjeta('⏱', 'Más a tiempo', gana(cand, fTie), (m) => `${fTie(m)} % a tiempo`, nMin || 'a más tardar el día siguiente', 'tiempo')}
+      ${tarjeta('🎯', 'Motivo más claro', gana(cand, fOtro, true), (m) => `${fOtro(m)} % «Otro»`, 'el que menos deja el motivo en «Otro»', 'otro')}
+      ${tarjeta('🚨', 'Más con novedad del vigilante', gana(mons, (m) => m.vig || null), (m) => `${pstNum(m.vig)} viaje${m.vig === 1 ? '' : 's'}`, 'revisados con caso del vigilante', 'vig')}
+      ${S.alg ? tarjeta('🔔', 'Más alertas de GPS', gana(mons, (m) => m.alN || null), (m) => `${pstNum(m.alN)} reportada${m.alN === 1 ? '' : 's'}${m.alMin.length ? ` · en ${rcuMinTxt(vigMediana(m.alMin))}` : ''}`,
+        `${pstNum(S.alg.rep)} de ${pstNum(S.alg.n)} alertas reportadas`, 'alertas') : ''}
+    </div>
     <div class="rcu-ley">${RCU_DEC.map(([, t, c]) => `<span><i style="background:${c}"></i>${t}</span>`).join('')}</div>
-    ${mons.length ? `<div class="rcu-wrap"><table class="rcu-mon"><thead><tr><th>Monitor</th><th>Revisó</th><th class="n">Días</th><th class="n">A tiempo</th>
-      <th class="n">La mitad en</th><th>Qué encontró</th><th class="n">«Otro»</th><th class="n">En grupo</th><th class="n">Última</th></tr></thead><tbody>${mons.map((m) => {
+    ${mons.length ? `<div class="rcu-wrap"><table class="rcu-mon"><thead><tr><th class="n">#</th><th>Monitor</th>${rcuTh('n', 'Revisó', '')}${rcuTh('dia', 'Por día', 'n')}<th class="n">Días</th>
+      ${rcuTh('tiempo', 'A tiempo', 'n')}${rcuTh('rapido', 'La mitad en', 'n')}${rcuTh('vig', '🚨 Vigilante', 'n')}<th>Qué encontró</th>${rcuTh('otro', '«Otro»', 'n')}<th class="n">En grupo</th>
+      ${S.alg ? `${rcuTh('alertas', '🔔 Alertas', 'n')}<th class="n">🔔 Las reporta en</th>` : ''}<th class="n">Última</th></tr></thead><tbody>${mons.map((m, i) => {
         const pt = rcuPct(m.tiempo, m.n), e = rcuEstado(pt, 90, 70), po = rcuPct(m.otro, m.n);
         const dec = RCU_DEC.map(([k, t, c]) => ({ k, l: t, c, v: m.dec[k] || 0 }));
-        return `<tr><td><b>${esc(rcuNombre(m.k))}</b></td>
+        const pd = fDia(m), poco = m.n < minN;
+        const puesto = fOrd(m) == null ? '—' : i < 3 ? ['🥇', '🥈', '🥉'][i] : String(i + 1);
+        return `<tr${poco ? ' class="rcu-poco" title="Revisó menos de ' + minN + ': no compite en porcentajes ni rapidez"' : ''}><td class="n rcu-pto">${puesto}</td><td><b>${esc(rcuNombre(m.k))}</b></td>
           <td><span class="rcu-nbar"><span class="rcu-hb-bar"><i style="width:${(100 * m.n) / maxN}%;background:${RCU_C.tiempo}"></i></span><b>${pstNum(m.n)}</b></span></td>
-          <td class="n">${m.dias.size}</td><td class="n">${e ? `<span aria-hidden="true">${e[0]}</span> ` : ''}${pt == null ? '—' : pt + ' %'}</td>
-          <td class="n">${rcuHorasTxt(vigMediana(m.horas))}</td>
-          <td>${rcuStk(dec, dec.map((p) => `${p.l}: ${p.v}`).join(' · '))}</td>
+          <td class="n">${pd == null ? '—' : pd.toFixed(1).replace('.', ',')}</td>
+          <td class="n">${m.dias.size || '—'}</td><td class="n">${e ? `<span aria-hidden="true">${e[0]}</span> ` : ''}${pt == null ? '—' : pt + ' %'}</td>
+          <td class="n">${rcuHorasTxt(vigMediana(m.horas))}</td><td class="n">${m.vig ? pstNum(m.vig) : '—'}</td>
+          <td>${m.n ? rcuStk(dec, dec.map((p) => `${p.l}: ${p.v}`).join(' · ')) : ''}</td>
           <td class="n">${po == null ? '—' : `${po >= 30 ? '⚠️ ' : ''}${po} %`}</td><td class="n">${m.grupo ? pstNum(m.grupo) : '—'}</td>
+          ${S.alg ? `<td class="n">${m.alN ? pstNum(m.alN) : '—'}</td><td class="n">${m.alMin.length ? rcuMinTxt(vigMediana(m.alMin)) : '—'}</td>` : ''}
           <td class="n">${m.ult ? esc(fmtFechaHora(m.ult)) : '—'}</td></tr>`;
       }).join('')}</tbody></table></div>` : '<div class="cump-empty">Nadie revisó viajes en estos días.</div>'}
+    <div class="rcu-nota">«En grupo» = cuántas hizo con ☑ Revisar varios (cada una queda a su nombre, con la fecha y la hora, igual que las de uno por uno).
+      «Otro» alto quiere decir que no escogen el motivo y así no se sabe qué pasó.</div>
     <div class="ghi-tip" hidden></div></section>`;
   // ---- demora y pendientes por antigüedad
   const DEM = ['El mismo día', 'Al día siguiente', '2 a 3 días después', 'Más de 3 días después'];
@@ -39875,6 +40128,10 @@ function rcuClic(e) {
     if (_rcu.per === 'elegir' && !_rcu.desde && _rcu.S) { _rcu.desde = _rcu.S.R.desde; _rcu.hasta = _rcu.S.R.hasta; }
     rcuCargar(); return;
   }
+  if ((x = b('[data-rcu-ord]'))) {   // 🏆 ordenar el ranking sin perder dónde estaba
+    _rcu.orden = x.dataset.rcuOrd;
+    const y = window.scrollY; rcuPintar(); window.scrollTo(0, y); return;
+  }
   if ((x = b('[data-rcu-dia]'))) { revIrADia(x.dataset.rcuDia); return; }
   if ((x = b('[data-rcu-ruta-ir]'))) { _rcu.ruta = x.dataset.rcuRutaIr; rcuPintar(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   if (b('[data-rcu-rutas]')) { _rcu.rutasTodas = !_rcu.rutasTodas; rcuPintar(); }
@@ -39891,13 +40148,16 @@ async function rcuExcel() {
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Generando…'; }
   try {
     const mons = [...S.mon.values()].sort((a, b) => b.n - a.n);
+    const alg = !!S.alg;
     await _xlsxDescargar([
       { name: 'Por día', aoa: [['Día', 'Necesitaban monitor', 'A tiempo', 'Tarde', 'Faltan', '% revisado', 'Se revisaron solos', 'Revisiones hechas ese día'],
         ...S.dias.map((f) => { const d = S.porDia.get(f), T = d.tiempo + d.tarde + d.falta;
           return [fechaLegible(f), T, d.tiempo, d.tarde, d.falta, T ? rcuPct(d.tiempo + d.tarde, T) : '', d.auto, d.hechos]; })] },
-      { name: 'Por monitor', aoa: [['Monitor', 'Revisó', 'Días que revisó', '% a tiempo', 'La mitad en', ...RCU_DEC.map(([, t]) => t), '% «Otro»', 'En grupo', 'Última revisión'],
-        ...mons.map((m) => [rcuNombre(m.k), m.n, m.dias.size, rcuPct(m.tiempo, m.n), rcuHorasTxt(vigMediana(m.horas)), ...RCU_DEC.map(([k]) => m.dec[k] || 0),
-          rcuPct(m.otro, m.n), m.grupo, m.ult ? fmtFechaHora(m.ult) : ''])] },
+      { name: 'Por monitor', aoa: [['Monitor', 'Revisó', 'Por día', 'Días que revisó', '% a tiempo', 'La mitad en', 'Con novedad del vigilante', ...RCU_DEC.map(([, t]) => t), '% «Otro»',
+        'En grupo', 'Uno por uno', ...(alg ? ['Alertas de GPS reportadas', 'Las reporta en (la mitad)'] : []), 'Última revisión'],
+        ...mons.map((m) => [rcuNombre(m.k), m.n, m.dias.size ? Math.round((10 * m.n) / m.dias.size) / 10 : '', m.dias.size, rcuPct(m.tiempo, m.n), rcuHorasTxt(vigMediana(m.horas)), m.vig,
+          ...RCU_DEC.map(([k]) => m.dec[k] || 0), rcuPct(m.otro, m.n), m.grupo, m.n - m.grupo,
+          ...(alg ? [m.alN, m.alMin.length ? rcuMinTxt(vigMediana(m.alMin)) : ''] : []), m.ult ? fmtFechaHora(m.ult) : ''])] },
       { name: 'Por ruta', aoa: [['Ruta', 'Necesitaban monitor', 'A tiempo', 'Tarde', 'Faltan', '% revisado'],
         ...[...S.rutas.values()].map((r) => { const T = r.tiempo + r.tarde + r.falta; return [r.k, T, r.tiempo, r.tarde, r.falta, rcuPct(r.tiempo + r.tarde, T)]; })
           .filter((r) => r[1] > 0).sort((a, b) => a[5] - b[5])] },
@@ -39914,7 +40174,7 @@ async function rcuExcel() {
 // consultar; es súper importante». Se abre desde el menú (🚌 Despachos), con «📘 Cómo revisar» en la barra de Despachos y en
 // ✅ Revisión de viajes, y SOLA la primera vez que un monitor abre la revisión en cada equipo (localStorage grv-visto).
 // Si se cambia el contenido de forma importante, subir GRV_VER para que se les vuelva a abrir. Prefijo grv- (libre).
-const GRV_VER = '1';
+const GRV_VER = '2';   // 2 (13/12/2026): ☑ Revisar varios ya incluye los viajes con casos del vigilante + ⏱ las 3 horas en la tabla
 const _grv = { paso: 0, programado: false };
 const grvVisto = () => { try { return localStorage.getItem('grv-visto') === GRV_VER; } catch (_) { return true; } };
 function grvTira(marcados, total) {
@@ -39968,6 +40228,7 @@ function grvPasos() {
       </div>
       <ul class="grv-lista">
         <li><b>⏱ Horas del viaje</b>: la programada, la salida, cuándo lo despacharon, la salida por GPS (verificada) y lo que dice SONAR. Arriba dice si cumplió.</li>
+        <li>Sin tocar nada, la columna <b>«⏱ Horas»</b> de la tabla ya trae las 3: <b>Prog.</b> · <b>Salida</b> (en verde <b>«Salida GPS»</b> cuando la verificó el GPS) · <b>Despachó</b>, y si cumplió.</li>
         <li><b>🛰️ SONAR</b>: cada cuadrito es un punto de control. <span class="grv-tira grv-tira-1"><i class="ok">✓</i></span> lo marcó,
           <span class="grv-tira grv-tira-1"><i class="no">✗</i></span> no pasó. Ahí se ve dónde se cortó el viaje.</li>
         <li><b>🚌 Móvil, conductor y despacho</b>: placa, conductor, despachador y lo que anotaron.</li>
@@ -40006,16 +40267,17 @@ function grvPasos() {
     { ic: '☑️', t: 'Varios con la misma respuesta', html: () => `<p class="grv-lead">Si varios viajes tienen la misma respuesta (por ejemplo, todos con falla del GPS), revíselos de una vez:</p>
       <ol class="grv-num">
         <li>En <b>«📝 Faltan por revisar»</b>, toque <b>«☑ Revisar varios»</b>.</li>
-        <li><b>Marque las casillas</b> de los viajes iguales. También puede marcar todos los que se ven.</li>
+        <li><b>Marque las casillas</b> de los viajes iguales, o <b>«Seleccionar todos»</b>: entran todos los «Por revisar», también los que tienen casos del vigilante.</li>
         <li>Toque <b>«📝 Revisar N viajes»</b> y escoja motivo, decisión y nota <b>una sola vez</b>.</li>
+        <li>Si alguno trae <b>🚨 casos del vigilante</b>, salen ahí mismo: quedan con la misma respuesta (en un adelantamiento confirmado, quién incumplió sale de lo que encontró el vigilante). Si alguno fue distinto, <b>cámbielo en su caso</b>. Marque <b>«Revisé los casos del vigilante…»</b>.</li>
         <li>Mire la lista y guarde.</li>
       </ol>
       <div class="grv-mock grv-lote-m"><div><input type="checkbox" checked disabled> 05:20 · 130i · móvil 9901 <span class="chip chip-amber">📝 Por revisar</span></div>
         <div><input type="checkbox" checked disabled> 05:40 · 130i · móvil 9907 <span class="chip chip-amber">📝 Por revisar</span></div>
-        <div class="grv-gris"><input type="checkbox" disabled> 06:00 · 130i · móvil 9912 <span class="chip chip-amber">📝 Por revisar</span> <small>🚨 caso sin responder: uno por uno</small></div>
-        <div class="grv-pie"><span class="grv-btn1">📝 Revisar 2 viajes</span></div></div>
-      <div class="grv-ok">✍️ <b>Cada viaje queda revisado a su nombre, con su fecha y hora</b>, igual que si lo hiciera uno por uno. En la nota se agrega «(revisión en grupo de N viajes)».</div>
-      <p class="grv-p">Los que tienen <b>casos del vigilante sin responder</b> no se pueden marcar: esos se revisan uno por uno (paso 4).</p>` },
+        <div><input type="checkbox" checked disabled> 06:00 · 130i · móvil 9912 <span class="chip chip-amber">📝 Por revisar</span> <small>🚨 1 caso: se responde en la misma ventana</small></div>
+        <div class="grv-pie"><span class="grv-btn1">📝 Revisar los 3</span></div></div>
+      <div class="grv-ok">✍️ <b>Cada viaje y cada caso del vigilante queda a su nombre, con su fecha y hora</b>, igual que si lo hiciera uno por uno. En la nota se agrega «(revisión en grupo de N viajes)».</div>
+      <p class="grv-p">La revisión en grupo es para viajes con <b>la misma respuesta</b>. Si un viaje fue distinto, quítelo de la selección y revíselo aparte (paso 4 y 5).</p>` },
 
     { ic: '📋', t: 'El control del monitor no es la revisión', html: () => `<p class="grv-lead">Abajo del viaje desplegado está el <b>📋 Control del monitor</b>: los indicadores (¿El carro programado realizó el viaje?, ¿Completo?, ¿Pérdida deliberada de tiempo?, ¿Abandono de ruta?) y <b>«Control interno»</b>.</p>
       <div class="grv-mock grv-pend">📝 <b>Este viaje está «Por revisar»</b>. Llenar este control <b>no lo cierra</b>: falta decir qué pasó. <span class="grv-btn1">📝 Decir qué pasó</span></div>
@@ -44096,6 +44358,531 @@ function rfaClick(e) {
   else if (a === 'rehacer') rfaRegistrar(true);
   else if (a === 'borrar') rfaBorrar(null);
   else if (a === 'quitar') rfaBorrar(b.dataset.uid);
+}
+
+// =====================================================================
+// 🔔 ALERTAS DE GPS PARA LOS MONITORES (sql/242, 13/12/2026, LOCAL)
+// =====================================================================
+// La base abre UNA alerta por carro, tipo y día cuando SONAR avisa algo del GPS con el carro operando
+// (GPS mudo, batería baja, cargador o cámara desconectados) y cada madrugada con el diagnóstico del día
+// anterior (🔧 equipo con falla). Al monitor de la ruta le sale una ventanita arriba a la derecha, con sonido,
+// que NO se cierra hasta que escriba el reporte: qué hizo + un comentario. Se puede minimizar, pero sigue ahí.
+// Administración y coordinación ven en 📊 Tablero de alertas qué se reportó, quién y cuánto se demoró.
+const ALG_TIPOS = {
+  gps_mudo: ['📴', 'GPS sin señal en viaje'],
+  bateria_baja: ['🪫', 'Batería baja del GPS'],
+  cargador: ['🔌', 'GPS sin la corriente del bus'],
+  camara: ['📷', 'Cámara desconectada'],
+  equipo_falla: ['🔧', 'Equipo GPS con falla'],
+};
+const ALG_ACC = [
+  ['LLAMO_CONDUCTOR', '📞 Llamé al conductor'],
+  ['AVISO_MANTENIMIENTO', '🔧 Avisé a mantenimiento'],
+  ['EN_TALLER', '🏭 El bus está en el taller'],
+  ['FALLA_EQUIPO', '📟 Confirmé la falla del equipo'],
+  ['SE_RESOLVIO', '✅ Ya se resolvió'],
+  ['FALSA_ALARMA', '🙅 Falsa alarma'],
+  ['OTRO', '📝 Otro'],
+];
+const ALG_ACC_TXT = Object.fromEntries(ALG_ACC);
+const _alg = { n: 0, pend: [], pedido: 0, cargando: false, sin: false, conocidas: null, min: false,
+  pag: 'pend', dias: '1', tipo: '', d: null, tok: 0, abiertos: new Set(),
+  tper: '7', td: null, tTok: 0, tRutas: false, tReps: false };
+function algPuede() { return isAdmin() || isAuditor(); }
+function algReiniciar() {
+  _alg.n = 0; _alg.pend = []; _alg.pedido = 0; _alg.sin = false; _alg.conocidas = null; _alg.min = false;
+  _alg.d = null; _alg.td = null; _alg.abiertos.clear();
+  document.querySelectorAll('.alg-card').forEach((c) => c.remove());
+}
+// Ventanitas para administración: 'todas', 'sin' (solo rutas sin monitor) o 'no'. Los monitores siempre ven las de sus rutas.
+function algModoAdm() { return localStorage.getItem('alg-ventanas') || 'sin'; }
+function algVaEnVentana(a) {
+  if (isAuditor()) return !!a.mia;
+  if (!isAdmin()) return false;
+  const m = algModoAdm();
+  return m === 'todas' || (m === 'sin' && !a.con_auditor);
+}
+const algHora = (s) => (s ? String(s).slice(11, 16) : '');
+const algDia = (s) => (s ? `${String(s).slice(8, 10)}/${String(s).slice(5, 7)}` : '');
+function algBus(a) {
+  return [a.movil ? `Bus ${a.movil}` : '', a.placa || '', a.ruta ? `Ruta ${a.ruta}` : 'Sin ruta'].filter(Boolean).join(' · ');
+}
+function algTexto(a) {
+  const d = a.detalle || {};
+  if (a.tipo === 'gps_mudo') return `Está operando y el GPS no reporta posición${d.minutos ? ` hace ${d.minutos} min` : ''}${d.ultimo_reporte ? ` (último reporte ${d.ultimo_reporte})` : ''}.`;
+  if (a.tipo === 'bateria_baja') return 'El GPS anda con su propia batería: no le está llegando la corriente del bus. Si se agota, el bus queda sin GPS.';
+  if (a.tipo === 'cargador') return 'Al GPS se le fue la corriente del bus (cargador desconectado): cable suelto o lo desconectaron.';
+  if (a.tipo === 'camara') return 'La cámara del bus se desconectó.';
+  return `Lo que pasó ${d.dia ? 'el ' + d.dia.slice(0, 5) : 'ayer'}: ${(d.fallas || []).join(' · ') || 'falla del equipo'}.`;
+}
+function algDonde(a) {
+  const d = a.detalle || {}, p = [];
+  if (d.direccion) p.push('📍 ' + d.direccion);
+  if (d.velocidad != null && a.tipo !== 'gps_mudo' && a.tipo !== 'equipo_falla') p.push(`${d.velocidad} km/h`);
+  return p.join(' · ');
+}
+function algCuando(a) {
+  const dia = a.fecha && a.fecha !== hoyServidor() ? ` del ${algDia(a.fecha)}` : '';
+  const base = a.tipo === 'equipo_falla' ? `Diagnóstico de la madrugada${dia}` : `Desde las ${algHora(a.abierta)}${dia}`;
+  return base + (a.veces > 1 ? ` · se repitió ${a.veces} veces` : '');
+}
+function algResTxt(a) {
+  return `✅ Se normalizó a las ${algHora(a.resuelta)}${a.motivo_resuelta ? ` (${a.motivo_resuelta})` : ''}. Igual falta el reporte.`;
+}
+function algFormHtml(a) {
+  return `<form class="alg-form" data-alg-form="${+a.id}" novalidate>
+    <select data-alg-acc aria-label="Qué hizo"><option value="">¿Qué hizo?</option>${ALG_ACC.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select>
+    <textarea data-alg-com rows="2" maxlength="1000" placeholder="Comentario del reporte (obligatorio): qué pasó, con quién habló…" aria-label="Comentario del reporte"></textarea>
+    <div class="alg-form-pie"><span class="alg-err" role="alert"></span><span class="spacer"></span><button type="submit" class="btn btn-primary">Enviar reporte</button></div>
+  </form>`;
+}
+// ¿Hay algo escrito (o el cursor adentro)? Entonces no se repinta encima.
+function algEscribiendo(root) {
+  if (!root) return false;
+  const act = document.activeElement;
+  if (act && root.contains(act) && /^(TEXTAREA|SELECT|INPUT)$/.test(act.tagName)) return true;
+  return [...root.querySelectorAll('[data-alg-com], [data-alg-acc]')].some((x) => x.value);
+}
+
+// ---- cada 30 s desde el latido: las que faltan por reportar ----
+async function algRefrescar() {
+  if (!algPuede() || _alg.sin || _alg.cargando) return;
+  _alg.cargando = true;
+  try {
+    const { data, error } = await sb.rpc('alertas_aud_mias', { p_dias: 1, p_pendientes: true, p_reportes: false });
+    if (error) {
+      if (error.code === 'PGRST202' || /alertas_aud_mias/.test(error.message || '')) { _alg.sin = true; buildSidebar(); }
+      return;
+    }
+    if (!data || !data.ok) return;
+    const lista = data.lista || [];
+    const nAntes = _alg.n;
+    _alg.pend = lista;
+    _alg.n = isAuditor() ? lista.filter((a) => a.mia).length : lista.length;
+    algPila();
+    if (nAntes !== _alg.n) {
+      buildSidebar();
+      if (currentView === 'alertasgps' && !algEscribiendo($('pst-body'))) algCargar(true);
+    }
+  } catch { /* sin red: se reintenta en el próximo latido */ } finally { _alg.cargando = false; }
+}
+
+// ---- las ventanitas: van en la misma pila de los 💬 mensajes (arriba a la derecha) ----
+function algPilaEl() {
+  const s = msjPila();
+  if (!s.dataset.alg) {
+    s.dataset.alg = '1';
+    s.addEventListener('click', algPilaClick);
+    s.addEventListener('submit', algEnviar);
+  }
+  return s;
+}
+// En la página 🔔 Alertas de GPS las ventanitas se esconden: la página ya tiene los mismos formularios.
+function algVistaPila() { const s = $('msj-pila'); if (s) s.classList.toggle('alg-oculta', currentView === 'alertasgps'); }
+function algPila() {
+  const ver = (_alg.pend || []).filter(algVaEnVentana);
+  const ids = new Set(ver.map((a) => +a.id));
+  const nuevas = _alg.conocidas ? ver.filter((a) => !_alg.conocidas.has(+a.id)) : ver;
+  _alg.conocidas = new Set([...(_alg.conocidas || []), ...ids]);
+  if (!ver.length && !document.querySelector('.alg-card')) return;
+  const s = algPilaEl();
+  if (nuevas.length) _alg.min = false;                // llegó algo nuevo: se vuelven a abrir
+  s.classList.toggle('alg-min', _alg.min);
+  algVistaPila();
+  // fuera las que ya se reportaron (aquí o en otro computador)
+  s.querySelectorAll('.alg-card[data-alg]').forEach((c) => { if (!ids.has(+c.dataset.alg)) c.remove(); });
+  // cuántas caben sin tapar la pantalla
+  const MAX = window.innerWidth < 600 || window.innerHeight < 760 ? 1 : window.innerHeight < 1000 ? 2 : 3;
+  let quedan = [...s.querySelectorAll('.alg-card[data-alg]')];
+  for (const c of quedan) {
+    const a = ver.find((x) => +x.id === +c.dataset.alg);
+    if (a) algActualizar(c, a);
+  }
+  // si la pantalla se achicó, sobran las de abajo (menos las que tienen algo escrito)
+  for (let i = quedan.length - 1; i >= 0 && quedan.length > MAX; i--) {
+    if (!algEscribiendo(quedan[i])) { quedan[i].remove(); quedan.splice(i, 1); }
+  }
+  let libres = MAX - quedan.length;
+  const resumen = s.querySelector('.alg-card.resumen');
+  for (const a of ver) {
+    if (libres <= 0) break;
+    if (s.querySelector(`.alg-card[data-alg="${+a.id}"]`)) continue;
+    const c = algTarjeta(a);
+    if (resumen) s.insertBefore(c, resumen); else s.appendChild(c);
+    libres--;
+  }
+  const visibles = s.querySelectorAll('.alg-card[data-alg]').length;
+  const resto = ver.length - visibles;
+  resumen?.remove();
+  if (ver.length && (resto > 0 || _alg.min)) {
+    const d = document.createElement('div');
+    d.className = 'alg-card resumen'; d.setAttribute('role', 'status');
+    const n = _alg.min ? ver.length : resto;
+    d.innerHTML = `<div class="alg-top"><span class="alg-ico" aria-hidden="true">🔔</span><b>${_alg.min ? '' : 'Y '}${n} ${n === 1 ? 'alerta' : 'alertas'} ${_alg.min ? 'de GPS sin reportar' : 'más sin reportar'}</b></div>
+      <div class="msj-card-pie"><span class="spacer"></span>${_alg.min ? '<button type="button" class="btn" data-alg-abrir>Mostrar</button>' : ''}
+        <button type="button" class="btn btn-primary" data-alg-ver>Ver todas</button></div>`;
+    s.appendChild(d);
+  }
+  if (nuevas.length) {
+    msjSonido(nuevas.some((a) => a.tipo === 'gps_mudo' || a.tipo === 'cargador'));
+    if (document.hidden) {
+      const a = nuevas[0], [ico, nom] = ALG_TIPOS[a.tipo] || ['🔔', 'Alerta de GPS'];
+      msjDelSistema({ id: 'alg-' + a.id, titulo: `${ico} ${nom} · ${algBus(a)}`, texto: algTexto(a), urgente: true }, nuevas.length);
+    }
+  }
+}
+function algTarjeta(a) {
+  const [ico, nom] = ALG_TIPOS[a.tipo] || ['🔔', a.tipo];
+  const c = document.createElement('div');
+  c.className = 'alg-card t-' + a.tipo; c.dataset.alg = String(+a.id); c.setAttribute('role', 'alert');
+  const donde = algDonde(a);
+  c.innerHTML = `<div class="alg-top"><span class="alg-ico" aria-hidden="true">${ico}</span><b>${esc(nom)}</b>
+      <button type="button" class="alg-btn-min" data-alg-min title="Minimizar (sigue pendiente hasta reportarla)" aria-label="Minimizar">▁</button></div>
+    <div class="alg-bus">${esc(algBus(a))}</div>
+    <div class="alg-txt">${esc(algTexto(a))}</div>
+    ${donde ? `<div class="alg-donde">${esc(donde)}</div>` : ''}
+    <div class="alg-res"${a.resuelta ? '' : ' hidden'}>${a.resuelta ? esc(algResTxt(a)) : ''}</div>
+    <div class="alg-cuando">${esc(algCuando(a))}</div>
+    <div class="alg-card-pie"><span class="spacer"></span><button type="button" class="btn btn-primary" data-alg-escribir>📝 Escribir el reporte</button></div>
+    <div class="alg-form-caja" hidden>${algFormHtml(a)}</div>`;
+  return c;
+}
+function algActualizar(c, a) {
+  const r = c.querySelector('.alg-res');
+  if (r) { r.hidden = !a.resuelta; r.textContent = a.resuelta ? algResTxt(a) : ''; }
+  const w = c.querySelector('.alg-cuando'); if (w) w.textContent = algCuando(a);
+}
+function algPilaClick(e) {
+  const b = (s) => e.target.closest(s);
+  if (b('[data-alg-min]')) { _alg.min = true; algPila(); return; }
+  let x;
+  if ((x = b('[data-alg-escribir]'))) {
+    const c = x.closest('.alg-card'), caja = c && c.querySelector('.alg-form-caja');
+    if (caja) { caja.hidden = false; x.closest('.alg-card-pie').remove(); caja.querySelector('[data-alg-acc]')?.focus(); }
+    return;
+  }
+  if (b('[data-alg-abrir]')) { _alg.min = false; algPila(); return; }
+  if (b('[data-alg-ver]')) { _alg.pag = 'pend'; openAlertasGps(); }
+}
+
+// ---- enviar el reporte (desde la ventanita o desde la página) ----
+async function algEnviar(e) {
+  const f = e.target.closest('form[data-alg-form]'); if (!f) return;
+  e.preventDefault();
+  const id = +f.dataset.algForm;
+  const sel = f.querySelector('[data-alg-acc]'), txt = f.querySelector('[data-alg-com]'), err = f.querySelector('.alg-err');
+  const acc = sel.value, com = txt.value.trim();
+  if (!acc) { err.textContent = 'Escoja qué hizo.'; sel.focus(); return; }
+  if (com.length < 5) { err.textContent = 'Escriba el comentario (mínimo 5 letras).'; txt.focus(); return; }
+  const btn = f.querySelector('button[type="submit"]');
+  btn.disabled = true; btn.textContent = '⏳ Enviando…'; err.textContent = '';
+  try {
+    const { data, error } = await sb.rpc('alertas_aud_reportar', { p_id: id, p_accion: acc, p_comentario: com });
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo guardar el reporte.');
+    toast('✅ Reporte guardado');
+    document.querySelectorAll(`.alg-card[data-alg="${id}"]`).forEach((c) => c.remove());
+    _alg.abiertos.delete(id);
+    const antes = _alg.n;
+    _alg.pend = (_alg.pend || []).filter((a) => +a.id !== id);
+    _alg.n = isAuditor() ? _alg.pend.filter((a) => a.mia).length : _alg.pend.length;
+    algPila();
+    if (antes !== _alg.n) buildSidebar();
+    if (currentView === 'alertasgps') algCargar(true);
+  } catch (x) {
+    err.textContent = x.message || String(x);
+    btn.disabled = false; btn.textContent = 'Enviar reporte';
+  }
+}
+
+// ---- 🔔 la página: las alertas de mis rutas, lo que falta y lo reportado ----
+async function openAlertasGps() {
+  if (!algPuede() && !isCoordinador()) return;
+  currentView = 'alertasgps';
+  algVistaPila();
+  statsPrepararVista();
+  $('pst-fl-perfil').hidden = true; $('pst-fl-sin').hidden = true; $('pst-fl-pqr').hidden = true;
+  $('nav-alertasgps')?.classList.add('active');
+  buildBottomNav();
+  const tit = $('pst-title'); if (tit) tit.textContent = '🔔 Alertas de GPS';
+  window.scrollTo(0, 0);
+  await algCargar();
+}
+async function algCargar(silencioso) {
+  const body = $('pst-body'), tok = ++_alg.tok;
+  const vivo = () => currentView === 'alertasgps' && _alg.tok === tok;
+  if (!silencioso) { body.innerHTML = '<div class="loading">Trayendo las alertas…</div>'; $('pst-sub').textContent = ''; }
+  try {
+    const { data, error } = await sb.rpc('alertas_aud_mias', { p_dias: Number(_alg.dias) || 1, p_pendientes: false, p_reportes: true });
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'Sin permiso.');
+    if (!vivo()) return;
+    _alg.d = data;
+    algPintar();
+  } catch (e) {
+    if (!vivo()) return;
+    const falta = e && (e.code === 'PGRST202' || /alertas_aud_mias/.test(e.message || ''));
+    body.innerHTML = `<div class="cump-empty">${falta ? 'Este módulo necesita sql/242 instalado en la base.' : 'No se pudo consultar: ' + esc(e.message || e)}</div>`;
+  }
+}
+function algFiltradas() {
+  const L = ((_alg.d && _alg.d.lista) || []).filter((a) => !_alg.tipo || a.tipo === _alg.tipo);
+  const pend = L.filter((a) => !a.reportada), rep = L.filter((a) => a.reportada);
+  return { L, pend, rep, lista: _alg.pag === 'pend' ? pend : _alg.pag === 'rep' ? rep : L };
+}
+function algPintar() {
+  if (!_alg.d || currentView !== 'alertasgps') return;
+  const D = _alg.d, body = $('pst-body'), F = algFiltradas();
+  const rutas = D.rutas || [];
+  $('pst-sub').textContent = D.admin ? 'Administración: todas las rutas' : D.coordinador ? 'Coordinación: solo lectura'
+    : `Sus rutas: ${rutas.length > 10 ? rutas.length + ' rutas' : rutas.join(', ') || 'ninguna asignada'}`;
+  const PER = [['1', 'Hoy'], ['2', 'Ayer y hoy'], ['7', '7 días'], ['30', '30 días']];
+  const PAG = [['pend', `⏳ Sin reportar (${F.pend.length})`], ['rep', `📝 Reportadas (${F.rep.length})`], ['todas', `Todas (${F.L.length})`]];
+  const boton = (attr, k, t, on) => `<button type="button" ${attr}="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}">${t}</button>`;
+  let h = `<div class="rcu-fil">
+    <div class="rcu-per" role="group" aria-label="Días">${PER.map(([k, t]) => boton('data-alg-dias', k, t, _alg.dias === k)).join('')}</div>
+    <div class="rcu-per" role="group" aria-label="Cuáles">${PAG.map(([k, t]) => boton('data-alg-pag', k, t, _alg.pag === k)).join('')}</div>
+    <label class="rcu-ruta">Tipo <select data-alg-tipo><option value="">Todos</option>${Object.entries(ALG_TIPOS).map(([k, [i, t]]) =>
+      `<option value="${k}"${_alg.tipo === k ? ' selected' : ''}>${i} ${esc(t)}</option>`).join('')}</select></label>
+    ${D.admin ? `<label class="rcu-ruta">🔔 Ventanitas para mí <select data-alg-modo>${[['todas', 'Todas las rutas'], ['sin', 'Solo rutas sin monitor'], ['no', 'Ninguna']]
+      .map(([k, t]) => `<option value="${k}"${algModoAdm() === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}
+  </div>
+  <div class="rcu-nota">Cada alerta se queda en la ventanita hasta que alguien de control la reporte: qué hizo y un comentario.
+    ${D.admin ? 'Los monitores ven las de sus rutas. ' : ''}Las 🔧 salen cada madrugada con lo que pasó el día anterior; las demás, en el momento.</div>`;
+  h += F.lista.length ? `<div class="alg-lista">${F.lista.map(algFila).join('')}</div>`
+    : `<div class="cump-empty">${_alg.pag === 'pend' ? '🎉 No hay alertas sin reportar.' : 'No hay alertas en estos días.'}</div>`;
+  body.innerHTML = `<div class="rcu alg">${h}</div>`;
+  const w = body.querySelector('.alg');
+  w.addEventListener('click', algClicPagina);
+  w.addEventListener('change', algCambioPagina);
+  w.addEventListener('submit', algEnviar);
+}
+function algFila(a) {
+  const [ico, nom] = ALG_TIPOS[a.tipo] || ['🔔', a.tipo];
+  const reps = a.reportes || [], D = _alg.d || {};
+  const puede = D.puede_reportar && (D.admin || a.mia);
+  const donde = algDonde(a);
+  const estado = a.reportada ? `📝 Reportada ${a.reportada.slice(0, 10) !== a.fecha ? algDia(a.reportada) + ' ' : ''}${algHora(a.reportada)}` : '⏳ Sin reportar';
+  let form = '';
+  if (puede) form = !a.reportada || _alg.abiertos.has(+a.id) ? algFormHtml(a)
+    : `<button type="button" class="btn btn-sm" data-alg-seguir="${+a.id}">＋ Agregar seguimiento</button>`;
+  return `<article class="alg-item t-${a.tipo}${a.reportada ? ' ok' : ''}">
+    <div class="alg-item-top"><span class="alg-ico" aria-hidden="true">${ico}</span>
+      <div class="alg-item-t"><b>${esc(nom)}</b><span class="alg-bus">${esc(algBus(a))}</span></div>
+      <span class="alg-estado">${esc(estado)}</span></div>
+    <div class="alg-txt">${esc(algTexto(a))}</div>
+    ${donde ? `<div class="alg-donde">${esc(donde)}</div>` : ''}
+    <div class="alg-cuando">${esc(algDia(a.fecha))} · ${esc(algCuando(a))}${a.resuelta ? ` · ✅ se normalizó ${esc(algHora(a.resuelta))}` : ''}${a.con_auditor ? '' : ' · ⚠️ ruta sin monitor asignado'}</div>
+    ${reps.length ? `<ul class="alg-reps">${reps.map((r) => `<li><b>${esc(ALG_ACC_TXT[r.accion] || r.accion)}</b> — ${esc(r.comentario)}
+      <span class="alg-de">· ${esc(r.nombre || '')} · ${esc(algDia(r.cuando))} ${esc(algHora(r.cuando))}</span></li>`).join('')}</ul>` : ''}
+    ${form}
+  </article>`;
+}
+function algClicPagina(e) {
+  const b = (s) => e.target.closest(s);
+  let x;
+  if ((x = b('[data-alg-dias]'))) { _alg.dias = x.dataset.algDias; algCargar(); return; }
+  if ((x = b('[data-alg-pag]'))) { _alg.pag = x.dataset.algPag; algPintar(); return; }
+  if ((x = b('[data-alg-seguir]'))) {
+    const id = +x.dataset.algSeguir;
+    _alg.abiertos.add(id);
+    const art = x.closest('.alg-item');
+    x.outerHTML = algFormHtml({ id });
+    art?.querySelector('[data-alg-acc]')?.focus();
+  }
+}
+function algCambioPagina(e) {
+  const t = e.target;
+  if (t.matches('[data-alg-tipo]')) { _alg.tipo = t.value; algPintar(); }
+  else if (t.matches('[data-alg-modo]')) {
+    localStorage.setItem('alg-ventanas', t.value);
+    algPila();
+    toast(t.value === 'todas' ? '🔔 Le saldrán las ventanitas de todas las rutas' : t.value === 'sin' ? '🔔 Solo las de rutas sin monitor' : '🔕 Sin ventanitas');
+  }
+}
+async function algExcel() {
+  if (!_alg.d) return;
+  const F = algFiltradas();
+  const btn = $('pst-excel'); const prev = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Generando…'; }
+  try {
+    await _xlsxDescargar([{ name: 'Alertas', aoa: [['Fecha', 'Hora', 'Tipo', 'Bus', 'Placa', 'Ruta', 'Qué pasó', 'Veces', 'Se normalizó', 'Reportada', 'Primer reporte por', 'Reportes'],
+      ...F.lista.map((a) => [algDia(a.fecha), a.tipo === 'equipo_falla' ? '' : algHora(a.abierta), (ALG_TIPOS[a.tipo] || ['', a.tipo])[1], a.movil || '', a.placa || '', a.ruta || '',
+        algTexto(a), a.veces || 1, a.resuelta ? algHora(a.resuelta) : '', a.reportada ? `${algDia(a.reportada)} ${algHora(a.reportada)}` : 'Sin reportar', a.reportada_por || '',
+        (a.reportes || []).map((r) => `${ALG_ACC_TXT[r.accion] || r.accion}: ${r.comentario} (${r.nombre || ''} ${algDia(r.cuando)} ${algHora(r.cuando)})`).join(' | ')])] }],
+    `alertas_gps_${hoyServidor()}.xlsx`);
+  } catch (e) { toast('No se pudo generar el Excel: ' + (e.message || e), 'err'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
+}
+
+// ---- 📊 el tablero: qué se reportó, quién y cuánto se demoró (administración y coordinación) ----
+async function openAlertasTablero() {
+  if (!efIsAdmin() && !isCoordinador()) return;
+  currentView = 'alertastab';
+  statsPrepararVista();
+  $('pst-fl-perfil').hidden = true; $('pst-fl-sin').hidden = true; $('pst-fl-pqr').hidden = true;
+  $('nav-alertastab')?.classList.add('active');
+  buildBottomNav();
+  const tit = $('pst-title'); if (tit) tit.textContent = '📊 Tablero de alertas de GPS';
+  window.scrollTo(0, 0);
+  await algTabCargar();
+}
+function algTabRango() {
+  const hoy = hoyServidor();
+  if (_alg.tper === 'mes') return { desde: hoy.slice(0, 8) + '01', hasta: hoy, hoy };
+  const n = Number(_alg.tper) || 7;
+  return { desde: vigDia(hoy, -(n - 1)), hasta: hoy, hoy };
+}
+async function algTabCargar() {
+  const body = $('pst-body'), tok = ++_alg.tTok;
+  const vivo = () => currentView === 'alertastab' && _alg.tTok === tok;
+  const R = algTabRango();
+  body.innerHTML = '<div class="loading">Contando las alertas…</div>';
+  $('pst-sub').textContent = '';
+  try {
+    const { data, error } = await sb.rpc('alertas_aud_tablero', { p_desde: R.desde, p_hasta: R.hasta });
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'Sin permiso.');
+    if (!vivo()) return;
+    _alg.td = { R, lista: data.lista || [], auditores: data.auditores || [] };
+    algTabPintar();
+  } catch (e) {
+    if (!vivo()) return;
+    const falta = e && (e.code === 'PGRST202' || /alertas_aud_tablero/.test(e.message || ''));
+    body.innerHTML = `<div class="cump-empty">${falta ? 'Este módulo necesita sql/242 instalado en la base.' : 'No se pudo consultar: ' + esc(e.message || e)}</div>`;
+  }
+}
+function algTabCalc() {
+  const L = _alg.td.lista;
+  const S = { total: L.length, rep: 0, res: 0, sinMon: 0, mins: [], tipos: new Map(), rutas: new Map(), mon: new Map(), buses: new Map(), acc: {}, reps: [], pend: [] };
+  const sumar = (m, k, f) => { let o = m.get(k); if (!o) m.set(k, o = f()); return o; };
+  for (const a of L) {
+    const t = sumar(S.tipos, a.tipo, () => ({ k: a.tipo, n: 0, rep: 0 })); t.n++;
+    const r = sumar(S.rutas, a.ruta || 'Sin ruta', () => ({ k: a.ruta || 'Sin ruta', n: 0, rep: 0 })); r.n++;
+    const b = sumar(S.buses, a.movil || '—', () => ({ k: a.movil || '—', ruta: a.ruta || '', n: 0, tipos: new Set(), dias: new Set() }));
+    b.n++; b.tipos.add(a.tipo); b.dias.add(a.fecha); if (a.ruta) b.ruta = a.ruta;
+    if (a.resuelta) S.res++;
+    if (!(a.responsables || []).length) S.sinMon++;
+    if (a.reportada) {
+      S.rep++; t.rep++; r.rep++;
+      if (a.min_respuesta != null) S.mins.push(+a.min_respuesta);
+      const m = sumar(S.mon, a.reportada_por || '—', () => ({ k: a.reportada_por || '—', primero: 0, reportes: 0, mins: [], acc: {} }));
+      m.primero++; if (a.min_respuesta != null) m.mins.push(+a.min_respuesta);
+    } else S.pend.push(a);
+    for (const x of a.reportes || []) {
+      S.acc[x.accion] = (S.acc[x.accion] || 0) + 1;
+      const m = sumar(S.mon, x.nombre || '—', () => ({ k: x.nombre || '—', primero: 0, reportes: 0, mins: [], acc: {} }));
+      m.reportes++; m.acc[x.accion] = (m.acc[x.accion] || 0) + 1;
+      S.reps.push({ ...x, a });
+    }
+  }
+  S.reps.sort((x, y) => (x.cuando < y.cuando ? 1 : x.cuando > y.cuando ? -1 : 0));
+  S.pend.sort((x, y) => (x.abierta < y.abierta ? -1 : 1));
+  return S;
+}
+const algMinTxt = (m) => (m == null ? '—' : m < 60 ? `${Math.max(1, Math.round(m))} min` : m < 1440 ? `${(m / 60).toFixed(1).replace('.', ',')} h` : `${(m / 1440).toFixed(1).replace('.', ',')} días`);
+function algTabPintar() {
+  if (!_alg.td || currentView !== 'alertastab') return;
+  const body = $('pst-body'), S = algTabCalc(), R = _alg.td.R;
+  _alg.tS = S;
+  $('pst-sub').textContent = `Alertas del ${fechaLegible(R.desde)} al ${fechaLegible(R.hasta)} · «tiempo de respuesta» = desde que salió la alerta hasta el primer reporte`;
+  const pRep = rcuPct(S.rep, S.total), eRep = rcuEstado(pRep, 90, 70);
+  const chip = (e) => (e ? `<span class="rcu-est"><span aria-hidden="true">${e[0]}</span>${e[1]}</span>` : '');
+  const medidor = (p, e, meta) => `<div class="rcu-meter" role="img" aria-label="${p == null ? 'sin datos' : p + ' %'}">`
+    + `<i style="width:${p || 0}%;background:${e ? e[2] : '#d6d3d1'}"></i>${meta ? `<b style="left:${meta}%" title="Meta ${meta} %"></b>` : ''}</div>`;
+  const med = vigMediana(S.mins);
+  const viejo = S.pend[0];
+  const PER = [['1', 'Hoy'], ['7', '7 días'], ['14', '14 días'], ['30', '30 días'], ['mes', 'Este mes']];
+  const C = { rep: RCU_C.tiempo, pend: RCU_C.falta };
+  const ley = `<div class="rcu-ley"><span><i style="background:${C.rep}"></i>Reportadas</span><span><i style="background:${C.pend}"></i>Sin reportar</span></div>`;
+  let h = `<div class="rcu-fil"><div class="rcu-per" role="group" aria-label="Periodo">${PER.map(([k, t]) =>
+    `<button type="button" data-algt-per="${k}" class="${_alg.tper === k ? 'on' : ''}" aria-pressed="${_alg.tper === k}">${t}</button>`).join('')}</div></div>`;
+  // ---- indicadores
+  h += `<div class="alg-kpis">
+    <div class="rcu-tile"><div class="rcu-tile-l">🔔 Alertas</div><div class="rcu-tile-v">${pstNum(S.total)}</div>
+      <div class="rcu-tile-d">${[...S.tipos.values()].sort((a, b) => b.n - a.n).map((t) => `${(ALG_TIPOS[t.k] || ['🔔'])[0]} ${pstNum(t.n)}`).join(' · ') || 'Ninguna en estos días'}</div></div>
+    <div class="rcu-tile"><div class="rcu-tile-l">📝 Reportadas ${chip(eRep)}</div><div class="rcu-tile-v">${pRep == null ? '—' : pRep + ' %'}</div>
+      ${medidor(pRep, eRep, 90)}<div class="rcu-tile-d">${pstNum(S.rep)} de ${pstNum(S.total)} tienen reporte del monitor · meta 90 %</div></div>
+    <div class="rcu-tile"><div class="rcu-tile-l">⏳ Sin reportar</div><div class="rcu-tile-v">${pstNum(S.total - S.rep)}</div>
+      <div class="rcu-tile-d">${viejo ? `La más vieja: ${(ALG_TIPOS[viejo.tipo] || ['🔔'])[0]} bus ${esc(viejo.movil || '—')} del ${esc(algDia(viejo.fecha))} ${esc(viejo.tipo === 'equipo_falla' ? '' : algHora(viejo.abierta))}` : 'Todo reportado.'}</div></div>
+    <div class="rcu-tile"><div class="rcu-tile-l">⏱ Tiempo de respuesta</div><div class="rcu-tile-v">${esc(algMinTxt(med))}</div>
+      <div class="rcu-tile-d">${S.mins.length ? `La mitad de las alertas se reportó en menos de <b>${esc(algMinTxt(med))}</b>` : 'Todavía no hay reportes.'}</div></div>
+    <div class="rcu-tile"><div class="rcu-tile-l">✅ Se normalizaron</div><div class="rcu-tile-v">${pstNum(S.res)}</div>
+      <div class="rcu-tile-d">Volvió la señal, la corriente o la cámara, o control la cerró${S.sinMon ? ` · ⚠️ ${pstNum(S.sinMon)} de rutas sin monitor` : ''}</div></div>
+  </div>`;
+  // ---- por tipo y qué hicieron
+  const tipos = Object.keys(ALG_TIPOS).map((k) => S.tipos.get(k) || { k, n: 0, rep: 0 });
+  const maxAcc = Math.max(1, ...Object.values(S.acc));
+  h += `<div class="rcu-g2"><section class="rcu-box"><h4>🔔 Por tipo de alerta</h4>${ley}
+      ${tipos.map((t) => `<div class="rcu-hb"><span class="rcu-hb-l">${(ALG_TIPOS[t.k] || ['🔔', t.k]).join(' ')}</span>
+        ${rcuStk([{ v: t.rep, c: C.rep }, { v: t.n - t.rep, c: C.pend }], `${t.n} alertas: ${t.rep} reportadas, ${t.n - t.rep} sin reportar`)}
+        <b>${pstNum(t.n)}${t.n ? ` <small>· ${rcuPct(t.rep, t.n)} % rep.</small>` : ''}</b></div>`).join('')}
+      <div class="ghi-tip" hidden></div></section>
+    <section class="rcu-box"><h4>🛠️ Qué hicieron los monitores</h4><div class="rcu-nota">Todos los reportes, también los de seguimiento.</div>
+      ${ALG_ACC.map(([k, t]) => rcuHb(esc(t), S.acc[k] || 0, maxAcc, C.rep, pstNum(S.acc[k] || 0))).join('')}</section></div>`;
+  // ---- por monitor
+  const mons = [...S.mon.values()].sort((a, b) => b.primero + b.reportes - (a.primero + a.reportes));
+  h += `<section class="rcu-box"><h4>👤 Por monitor</h4>
+    <div class="rcu-nota">«Atendió» = alertas en las que fue el primero en reportar. «La mitad en» = la mitad de esas las reportó en menos de ese tiempo.</div>
+    ${mons.length ? `<div class="rcu-wrap"><table class="pst-tabla alg-tabla"><thead><tr><th>Monitor</th><th class="n">Atendió</th><th class="n">Reportes escritos</th>
+      <th class="n">La mitad en</th><th>Lo que más hizo</th></tr></thead><tbody>${mons.map((m) => {
+        const top = Object.entries(m.acc).sort((a, b) => b[1] - a[1])[0];
+        return `<tr><td><b>${esc(m.k)}</b></td><td class="n">${pstNum(m.primero)}</td><td class="n">${pstNum(m.reportes)}</td>
+          <td class="n">${esc(algMinTxt(vigMediana(m.mins)))}</td><td>${top ? `${esc(ALG_ACC_TXT[top[0]] || top[0])} <small>(${top[1]})</small>` : '—'}</td></tr>`;
+      }).join('')}</tbody></table></div>` : '<div class="cump-empty">Nadie ha reportado alertas en estos días.</div>'}</section>`;
+  // ---- por ruta y buses
+  const rs = [...S.rutas.values()].sort((a, b) => b.n - a.n), rsVer = _alg.tRutas ? rs : rs.slice(0, 12);
+  const buses = [...S.buses.values()].sort((a, b) => b.n - a.n || b.dias.size - a.dias.size).slice(0, 15);
+  h += `<div class="rcu-g2"><section class="rcu-box"><h4>🛣️ Por ruta</h4>${ley}
+      ${rsVer.map((r) => `<div class="rcu-hb"><span class="rcu-hb-l">${esc(r.k)}</span>
+        ${rcuStk([{ v: r.rep, c: C.rep }, { v: r.n - r.rep, c: C.pend }], `${r.k}: ${r.n} alertas, ${r.rep} reportadas`)}
+        <b>${pstNum(r.n)} <small>· ${rcuPct(r.rep, r.n)} % rep.</small></b></div>`).join('') || '<div class="cump-empty">Sin alertas.</div>'}
+      ${rs.length > 12 ? `<button type="button" class="btn btn-sm rcu-mas" data-algt-rutas>${_alg.tRutas ? 'Ver menos' : `Ver todas (${rs.length})`}</button>` : ''}
+      <div class="ghi-tip" hidden></div></section>
+    <section class="rcu-box"><h4>🚌 Buses con más alertas</h4><div class="rcu-nota">Los que más se repiten: candidatos a revisión del equipo en el taller.</div>
+      ${buses.length ? `<div class="rcu-wrap"><table class="pst-tabla alg-tabla"><thead><tr><th>Bus</th><th>Ruta</th><th class="n">Alertas</th><th class="n">Días</th><th>Tipos</th></tr></thead><tbody>
+        ${buses.map((b) => `<tr><td><b>${esc(b.k)}</b></td><td>${esc(b.ruta || '—')}</td><td class="n">${pstNum(b.n)}</td><td class="n">${b.dias.size}</td>
+          <td>${[...b.tipos].map((t) => `<span title="${esc((ALG_TIPOS[t] || ['', t])[1])}">${(ALG_TIPOS[t] || ['🔔'])[0]}</span>`).join(' ')}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="cump-empty">Sin alertas.</div>'}</section></div>`;
+  // ---- los reportes
+  const reps = _alg.tReps ? S.reps : S.reps.slice(0, 30);
+  h += `<section class="rcu-box"><h4>📝 Lo que reportaron</h4><div class="rcu-nota">Del más nuevo al más viejo.</div>
+    ${reps.length ? `<div class="rcu-wrap"><table class="pst-tabla alg-tabla"><thead><tr><th>Cuándo</th><th>Alerta</th><th>Bus</th><th>Ruta</th><th>Qué hizo</th><th>Comentario</th><th>Quién</th></tr></thead><tbody>
+      ${reps.map((x) => `<tr><td>${esc(algDia(x.cuando))} ${esc(algHora(x.cuando))}</td><td>${esc((ALG_TIPOS[x.a.tipo] || ['', x.a.tipo]).join(' '))}</td>
+        <td>${esc(x.a.movil || '—')}</td><td>${esc(x.a.ruta || '—')}</td><td>${esc(ALG_ACC_TXT[x.accion] || x.accion)}</td>
+        <td class="alg-com">${esc(x.comentario)}</td><td>${esc(x.nombre || '')}</td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="cump-empty">Todavía no hay reportes en estos días.</div>'}
+    ${S.reps.length > 30 ? `<button type="button" class="btn btn-sm rcu-mas" data-algt-reps>${_alg.tReps ? 'Ver menos' : `Ver todos (${S.reps.length})`}</button>` : ''}</section>`;
+  body.innerHTML = `<div class="rcu alg">${h}</div>`;
+  const w = body.querySelector('.alg');
+  w.addEventListener('mouseover', rcuTip);
+  w.addEventListener('click', (e) => {
+    const b = (s) => e.target.closest(s);
+    let x;
+    if ((x = b('[data-algt-per]'))) { _alg.tper = x.dataset.algtPer; algTabCargar(); return; }
+    if (b('[data-algt-rutas]')) { _alg.tRutas = !_alg.tRutas; algTabPintar(); return; }
+    if (b('[data-algt-reps]')) { _alg.tReps = !_alg.tReps; algTabPintar(); }
+  });
+}
+async function algTabExcel() {
+  const S = _alg.tS; if (!S || !_alg.td) return;
+  const btn = $('pst-excel'); const prev = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Generando…'; }
+  try {
+    const R = _alg.td.R;
+    await _xlsxDescargar([
+      { name: 'Alertas', aoa: [['Fecha', 'Hora', 'Tipo', 'Bus', 'Placa', 'Ruta', 'Qué pasó', 'Veces', 'Se normalizó', 'Reportada', 'Minutos hasta el reporte', 'Primer reporte por', 'Monitores de la ruta'],
+        ..._alg.td.lista.map((a) => [algDia(a.fecha), a.tipo === 'equipo_falla' ? '' : algHora(a.abierta), (ALG_TIPOS[a.tipo] || ['', a.tipo])[1], a.movil || '', a.placa || '', a.ruta || '',
+          algTexto(a), a.veces || 1, a.resuelta ? `${algDia(a.resuelta)} ${algHora(a.resuelta)}` : '', a.reportada ? `${algDia(a.reportada)} ${algHora(a.reportada)}` : 'Sin reportar',
+          a.min_respuesta == null ? '' : +a.min_respuesta, a.reportada_por || '', (a.responsables || []).length])] },
+      { name: 'Reportes', aoa: [['Cuándo', 'Alerta', 'Bus', 'Ruta', 'Qué hizo', 'Comentario', 'Quién'],
+        ...S.reps.map((x) => [`${algDia(x.cuando)} ${algHora(x.cuando)}`, (ALG_TIPOS[x.a.tipo] || ['', x.a.tipo])[1], x.a.movil || '', x.a.ruta || '',
+          ALG_ACC_TXT[x.accion] || x.accion, x.comentario, x.nombre || ''])] },
+      { name: 'Por monitor', aoa: [['Monitor', 'Atendió (primero en reportar)', 'Reportes escritos', 'La mitad en (min)'],
+        ...[...S.mon.values()].map((m) => [m.k, m.primero, m.reportes, vigMediana(m.mins) == null ? '' : Math.round(vigMediana(m.mins))])] },
+    ], `tablero_alertas_gps_${R.desde}_a_${R.hasta}.xlsx`);
+  } catch (e) { toast('No se pudo generar el Excel: ' + (e.message || e), 'err'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
 }
 
 init();
