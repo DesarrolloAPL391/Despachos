@@ -1309,6 +1309,7 @@ function selectTable(name, filtroInicial) {
   $('export-btn').hidden = !((isAdmin() || isAuditor() || isGestionHumana() || (isSeguridadVial() && TABLAS_VIAL.includes(name)))
     && TABLES[name] && (TABLES[name].columns || []).length > 0);
   $('recon-btn').hidden = !(name === 'resumen' && (isAdmin() || isAuditor())); // Conciliar SONAR: auditor/admin en Resumen
+  pqxPreparar(name);   // 🚍 Parque automotor: «📊 Ver como Excel» / «▤ Vista normal»
   // Borrar día: solo admin, en las tablas de despacho (Despachos general + tablas de puesto).
   // Borra TODA la programación de esa fecha en la tabla, para reimportar el día corregido.
   $('del-day-btn').hidden = !(isAdmin() && TABLES[name].dispatchable);
@@ -6090,6 +6091,7 @@ function selectDe(cfg) {
   return (cfg.selectSinPrivados && !puedeVerDatosAfiliado()) ? cfg.selectSinPrivados : cfg.select;
 }
 async function loadData() {
+  if (current === 'parque_automotor' && _pqx.on && $('pqx-wrap')) { pqxCargar(); return; }   // 🚍 todo el parque en una hoja
   const cfg = TABLES[current];
   const reqTabla = current, reqPage = page; // firma de la petición: si cambia durante el await, se descarta
   refrescarFechaServidor(); // mantiene al día la fecha del servidor (sin bloquear el render)
@@ -8635,6 +8637,7 @@ $('imp-cancel').addEventListener('click', closeImport);
 
 // ---------- Descargar la tabla actual en Excel (.xlsx real, no CSV) ----------
 async function exportarExcel() {
+  if (current === 'parque_automotor' && _pqx.on && $('pqx-wrap')) return pqxExcel();   // 🚍 todas las columnas, filtros y orden de la hoja
   const cfg = TABLES[current];
   // Si la tabla define exportCols, la descarga sale COMPLETA con esas columnas
   // (p. ej. Auditoría SONAR agrega auditor, fecha de auditoría y comentario).
@@ -8698,6 +8701,169 @@ async function exportarExcel() {
   }
 }
 $('export-btn').addEventListener('click', exportarExcel);
+
+// ---------- 🚍 Parque automotor «como Excel» (pedido 14/12/2026: «el parque automotor no se está viendo completo, todas las filas
+// que contiene. Es importante verlo como estilo Excel, porque eso es una información que la necesitan») ----------
+// TODOS los vehículos de una vez (sin páginas de 50) y TODAS las columnas de la ficha (antes salían 9 de 34): títulos fijos
+// arriba, # · Móvil · Placa fijos a la izquierda, ordenar tocando el título y un filtro debajo de cada título (como el
+// autofiltro de Excel). Trae lo mismo que la vista normal: los mismos filtros (Estado, Buscar), el despachador solo sus grupos
+// y los datos del dueño solo a quien ya los ve (selectDe + puedeVerDatosAfiliado). «📊 Descargar Excel» baja lo que se ve, con
+// todas las columnas y las fechas como fechas de Excel. Se recuerda en el equipo; «▤ Vista normal» vuelve a la de siempre.
+const _pqx = { on: leerLS('apl_parque_excel') !== '0', filas: [], col: 'numero_interno', asc: true, f: {}, tok: 0, t: null };
+const pqxCols = () => (TABLES.parque_automotor.fields || []).filter((c) => c.key && !(c.privado && !puedeVerDatosAfiliado()));
+const PQX_VENCE = ['vence_soat', 'vence_tecnomecanica', 'vence_tarjeta_operacion'];
+function pqxPreparar(name) {
+  const es = name === 'parque_automotor', on = es && _pqx.on;
+  const b = $('pqx-btn');
+  if (b) {
+    b.hidden = !es;
+    b.textContent = _pqx.on ? '▤ Vista normal' : '📊 Ver como Excel';
+    b.title = _pqx.on ? 'Volver a la tabla de siempre (de a 50, con QR y documentos)' : 'Todos los vehículos y todas las columnas en una sola hoja';
+  }
+  const w = $('pqx-wrap'); if (!w) return;   // sin el index.html nuevo (caché a medio actualizar) la tabla sigue como siempre
+  w.hidden = !on;
+  $('table-wrap').hidden = on;
+  const pg = document.querySelector('#table-view .pager'); if (pg) pg.hidden = on;
+  // las barras de Despachos (próximo por despachar, ✅ Revisión, contador, jornada) no son del parque: sin esto quedaban pegadas
+  if (on) ['proximo-bar', 'revf-bar', 'audit-counter', 'asis-estado', 'asis-alerta'].forEach((id) => { const e = $(id); if (e) e.hidden = true; });
+  // El despachador descarga el parque SOLO desde la hoja (decisión del 14/12): ahí están únicamente los carros de sus grupos.
+  // En la vista normal no: esa descarga no filtra por grupos y bajaría el parque completo.
+  if (es && isDespachador()) $('export-btn').hidden = !on;
+  if (!on) { w.innerHTML = ''; _pqx.filas = []; }
+}
+$('pqx-btn')?.addEventListener('click', () => {
+  _pqx.on = !_pqx.on;
+  guardarLS('apl_parque_excel', _pqx.on ? null : '0');
+  pqxPreparar(current);
+  loadData();
+});
+async function pqxCargar() {
+  const cfg = TABLES.parque_automotor, tok = ++_pqx.tok, wrap = $('pqx-wrap');
+  pqxPreparar('parque_automotor');
+  if (!wrap.querySelector('.pqx-scroll')) wrap.innerHTML = '<div class="loading">Cargando todos los vehículos…</div>';
+  try {
+    // el despachador solo ve los carros de sus grupos, igual que en la vista normal
+    const grupos = filtraComoDespachador() ? [...gruposDeMisRutas(await loadRutaGrupos())] : [];
+    const filas = [];
+    for (let desde = 0; desde < 20000; desde += 1000) {   // el API entrega máximo 1.000 por consulta
+      let qy = sb.from('parque_automotor').select(selectDe(cfg))
+        .order('numero_interno', { ascending: true }).order('id', { ascending: true });
+      qy = applyQueryFilters(qy);
+      if (grupos.length) qy = qy.in('ruta', grupos);
+      const { data, error } = await qy.range(desde, desde + 999);
+      if (error) throw error;
+      filas.push(...(data || []));
+      if (!data || data.length < 1000) break;
+    }
+    if (tok !== _pqx.tok || current !== 'parque_automotor' || !_pqx.on) return;
+    _pqx.filas = filas;
+    pqxPintar();
+  } catch (e) {
+    if (tok !== _pqx.tok) return;
+    wrap.innerHTML = `<div class="empty">No se pudo cargar el parque: ${esc(e.message || String(e))}</div>`;
+    verificarSesionVigente();
+  }
+}
+const pqxValor = (r, c) => (r[c.key] == null ? '' : r[c.key]);
+const pqxTexto = (r, c) => { const v = pqxValor(r, c); return c.type === 'date' && v !== '' ? fechaLegible(String(v).slice(0, 10)) : String(v); };
+// Lo que se ve: filtrado por las casillas de cada columna (contiene, sin tildes) y ordenado por la columna elegida
+function pqxVisibles() {
+  const cols = pqxCols(), f = _pqx.f;
+  const act = cols.filter((c) => (f[c.key] || '').trim()).map((c) => [c, _sinTilde(f[c.key])]);
+  const rows = act.length ? _pqx.filas.filter((r) => act.every(([c, t]) => _sinTilde(pqxTexto(r, c)).includes(t))) : _pqx.filas.slice();
+  const col = cols.find((c) => c.key === _pqx.col) || cols[0], dir = _pqx.asc ? 1 : -1;
+  return rows.sort((a, b) => {
+    const x = pqxValor(a, col), y = pqxValor(b, col);
+    if (x === '' || y === '') return x === y ? 0 : x === '' ? 1 : -1;   // los vacíos siempre al final
+    return dir * (typeof x === 'number' && typeof y === 'number' ? x - y
+      : String(x).localeCompare(String(y), 'es', { numeric: true, sensitivity: 'base' }));
+  });
+}
+function pqxPintar() {
+  const wrap = $('pqx-wrap'), cols = pqxCols();
+  if (!wrap.querySelector('.pqx-scroll')) {
+    wrap.innerHTML = `<div class="pqx-bar"><span class="pqx-cuenta"></span><span class="spacer"></span>
+        <button type="button" class="btn btn-sm btn-sec" data-pqx-limpiar hidden>✕ Quitar los filtros</button></div>
+      <div class="pqx-scroll" tabindex="0"><table class="pqx-tabla">
+        <thead><tr class="pqx-tit"><th class="pqx-n">#</th>${cols.map((c) => `<th data-k="${esc(c.key)}"><button type="button" class="pqx-ord"
+          title="Ordenar por ${esc(c.label)}">${esc(c.key === 'numero_interno' ? 'Móvil' : c.label)}<i></i></button></th>`).join('')}</tr>
+        <tr class="pqx-fil"><th class="pqx-n"></th>${cols.map((c) => `<th><input type="search" data-pqx-f="${esc(c.key)}" value="${esc(_pqx.f[c.key] || '')}"
+          placeholder="Filtrar" aria-label="Filtrar ${esc(c.label)}" autocomplete="off"></th>`).join('')}</tr></thead>
+        <tbody></tbody></table></div>`;
+    wrap.querySelectorAll('.pqx-ord').forEach((b) => b.addEventListener('click', () => {
+      const k = b.closest('th').dataset.k;
+      if (_pqx.col === k) _pqx.asc = !_pqx.asc; else { _pqx.col = k; _pqx.asc = true; }
+      pqxCuerpo();
+    }));
+    wrap.querySelectorAll('[data-pqx-f]').forEach((i) => i.addEventListener('input', () => {
+      _pqx.f[i.dataset.pqxF] = i.value;
+      clearTimeout(_pqx.t); _pqx.t = setTimeout(pqxCuerpo, 150);
+    }));
+    wrap.querySelector('[data-pqx-limpiar]').addEventListener('click', () => {
+      _pqx.f = {}; wrap.querySelectorAll('[data-pqx-f]').forEach((i) => { i.value = ''; }); pqxCuerpo();
+    });
+  }
+  pqxCuerpo();
+}
+function pqxCuerpo() {
+  const wrap = $('pqx-wrap'), tb = wrap.querySelector('.pqx-tabla tbody'); if (!tb) return;
+  const cols = pqxCols(), vs = pqxVisibles(), docs = isAdmin() || CTX?.rol === 'despachador';
+  wrap.querySelectorAll('.pqx-tit th[data-k]').forEach((th) => {
+    const on = th.dataset.k === _pqx.col;
+    th.classList.toggle('pqx-on', on);
+    th.querySelector('i').textContent = on ? (_pqx.asc ? ' ▲' : ' ▼') : '';
+    th.setAttribute('aria-sort', on ? (_pqx.asc ? 'ascending' : 'descending') : 'none');
+  });
+  tb.innerHTML = vs.length ? vs.map((r, i) => `<tr>
+      <td class="pqx-n">${i + 1}</td>${cols.map((c) => {
+        const t = pqxTexto(r, c);
+        if (PQX_VENCE.includes(c.key)) {
+          const b = docBand(r[c.key]);
+          return `<td><span class="doc-chip ${b.cls}" title="${b.dias == null ? 'Sin dato' : b.dias < 0 ? `Vencido hace ${-b.dias} día(s)` : `Vence en ${b.dias} día(s)`}">${esc(b.txt)}</span></td>`;
+        }
+        if (c.key === 'numero_interno' && docs) return `<td><button type="button" class="pqx-movil" data-pqx-docs="${esc(r.id)}" title="Documentos y vencimientos">${esc(t)}</button></td>`;
+        if (c.key === 'estado') return `<td><span class="chip ${/^activo$/i.test(t) ? 'chip-green' : 'chip-gray'}">${esc(t)}</span></td>`;
+        return `<td${t.length > 28 ? ` title="${esc(t)}"` : ''}>${esc(t)}</td>`;
+      }).join('')}</tr>`).join('')
+    : `<tr><td class="pqx-vacio" colspan="${cols.length + 1}">Ningún vehículo con esos filtros.</td></tr>`;
+  tb.querySelectorAll('[data-pqx-docs]').forEach((b) => b.addEventListener('click', () => {
+    const r = _pqx.filas.find((x) => String(x.id) === b.dataset.pqxDocs); if (r) openDocsVehiculo(r);
+  }));
+  const nf = cols.filter((c) => (_pqx.f[c.key] || '').trim()).length, tot = _pqx.filas.length;
+  wrap.querySelector('.pqx-cuenta').innerHTML = nf
+    ? `Se ven <b>${pstNum(vs.length)}</b> de ${pstNum(tot)} vehículos · ${pstNum(nf)} filtro${nf === 1 ? '' : 's'} · ${pstNum(cols.length)} columnas`
+    : `<b>${pstNum(tot)}</b> vehículos · ${pstNum(cols.length)} columnas · desliza a los lados para ver todas`;
+  wrap.querySelector('[data-pqx-limpiar]').hidden = !nf;
+}
+// 📊 Descargar Excel en modo hoja: lo que se ve (filtros y orden) con todas las columnas; fechas como fecha de Excel
+async function pqxExcel() {
+  const cols = pqxCols(), vs = pqxVisibles();
+  if (!vs.length) { toast('No hay vehículos para descargar con esos filtros.', 'err'); return; }
+  const btn = $('export-btn'), prev = btn.textContent;
+  btn.disabled = true; btn.textContent = '⏳ Generando…';
+  try {
+    const XLSX = await import('https://esm.sh/xlsx@0.18.5');
+    const ws = XLSX.utils.aoa_to_sheet([cols.map((c) => c.label), ...vs.map((r) => cols.map((c) => pqxValor(r, c)))]);
+    vs.forEach((r, ri) => cols.forEach((c, ci) => {
+      if (c.type !== 'date') return;
+      const fx = celdaFechaXlsx(r[c.key]);
+      if (fx) ws[XLSX.utils.encode_cell({ r: ri + 1, c: ci })] = fx;
+    }));
+    ws['!cols'] = cols.map((c) => ({ wch: Math.min(40, Math.max(12, c.label.length + 2)) }));
+    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: vs.length, c: cols.length - 1 } }) };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Parque automotor');
+    const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = `Parque_automotor_${hoyServidor()}.xlsx`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast(`Excel generado: ${pstNum(vs.length)} vehículo(s), ${pstNum(cols.length)} columnas.`, 'ok');
+  } catch (e) {
+    toast('No se pudo generar el Excel: ' + (e.message || e) + (navigator.onLine ? '' : ' — necesitas internet.'), 'err');
+  } finally { btn.disabled = false; btn.textContent = prev; }
+}
 
 // ---------- Tablero de Cumplimiento (SOLO auditor y admin) ----------
 // Resumen del día para la tabla actual (Despachos o una tabla de puesto): cuántos viajes

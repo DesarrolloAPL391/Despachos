@@ -5846,3 +5846,30 @@ body:has(#msj-panel:not([hidden])) #msj-pila { display: none; }
 .rcu-mon th.rcu-ord-on .rcu-ord { color: #1757ac; text-decoration: none; }
 .rcu-mon td.rcu-pto { font-size: 15px; width: 34px; }
 .rcu-mon tr.rcu-poco td { color: #8a8986; }
+/* 🚍 Parque automotor «como Excel» (14/12/2026): todos los vehículos y todas las columnas en una hoja */
+.pqx-wrap { display: flex; flex-direction: column; gap: 8px; }
+.pqx-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.pqx-bar b { color: var(--text, #1f1f1e); }
+.pqx-scroll { overflow: auto; max-height: calc(100dvh - 210px); min-height: 300px; border: 1px solid #d9d8d2; border-radius: 10px; background: #fff; }
+.pqx-tabla { border-collapse: separate; border-spacing: 0; font-size: 12.5px; width: max-content; min-width: 100%; }
+.pqx-tabla th, .pqx-tabla td { border-right: 1px solid #e6e5df; border-bottom: 1px solid #e6e5df; padding: 4px 8px; white-space: nowrap;
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; text-align: left; background: #fff; }
+.pqx-tabla thead th { position: sticky; z-index: 2; background: #f3f2ee; font-weight: 700; color: #33322f; }
+.pqx-tabla tr.pqx-tit th { top: 0; height: 34px; }
+.pqx-tabla tr.pqx-fil th { top: 34px; padding: 3px 4px; background: #faf9f6; }
+.pqx-tabla tbody tr:nth-child(even) td { background: #fbfbf9; }
+.pqx-tabla tbody tr:hover td { background: #fff7e0; }
+/* # · Móvil · Placa quedan fijos al deslizar a los lados */
+.pqx-tabla th:nth-child(1), .pqx-tabla td:nth-child(1) { position: sticky; left: 0; z-index: 1; width: 44px; min-width: 44px; max-width: 44px; text-align: right; color: #8a8986; }
+.pqx-tabla th:nth-child(2), .pqx-tabla td:nth-child(2) { position: sticky; left: 44px; z-index: 1; width: 76px; min-width: 76px; max-width: 76px; }
+.pqx-tabla th:nth-child(3), .pqx-tabla td:nth-child(3) { position: sticky; left: 120px; z-index: 1; width: 92px; min-width: 92px; max-width: 92px; box-shadow: 3px 0 0 #e6e5df; }
+.pqx-tabla thead th:nth-child(-n+3) { z-index: 3; }
+.pqx-ord { all: unset; cursor: pointer; display: block; width: 100%; }
+.pqx-ord:focus-visible { outline: 2px solid #1757ac; outline-offset: 2px; }
+.pqx-tabla th.pqx-on { color: #1757ac; }
+.pqx-tabla th.pqx-on .pqx-ord i { font-style: normal; }
+.pqx-fil input { width: 100%; min-width: 64px; box-sizing: border-box; font: inherit; font-weight: 400; padding: 3px 6px; border: 1px solid #d9d8d2; border-radius: 6px; background: #fff; }
+.pqx-movil { all: unset; cursor: pointer; font-weight: 700; color: #1757ac; text-decoration: underline dotted; text-underline-offset: 3px; }
+.pqx-movil:focus-visible { outline: 2px solid #1757ac; outline-offset: 2px; }
+.pqx-tabla .doc-chip { font-size: 11.5px; padding: 1px 7px; }
+.pqx-vacio { text-align: center !important; color: var(--muted); padding: 22px !important; }
