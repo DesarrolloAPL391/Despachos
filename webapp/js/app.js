@@ -1271,6 +1271,12 @@ function selectTable(name, filtroInicial) {
   $('table-view').hidden = false;
   clearTimeout(searchTimer); // cancela una búsqueda con debounce pendiente de la tabla anterior
   current = name; page = 0; term = ''; filters = filtroInicial ? { ...filtroInicial } : {}; $('search').value = '';
+  // 🔎 Despachos, tablas de las rutas y Resumen buscan por móvil, placa, hora o conductor (bqResolver)
+  $('search').placeholder = TABLES[name].busca ? 'Móvil, placa o conductor…' : 'Buscar…';
+  $('search').title = TABLES[name].busca
+    ? 'Números = móvil exacto (varios separados por espacio) · placa · hora (5:10) · nombre del conductor (las palabras en cualquier orden, sin tildes)'
+    : '';
+  bqPintarPista(null, null);
   // Si la tabla tiene filtro de fecha (calendario), arranca mostrando el DÍA ACTUAL
   // (no "todas las fechas"): así se ve el día completo y nunca topa el límite de filas.
   const fDate = (TABLES[name].filters || []).find((f) => f.type === 'date');
@@ -1631,7 +1637,11 @@ function applyQueryFilters(qy, opts = {}) {
     if (bf.op === 'neq') qy = qy.neq(bf.col, bf.val);
     else if (bf.op === 'eq') qy = qy.eq(bf.col, bf.val);
   });
-  if (!opts.skipSearch && term && cfg.searchCols?.length) {
+  if (!opts.skipSearch && term && cfg.busca) {
+    // 🔎 Móvil, placa, hora o conductor (bqResolver ya buscó los ids). Si no se alcanzó a resolver, la consulta sale
+    // vacía: nunca se devuelve todo con un texto escrito.
+    qy = (_bqUlt && _bqUlt.term === term) ? bqAplicar(qy, cfg, _bqUlt.r) : qy.in(cfg.busca.veh[0], [-1]);
+  } else if (!opts.skipSearch && term && cfg.searchCols?.length) {
     // En la sintaxis de PostgREST or(...), los caracteres , ( ) " \ rompen el filtro
     // (la coma separa condiciones, los paréntesis agrupan). Se sustituyen por espacio;
     // un término de búsqueda no los necesita.
@@ -1680,6 +1690,9 @@ async function openContador() {
   $('cnt-sub').textContent = TABLES[current].label + (partes.length ? ' · ' + partes.join(' · ') : ' · sin filtros (todo)');
   $('cnt-modal').hidden = false;
 
+  if (TABLES[current].busca && term) {   // 🔎 el mismo móvil / conductor que la tabla
+    try { await bqResolver(term); } catch (e) { $('cnt-results').innerHTML = '<div class="empty">Error: ' + esc(e.message || String(e)) + '</div>'; return; }
+  }
   let qy = sb.from(current).select('estado_despacho, veh:vehiculo_id(numero), desp:despachador_id(nombre)').limit(10000);
   qy = applyQueryFilters(qy);
   const { data, error } = await qy;
@@ -6071,9 +6084,139 @@ $('search').addEventListener('input', (e) => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => { term = e.target.value.trim(); page = 0; loadData(); }, 300);
 });
-$('refresh-btn').addEventListener('click', () => { _estadoMovilesTs = 0; loadData(); }); // refresca datos + estado GPS
+$('refresh-btn').addEventListener('click', () => { _estadoMovilesTs = 0; _bqListas = null; _bqUlt = null; loadData(); }); // refresca datos + estado GPS + listas del buscador
 $('prev-btn').addEventListener('click', () => { if (page > 0) { page--; loadData(); } });
 $('next-btn').addEventListener('click', () => { page++; loadData(); });
+
+// ---------- 🔎 Buscador por MÓVIL, PLACA, HORA o CONDUCTOR (Despachos, tablas de las rutas y Resumen, 14/12/2026) ----------
+// Antes buscaba en el KEY de la fila (un código al azar como «T…c1234…») y en el estado; con un día escogido, en todo lo
+// que se ve (hasta las coordenadas de la ubicación). «1234» traía viajes de OTROS carros y, sin día, ninguno del 1234;
+// y el nombre del conductor no se encontraba (vive en otra tabla). Ahora el texto se entiende así:
+//   · solo números, uno o varios («1234» o «1234 5678»)  → esos móviles EXACTOS: el que HACE el viaje (columna «Móvil»)
+//   · una placa («ABC123», «abc-123»)                    → ese carro
+//   · una hora («5:10», «05:10»)                          → los viajes de esa hora (tablas con hora)
+//   · letras                                              → el conductor que tenga TODAS las palabras, en cualquier orden
+//     y sin importar tildes ni mayúsculas («juan perez» encuentra «PÉREZ GÓMEZ JUAN»); cada palabra puede ir a medias,
+//     desde el comienzo («rodri» = RODRÍGUEZ, pero «ez» no trae a todos los -EZ); o la ruta que se llame así
+// Los carros, conductores y rutas se buscan en sus listas y se filtra por su id: lo mismo en el servidor (todas las fechas,
+// Resumen, Excel, contador) que en el día cargado. Lo usa cada tabla con `busca` en config.js.
+const bqNorm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+const bqPlaca = (s) => bqNorm(s).replace(/[^A-Z0-9]/g, '');
+const bqMovil = (s) => String(s ?? '').trim().replace(/^0+(?=\d)/, '');
+let _bqListas = null, _bqListasTs = 0, _bqUlt = null;
+async function bqLeerTodo(tabla, cols) {
+  const filas = [];
+  for (let desde = 0; desde < 20000; desde += 1000) {   // el API entrega máximo 1.000 por consulta
+    const { data, error } = await sb.from(tabla).select(cols).order('id', { ascending: true }).range(desde, desde + 999);
+    if (error) throw error;
+    filas.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  return filas;
+}
+// Las listas se guardan 10 minutos (los conductores nuevos entran solos al despachar; ↻ las vuelve a pedir).
+async function bqListas() {
+  if (_bqListas && Date.now() - _bqListasTs < 600000) return _bqListas;
+  const [veh, cond, rutas] = await Promise.all([bqLeerTodo('vehiculos', 'id,numero,placa'),
+    bqLeerTodo('conductores', 'id,nombre'), bqLeerTodo('rutas', 'id,nombre')]);
+  _bqListas = { veh, cond: cond.map((c) => ({ id: c.id, w: bqNorm(c.nombre).split(' ') })), rutas };
+  _bqListasTs = Date.now();
+  return _bqListas;
+}
+function bqInterpretar(t) {
+  const s = String(t || '').trim();
+  if (!s) return null;
+  const toks = s.split(/[\s,;]+/).filter(Boolean);
+  if (toks.length && toks.every((x) => /^\d{1,6}$/.test(x))) return { tipo: 'movil', moviles: [...new Set(toks.map(bqMovil))] };
+  const h = s.match(/^(\d{1,2}):(\d{2})$/);
+  if (h && Number(h[1]) < 24 && Number(h[2]) < 60) return { tipo: 'hora', hora: h[1].padStart(2, '0') + ':' + h[2] };
+  const p = bqPlaca(s);
+  if (/^[A-Z]{3}\d{3}$/.test(p)) return { tipo: 'placa', placa: p };
+  return { tipo: 'texto', palabras: bqNorm(s).split(' ').filter(Boolean) };
+}
+// Qué busca el texto, con los ids ya encontrados. Se guarda la última (la usan la consulta, el Excel y el contador).
+async function bqResolver(t) {
+  if (_bqUlt && _bqUlt.term === t && Date.now() - _bqUlt.ts < 60000) return _bqUlt.r;
+  const q = bqInterpretar(t);
+  let r = null;
+  if (q) {
+    r = { ...q, texto: String(t).trim() };
+    if (q.tipo !== 'hora') {
+      const L = await bqListas();
+      if (q.tipo === 'movil') {
+        const set = new Set(q.moviles);
+        const veh = L.veh.filter((v) => set.has(bqMovil(v.numero)));
+        r.vehIds = veh.map((v) => v.id);
+        const hay = new Set(veh.map((v) => bqMovil(v.numero)));
+        r.faltan = q.moviles.filter((m) => !hay.has(m));
+      } else if (q.tipo === 'placa') {
+        const veh = L.veh.filter((v) => bqPlaca(v.placa) === q.placa);
+        r.vehIds = veh.map((v) => v.id);
+        r.moviles = veh.map((v) => v.numero);
+      } else {
+        r.condIds = L.cond.filter((c) => q.palabras.every((p) => c.w.some((x) => x.startsWith(p)))).map((c) => c.id);
+        const tn = bqNorm(t);
+        const rutas = L.rutas.filter((x) => bqNorm(x.nombre) === tn);
+        r.rutaIds = rutas.map((x) => x.id);
+        r.rutas = rutas.map((x) => x.nombre);
+      }
+    }
+  }
+  _bqUlt = { term: t, r, ts: Date.now() };
+  return r;
+}
+// ¿No encontró nada que buscar? (entonces la tabla sale vacía, nunca «todo»)
+const bqNada = (r) => !!r && r.tipo !== 'hora' && !(r.vehIds || []).length && !(r.condIds || []).length && !(r.rutaIds || []).length;
+// En el servidor: los ids encontrados, en sus columnas (cualquiera de ellas).
+function bqAplicar(qy, cfg, r) {
+  const b = cfg.busca;
+  if (!r) return qy;
+  if (r.tipo === 'hora') return b.hora ? qy.gte(b.hora, r.hora + ':00').lte(b.hora, r.hora + ':59') : qy.in(b.veh[0], [-1]);
+  const conds = [];
+  const add = (ids, cols) => { if (ids && ids.length && cols) cols.forEach((c) => conds.push(`${c}.in.(${ids.join(',')})`)); };
+  add(r.vehIds, b.veh); add(r.condIds, b.cond); add(r.rutaIds, b.ruta ? [b.ruta] : null);
+  return conds.length ? qy.or(conds.join(',')) : qy.in(b.veh[0], [-1]);
+}
+// En el día cargado: lo mismo, fila por fila.
+function bqFila(cfg, row, r) {
+  const b = cfg.busca;
+  if (!r) return true;
+  if (r.tipo === 'hora') return !!b.hora && String(row[b.hora] || '').slice(0, 5) === r.hora;
+  const en = (ids, cols) => {
+    if (!ids || !ids.length || !cols) return false;
+    const set = new Set(ids.map(String));
+    return cols.some((c) => row[c] != null && set.has(String(row[c])));
+  };
+  return en(r.vehIds, b.veh) || en(r.condIds, b.cond) || en(r.rutaIds, b.ruta ? [b.ruta] : null);
+}
+// La pista junto al buscador: dice qué está buscando (y si no existe).
+function bqTexto(cfg, r) {
+  if (!r) return '';
+  const lista = (a) => a.join(', ');
+  if (r.tipo === 'hora') return cfg.busca.hora ? `🕒 Viajes de las ${r.hora}` : '🕒 Esta tabla no tiene hora';
+  if (r.tipo === 'movil') {
+    if (!r.vehIds.length) return `🚌 No hay ningún móvil ${lista(r.moviles)} en el parque`;
+    const encontrados = r.moviles.filter((m) => !r.faltan.includes(m));
+    return `🚌 ${encontrados.length > 1 ? 'Móviles' : 'Móvil'} ${lista(encontrados)}`
+      + (cfg.busca.veh.includes('vehiculo_programado_id') ? ' (hizo el viaje o estaba programado)' : '')
+      + (r.faltan.length ? ` · no existe: ${lista(r.faltan)}` : '');
+  }
+  if (r.tipo === 'placa') return r.vehIds.length ? `🚌 Placa ${r.placa} = móvil ${lista(r.moviles)}` : `🚌 No hay ningún carro con placa ${r.placa}`;
+  if (bqNada(r)) return `👤 Ningún conductor${cfg.busca.ruta ? ' ni ruta' : ''} con «${r.texto}»`;
+  const partes = [];
+  if (r.condIds.length) partes.push(`👤 ${r.condIds.length === 1 ? '1 conductor' : r.condIds.length + ' conductores'} con «${r.texto}»`
+    + (cfg.busca.cond.length > 1 ? ' (1.º o 2.º)' : ''));
+  if (r.rutaIds.length) partes.push(`🛣️ Ruta ${lista(r.rutas)}`);
+  return partes.join(' · ');
+}
+function bqPintarPista(cfg, r) {
+  const el = $('search-hint');
+  if (!el) return;
+  const t = cfg && cfg.busca ? bqTexto(cfg, r) : '';
+  el.textContent = t;
+  el.hidden = !t;
+  el.classList.toggle('nada', !!t && (bqNada(r) || (r.tipo === 'hora' && !cfg.busca.hora)));
+}
 
 // ¿La fila coincide con el texto buscado? Mira las columnas visibles (móvil, ruta,
 // conductor, etc., incluidas las relaciones) + searchCols + placas. Búsqueda en cliente.
@@ -6093,7 +6236,7 @@ function selectDe(cfg) {
 async function loadData() {
   if (current === 'parque_automotor' && _pqx.on && $('pqx-wrap')) { pqxCargar(); return; }   // 🚍 todo el parque en una hoja
   const cfg = TABLES[current];
-  const reqTabla = current, reqPage = page; // firma de la petición: si cambia durante el await, se descarta
+  const reqTabla = current, reqPage = page, reqTerm = term; // firma de la petición: si cambia durante el await, se descarta
   refrescarFechaServidor(); // mantiene al día la fecha del servidor (sin bloquear el render)
   $('tbody').innerHTML = ''; $('loading').hidden = false; $('empty').hidden = true; // limpia YA (evita ver la tabla anterior "congelada")
   // Día completo: si hay un día seleccionado en el calendario, se muestra TODA la
@@ -6103,6 +6246,16 @@ async function loadData() {
   // móvil, ruta, conductor, placa… que son relaciones y no se pueden filtrar en el servidor).
   const useClientSearch = diaSel && !!term;
   const from = page * PAGE_SIZE, to = from + PAGE_SIZE - 1;
+  // 🔎 Móvil, placa, hora o conductor: primero se buscan los ids (listas de carros y conductores)
+  let bq = null;
+  if (cfg.busca && term) {
+    try { bq = await bqResolver(term); } catch (e) {
+      if (reqTabla !== current || reqPage !== page || reqTerm !== term) return;
+      $('loading').hidden = true; toast('No se pudo buscar: ' + (e.message || e), 'err'); return;
+    }
+    if (reqTabla !== current || reqPage !== page || reqTerm !== term) return;
+  }
+  bqPintarPista(cfg, cfg.busca && term ? bq : null);
 
   // Parque automotor: el despachador (y el admin en vista previa) solo ve los carros de SU(S)
   // grupo(s) del parque (derivados de sus rutas vía ruta_grupos). La columna 'ruta' del parque
@@ -6146,12 +6299,12 @@ async function loadData() {
   } else ({ data, error, count } = await armarQy().range(from, to));
   // El usuario cambió de tabla o de página mientras respondía esta consulta: descartar
   // la respuesta vieja para no pintar datos de otra vista sobre la actual.
-  if (reqTabla !== current || reqPage !== page) return;
+  if (reqTabla !== current || reqPage !== page || reqTerm !== term) return;
   $('loading').hidden = true;
   if (error) { toast('Error al cargar: ' + error.message, 'err'); verificarSesionVigente(); return; }
   let rows = data || [];
   let total = count || 0;
-  if (useClientSearch) { rows = rows.filter((r) => rowMatchesTerm(cfg, r, term)); total = rows.length; }
+  if (useClientSearch) { rows = rows.filter((r) => (cfg.busca ? bqFila(cfg, r, bq) : rowMatchesTerm(cfg, r, term))); total = rows.length; }
   // "Solo pendientes": deja solo los viajes de hoy que faltan por despachar (ordenados por hora).
   // Requiere el día completo cargado (diaSel); si no, no tendría sentido paginar pendientes.
   if (soloPendientes && cfg.dispatchable && diaSel) {
@@ -8649,6 +8802,7 @@ async function exportarExcel() {
   const btn = $('export-btn'); const prev = btn.textContent;
   btn.disabled = true; btn.textContent = '⏳ Generando…';
   try {
+    if (cfg.busca && term) await bqResolver(term);   // 🔎 el mismo móvil / conductor que la tabla
     // Trae TODAS las filas que cumplen los filtros activos (paginando de a 1000)
     const filas = [];
     for (let desde = 0; desde <= 100000; desde += 1000) {

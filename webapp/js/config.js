@@ -10,7 +10,7 @@ export const TOMTOM_KEY = '465FQuidHJ1iGwmTWyGQJOkuXO1JF9MU';
 export const PAGE_SIZE = 50;
 
 // Versión visible del aplicativo (mantener igual al número de caché en sw.js)
-export const APP_VERSION = 'v411';
+export const APP_VERSION = 'v412';
 
 // Etiqueta para opciones de un FK (string = columna, función = formato libre)
 const labelVeh = (r) => `${r.numero ?? ''}${r.placa ? ' · ' + r.placa : ''}`;
@@ -753,6 +753,10 @@ export const TABLES = {
     import: { rpc: 'importar_despachos', map: IMPORT_MAP_DESPACHOS, keyField: 'fecha', kept: 'duplicados_omitidos', keptLabel: 'Ya existían (omitidos)' },
     select: '*, ruta:ruta_id(nombre), rutap:ruta_programada_id(nombre), veh:vehiculo_id(numero,placa), vehp:vehiculo_programado_id(numero,placa), cond:conductor_id(nombre), desp:despachador_id(nombre), aud:auditor_id(nombre)',
     searchCols: ['id', 'estado_despacho', 'estado'],
+    // 🔎 El buscador entiende móvil (exacto), placa, hora o conductor (todas las palabras, sin tildes) y filtra por
+    // estos ids, en el servidor y en el día cargado (app.js, bqResolver). Lo heredan las tablas de las rutas (14/12/2026).
+    // El móvil es el que HACE el viaje (columna «Móvil»): el programado que no fue saldría como «otro carro».
+    busca: { veh: ['vehiculo_id'], cond: ['conductor_id'], ruta: 'ruta_id', hora: 'hora' },
     defaultOrder: { col: 'fecha', asc: false, then: { col: 'hora', asc: true } },
     filters: [
       { col: 'fecha', label: 'Fecha', type: 'date' },
@@ -942,6 +946,8 @@ export const TABLES = {
     // (Resumen NO permite importar archivos: el resumen se genera/edita en la app, no por importación.)
     select: '*, ruta:ruta_id(nombre), cond:conductor_id(nombre), cond2:conductor2_id(nombre), veh:vehiculo_id(numero,placa), desp:despachador_id(nombre)',
     searchCols: ['id', 'codigo', 'puesto', 'estado'],
+    // 🔎 Móvil, placa o conductor (el 1.º o el 2.º de la jornada doble), igual que Despachos (14/12/2026)
+    busca: { veh: ['vehiculo_id'], cond: ['conductor_id', 'conductor2_id'], ruta: 'ruta_id' },
     defaultOrder: { col: 'hora_cierre', asc: false },
     filters: [
       { col: 'fecha', label: 'Fecha', type: 'daterange' },
