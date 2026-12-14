@@ -84,6 +84,12 @@ function puedePorteria() { return isVigilante() || isAdmin(); }
 // Horarios), aplica la 🎓 Evaluación de rutas, escribe y revisa 📣 comunicados de Correspondencia y ve 👥 Conectados
 // (sin la ubicación). No tiene turno: entra a cualquier hora. Lo mismo lo cierra la base (RLS y funciones de sql/233).
 function isCoordinador() { return CTX?.rol === 'coordinador'; }
+// LIQUIDACIONES (sql/243, 14/12/2026): la persona encargada de las liquidaciones de los vehículos. SOLO ve 💵 Liquidaciones
+// (historial, qué corregir, cartera, mora, banco, colillas y quién consigna por quién) y además CARGA los zip del banco y
+// trae lo nuevo de la hoja. No sube soportes, no asigna quién consigna por quién y no cambia las reglas de la cartera.
+// Lo mismo lo cierra la base (sql/243): fuera de su módulo no lee ninguna tabla, como la portería.
+function isLiquidaciones() { return CTX?.rol === 'liquidaciones'; }
+function puedeVerLiq() { return isAdmin() || isLiquidaciones(); }
 // Quién maneja Talento humano: el administrador y Gestión Humana (= es_talento_humano() en la base).
 function isTalentoHumano() { return isAdmin() || isGestionHumana(); }
 // Área de OPERACIONES: cuentas de rol despachador cuyo correo contiene 'operaciones' o
@@ -238,6 +244,7 @@ function visibleTablesBase() {
   // conducción que mide el GPS (sql/85), porque de ahí salen las alertas a los conductores.
   if (isGestionHumana()) return ['perfilsociodemografico', 'perfil_vinculaciones', 'siniestros', 'eventos_bus'];
   if (isVigilante()) return [];   // solo la pantalla de Portería
+  if (isLiquidaciones()) return [];   // solo el módulo de Liquidaciones (sql/243)
   // Afiliado: ve TODAS las tablas de despacho en VIVO y SOLO LECTURA — la vista general
   // "Despachos" + las tablas de puesto con datos (RLS ahora le muestra todos los vehículos,
   // no solo los suyos). Mapa y Pasajeros se agregan aparte como acciones del menú.
@@ -520,7 +527,7 @@ async function verificarSesionVigente() {
   // 🔔 Alertas de GPS por ruta para los monitores (sql/242): cada 30 s, sin await
   if (algPuede()) { algVistaPila(); if (Date.now() - _alg.pedido > 30000) { _alg.pedido = Date.now(); algRefrescar(); } }
   // Conductores que pasan el tope de la cartera: cada 10 minutos
-  if (isAdmin() && Date.now() - _carAlertPedido > 600000) {
+  if (puedeVerLiq() && Date.now() - _carAlertPedido > 600000) {
     _carAlertPedido = Date.now();
     refrescarCarteraAlertas(true);
   }
@@ -569,7 +576,7 @@ async function refreshContext() {
   $('user-email').textContent = etiquetaUsuario(sessionUser);
   buildSidebar();
   const vis = visibleTables();
-  if (!vis.includes(current)) { current = null; selectTable(vis[0] || 'despachos'); }
+  if (!vis.includes(current) && !isLiquidaciones()) { current = null; selectTable(vis[0] || 'despachos'); }
   toast('Tu puesto/tablas se actualizaron', 'ok');
 }
 
@@ -635,6 +642,7 @@ async function showApp(user) {
   // Afiliado no tiene tablas: aterriza directo en el MAPA (su vista principal).
   // Vigilante: directo a 🚪 Portería, su única pantalla.
   if (isVigilante()) openPorteria();
+  else if (isLiquidaciones()) openLiquidaciones();   // su única pantalla (sql/243)
   else if (isAfiliado()) showMapView();
   else selectTable(visibleTables()[0] || 'despachos');
   updateNet();
@@ -643,7 +651,8 @@ async function showApp(user) {
   // El aviso de ✨ Novedades va DESPUÉS de refrescarAlertasDocs: de ahí sale si esta cuenta ve
   // permisos (PERM_OK), y sin eso la lista saldría incompleta.
   // Los avisos de obligatoria respuesta van PRIMERO: son instrucciones, no información.
-  if (!isVigilante()) revisarAvisos().then(() => {   // al vigilante no le aplican (documentos, novedades del despacho)
+  if (isLiquidaciones()) refrescarCarteraAlertas(true);   // el número rojo de la cartera (sql/243)
+  if (!isVigilante() && !isLiquidaciones()) revisarAvisos().then(() => {   // al vigilante no le aplican (documentos, novedades del despacho)
     refrescarAlertasDocs().then(avisarAlEntrar, avisarAlEntrar); // pase lo que pase, sale un aviso: 🧭 recorrido o ✨ novedades
     avisarNovedadDesbloqueos(); // novedad v239: cómo desbloquear un móvil con documento vencido
   });
@@ -683,11 +692,30 @@ $('logout-btn').addEventListener('click', async () => {
 });
 
 // ---------- navegación ----------
+// 💵 El grupo de Liquidaciones del menú: administración lo tiene plegado entre los demás; el rol de liquidaciones (sql/243)
+// lo tiene solo y abierto.
+function addNavLiq(nav, abierto = false) {
+  // El número rojo va también en el título del grupo: plegado no se vería
+  const avCar = CAR_ALERTAS ? ` <span class="nav-badge">${CAR_ALERTAS}</span>` : '';
+  const gLq = addNavGroup(nav, '💵', 'Liquidaciones' + avCar, 'liq', abierto);
+  addNavAction(gLq, '💵', 'Historial y soportes', openLiquidaciones, 'nav-liq');
+  addNavAction(gLq, '🔎', 'Qué corregir en la hoja', liqVerRevisar, 'nav-liq-rev');
+  addNavAction(gLq, '💼', 'Cartera de conductores' + avCar, openCartera, 'nav-cartera');
+  addNavAction(gLq, '🚨', 'Conductores en mora', openMora, 'nav-mora');
+  if (currentView === 'cartera') $('nav-cartera')?.classList.add('active');
+  if (currentView === 'mora') $('nav-mora')?.classList.add('active');
+  if (currentView === 'liquidaciones') {
+    const rev = _liq.vista === 'revisar' || (_liq.vista === 'dia' && _liq.volver === 'revisar');
+    $(rev ? 'nav-liq-rev' : 'nav-liq')?.classList.add('active');
+  }
+}
 function buildSidebar() {
   aplicarMenuOculto();   // ☰ en el computador: menú oculto o a la vista, como lo dejó (auditores y administración)
   const nav = $('sidebar'); nav.innerHTML = '';
   // Vigilante: una sola pantalla
   if (isVigilante()) { addNavAction(nav, '🚪', 'Portería', openPorteria, 'nav-porteria'); return; }
+  // Liquidaciones (sql/243): solo su módulo, abierto, y sin el 🗺️ flotante
+  if (isLiquidaciones()) { const mf = $('map-fab'); if (mf) mf.hidden = true; addNavLiq(nav, true); return; }
   if (vistaAmplia()) { addNavPlegar(nav); aplicarMenuOculto(); }   // «« Ocultar el menú» arriba de todo (en el celular no sale)
   const vis = visibleTables();
   // Tablas de configuración/catálogo van DENTRO de submenús (no sueltas arriba)
@@ -786,22 +814,8 @@ function buildSidebar() {
     addNavAction(gCb, '🚌', 'Consumo por carro', () => openComb('carros'), 'nav-cb-carros');
   }
 
-  // 💵 Liquidaciones de vehículos (sql/138-140). Solo administración.
-  if (isAdmin()) {
-    // El número rojo va también en el título del grupo: plegado no se vería
-    const avCar = CAR_ALERTAS ? ` <span class="nav-badge">${CAR_ALERTAS}</span>` : '';
-    const gLq = addNavGroup(nav, '💵', 'Liquidaciones' + avCar, 'liq');
-    addNavAction(gLq, '💵', 'Historial y soportes', openLiquidaciones, 'nav-liq');
-    addNavAction(gLq, '🔎', 'Qué corregir en la hoja', liqVerRevisar, 'nav-liq-rev');
-    addNavAction(gLq, '💼', 'Cartera de conductores' + avCar, openCartera, 'nav-cartera');
-    addNavAction(gLq, '🚨', 'Conductores en mora', openMora, 'nav-mora');
-    if (currentView === 'cartera') $('nav-cartera')?.classList.add('active');
-    if (currentView === 'mora') $('nav-mora')?.classList.add('active');
-    if (currentView === 'liquidaciones') {
-      const rev = _liq.vista === 'revisar' || (_liq.vista === 'dia' && _liq.volver === 'revisar');
-      $(rev ? 'nav-liq-rev' : 'nav-liq')?.classList.add('active');
-    }
-  }
+  // 💵 Liquidaciones de vehículos (sql/138-140). Administración (y el rol de liquidaciones, que solo tiene esto: sql/243).
+  if (isAdmin()) addNavLiq(nav);
 
   // ⚖️ Procesos disciplinarios (sql/102). El auditor no entra aquí: solo reporta el hecho.
   if (puedeVerDisc()) {
@@ -10688,6 +10702,7 @@ function etiquetaUsuario(user) {
   if (CTX?.rol === 'gestion_humana') return `👤 ${nombre} · 👥 Gestión Humana`;
   if (CTX?.rol === 'vigilante') return `👤 ${nombre} · 🚪 Portería`;
   if (CTX?.rol === 'coordinador') return `👤 ${nombre} · 🧭 Coordinador`;
+  if (CTX?.rol === 'liquidaciones') return `👤 ${nombre} · 💵 Liquidaciones`;
   if (CTX?.rol === 'afiliado') return `👤 ${nombre} · 🚗 Afiliado · ${(CTX.moviles || []).length} vehículo(s)`;
   if (CTX?.rol === 'despachador') {
     const hor = (CTX.hora_inicio || CTX.hora_fin) ? ` · 🕒 ${CTX.hora_inicio || '—'}${CTX.hora_fin ? '–' + CTX.hora_fin : ''}` : '';
@@ -18514,7 +18529,7 @@ const liqPlata = (v) => '$' + Number(v || 0).toLocaleString('es-CO');
 
 // opc.mantener: vuelve con los filtros y la página que tenía (de regreso del día de un bus)
 async function openLiquidaciones(opc = {}) {
-  if (!isAdmin()) return;
+  if (!puedeVerLiq()) return;
   if (!opc.mantener) {
     _liqF = liqFiltroVacio(_liqF.tam || 25);
     _liqCarCache.clear();                 // al volver a entrar, la cartera se vuelve a leer
@@ -18637,7 +18652,12 @@ let _liqConds = null;
 async function liqConductores() {
   if (_liqConds) return _liqConds;
   const out = [];
-  for (let i = 0; i < 20; i++) {
+  if (!isAdmin()) {   // rol de liquidaciones (sql/243): la base le da solo cédula, nombre, estado y tipo
+    const { data, error } = await sb.rpc('liq_conductores_buscar');
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo consultar.');
+    out.push(...(data.filas || []));
+  } else for (let i = 0; i < 20; i++) {
     const { data, error } = await sb.from('perfilsociodemografico').select('cedula,nombre,estado,tipo')
       .order('nombre').range(i * 1000, i * 1000 + 999);
     if (error) throw error;
@@ -18936,10 +18956,10 @@ async function abrirLiqDia(movil, fechaIso) {
              ${d.foto.nota ? '<div class="liq-nota2">' + esc(d.foto.nota) + '</div>' : ''}
              <div class="gs-acciones">
                <button type="button" class="btn" id="liq-ver">Ver el soporte</button>
-               <button type="button" class="btn btn-sec" id="liq-cambiar">Cambiar</button>
+               ${isAdmin() ? '<button type="button" class="btn btn-sec" id="liq-cambiar">Cambiar</button>' : ''}
              </div></div>`
         : `<div class="liq-nota">Todavía no tiene foto.</div>
-           <div class="gs-acciones"><button type="button" class="btn" id="liq-montar">📷 Montar la foto</button></div>`}
+           ${isAdmin() ? '<div class="gs-acciones"><button type="button" class="btn" id="liq-montar">📷 Montar la foto</button></div>' : ''}`}
       <input type="file" id="liq-file" accept="image/*,application/pdf" hidden>
     </section>`;
 
@@ -19828,7 +19848,7 @@ function liqCuando(t) {
   } catch (e) { return String(t); }
 }
 async function liqVerBanco(volver = 'lista') {
-  if (!isAdmin()) return;
+  if (!puedeVerLiq()) return;
   const tok = liqPrepararVista('banco', '🏦 Archivos del banco');
   _liq.volver = volver;
   const body = liqBody();
@@ -19966,7 +19986,7 @@ function liqCopiarEnlaceColilla() {
 }
 
 async function liqVerColillas() {
-  if (!isAdmin()) return;
+  if (!puedeVerLiq()) return;
   const tok = liqPrepararVista('colillas', '🧾 Colillas de consignación');
   _liq.volver = 'lista';
   const body = liqBody();
@@ -20170,7 +20190,7 @@ function cpqListaDepositos(p, alGuardar) {
 }
 
 async function liqVerConsignaPor() {
-  if (!isAdmin()) return;
+  if (!puedeVerLiq()) return;
   const tok = liqPrepararVista('cpq', '🤝 Quién consigna por quién');
   _liq.volver = 'lista';
   const body = liqBody();
@@ -20185,6 +20205,7 @@ async function liqVerConsignaPor() {
     return;
   }
   const recargar = () => { if (liqVivo(tok)) liqVerConsignaPor(); };
+  const edita = isAdmin();   // el rol de liquidaciones (sql/243) lo ve sin cambiar nada
   const sub = $('pst-sub');
   if (sub) sub.textContent = `Desde el arranque de la cartera (${fechaLegible(data.desde)}) · el banco solo trae la cédula de quien consigna`;
   const oc = cpqOcultas();
@@ -20236,8 +20257,8 @@ async function liqVerConsignaPor() {
         <td><b>${liqPlata(p.total)}</b></td>
         <td>${s ? `${cpqQuien(s.nombre, s.conductor)}<br><small>coincide en ${pstNum(s.coinciden)} de ${pstNum(p.n)} depósito(s)${(p.sugerencias || []).length > 1 ? ` · hay ${p.sugerencias.length - 1} más` : ''}</small>`
           : '<small>Sin sugerencia: nadie tiene días pendientes por esos valores</small>'}</td>
-        <td class="cpq-acc"><button type="button" class="btn btn-sm" data-todo>Asignar todo ›</button>
-          <span><button type="button" class="lnk" data-ver>Uno por uno</button> · <button type="button" class="lnk" data-ocultar
+        <td class="cpq-acc">${edita ? `<button type="button" class="btn btn-sm" data-todo>Asignar todo ›</button>` : ''}
+          <span>${edita ? `<button type="button" class="lnk" data-ver>Uno por uno</button> · ` : ''}<button type="button" class="lnk" data-ocultar
             title="Para quien no es de METRO (por ejemplo, un conductor de CENTRO). Solo en este navegador.">Ocultar</button></span></td>`;
       const extra = document.createElement('tr');
       extra.className = 'cpq-extra'; extra.hidden = true;
@@ -20245,10 +20266,10 @@ async function liqVerConsignaPor() {
       tb.append(tr, extra);
       const celda = extra.firstElementChild;
       const abrir = (nodo) => { celda.innerHTML = ''; celda.appendChild(nodo); extra.hidden = false; };
-      tr.querySelector('[data-todo]').addEventListener('click', () => abrir(cpqFormulario({
+      tr.querySelector('[data-todo]')?.addEventListener('click', () => abrir(cpqFormulario({
         titulo: `Todo lo que consigne <b>${cpqQuien(p.nombre, p.cedula)}</b> (C.C. ${esc(p.cedula)}) es de:`,
         pagador: p.cedula, sugerido: s ? { ced: s.conductor, nom: s.nombre } : null, alGuardar: recargar })));
-      tr.querySelector('[data-ver]').addEventListener('click', () => abrir(cpqListaDepositos(p, recargar)));
+      tr.querySelector('[data-ver]')?.addEventListener('click', () => abrir(cpqListaDepositos(p, recargar)));
       tr.querySelector('[data-ocultar]').addEventListener('click', () => { oc.add(p.cedula); cpqGuardarOcultas(oc); recargar(); });
     });
     cA.appendChild(wrap);
@@ -20281,7 +20302,7 @@ async function liqVerConsignaPor() {
           <td>${que}<br><small>${esc(r.creado || '')}</small></td>
           <td>${pstNum(r.depositos)} depósito(s)<br><b>${liqPlata(r.total)}</b></td>
           <td><small>${esc(r.nota || '')}</small></td>
-          <td><button type="button" class="lnk mal" data-quitar="${Number(r.id)}">Quitar</button></td></tr>`;
+          <td>${edita ? `<button type="button" class="lnk mal" data-quitar="${Number(r.id)}">Quitar</button>` : ''}</td></tr>`;
       }).join('')}</tbody></table>`;
     wrap.querySelectorAll('[data-quitar]').forEach((b) => b.addEventListener('click', async () => {
       if (!confirm('¿Quitar esta asignación? La plata vuelve a quedar de quien la consignó.')) return;
@@ -20318,8 +20339,8 @@ async function liqVerConsignaPor() {
       ${ds.length ? `<div class="liq-tabla-wrap"><table class="liq-rev liq-dia-tabla"><thead><tr><th>Fecha</th><th>Valor</th><th>Se le abona a</th><th></th></tr></thead><tbody>
         ${ds.map((x) => `<tr><td>${esc(fechaLegible(x.fecha))}</td><td><b>${liqPlata(x.valor)}</b></td>
           <td>${x.como === 'PROPIO' ? 'a quien consignó' : `<b>${cpqQuien(x.a_nombre, x.a)}</b><br><small>${x.como === 'REGLA' ? 'por una regla' : 'asignado a mano'}</small>`}</td>
-          <td><button type="button" class="lnk" data-dep="${Number(x.id)}">${x.como === 'ASIGNADO' ? 'Cambiar' : 'Es de otro conductor ›'}</button>
-            ${x.como === 'ASIGNADO' ? ` · <button type="button" class="lnk mal" data-devolver="${Number(x.regla)}">Devolver</button>` : ''}</td></tr>`).join('')}
+          <td>${edita ? `<button type="button" class="lnk" data-dep="${Number(x.id)}">${x.como === 'ASIGNADO' ? 'Cambiar' : 'Es de otro conductor ›'}</button>
+            ${x.como === 'ASIGNADO' ? ` · <button type="button" class="lnk mal" data-devolver="${Number(x.regla)}">Devolver</button>` : ''}` : ''}</td></tr>`).join('')}
         </tbody></table></div>` : '<div class="pst-vacio">No tiene depósitos desde el arranque.</div>'}
       <div class="cpq-dep-form"></div>`;
     const despues = () => { cpqOlvidarCartera(); buscar(); };
@@ -20355,7 +20376,7 @@ async function liqVerConsignaPor() {
 // días vencidos y la cartera de cada uno (la misma consulta del día de un bus) dice CUÁNTO y desde cuándo.
 const _mora = { filas: [], hoy: null, desde: null, plazo: null, banco: null, q: '', orden: 'monto', abierto: new Set(), tok: 0 };
 async function openMora() {
-  if (!isAdmin()) return;
+  if (!puedeVerLiq()) return;
   currentView = 'mora';
   statsPrepararVista();
   $('pst-fl-perfil').hidden = true; $('pst-fl-sin').hidden = true; $('pst-fl-pqr').hidden = true;
@@ -20555,7 +20576,7 @@ const _car = { d: null, filtro: 'deben', tramo: null, q: '', ced: null };
 // Número rojo en el menú y aviso al que tiene la app abierta: es plata que está en juego.
 let CAR_ALERTAS = 0, _carAlertasVistas = null, _carAlertPedido = 0;
 async function refrescarCarteraAlertas(rebuild = true) {
-  if (!isAdmin()) { CAR_ALERTAS = 0; return; }
+  if (!puedeVerLiq()) { CAR_ALERTAS = 0; return; }
   let d = null;
   try {
     const { data, error } = await sb.rpc('cartera_alertas');
@@ -20610,7 +20631,7 @@ async function liqContarCartera() {
 }
 
 async function openCartera() {
-  if (!isAdmin()) return;
+  if (!puedeVerLiq()) return;
   currentView = 'cartera';
   statsPrepararVista();
   $('pst-fl-perfil').hidden = true; $('pst-fl-sin').hidden = true; $('pst-fl-pqr').hidden = true;
@@ -20809,6 +20830,12 @@ function carTopeCfg(d, cs) {
   const partes = [a.monto != null ? `deber <b>${liqPlata(a.monto)}</b> o más` : '', a.dias != null ? `más de <b>${a.dias} días</b> debiendo` : ''].filter(Boolean).join(' · o ');
   const nadie = hay && !cs.some((c) => c.alerta);
   const fmt = (v) => (v != null ? Number(v).toLocaleString('es-CO') : '');
+  if (!isAdmin()) {   // el rol de liquidaciones (sql/243) lo ve, no lo cambia
+    const ver = pstEl('div', 'car-cfg car-cfg-ver' + (hay ? '' : ' sin'));
+    ver.innerHTML = `⚙️ <b>Tope de alerta:</b> ${hay ? partes : 'sin definir'}${nadie ? ' · <span class="car-ok">✅ nadie lo pasa</span>' : ''}
+      · <b>Plazo para pagar:</b> ${carPlazoTxt(a.plazo)} <small>(lo cambia administración)</small>`;
+    return ver;
+  }
   const det = pstEl('details', 'car-cfg' + (hay ? '' : ' sin'));
   if (!hay) det.open = true;
   det.innerHTML = `<summary>⚙️ <b>Tope de alerta:</b> ${hay ? partes : 'sin definir. Di desde cuánta plata (o cuántos días debiendo) quieres que te avise'}
@@ -21234,7 +21261,7 @@ async function exportarCartera() {
 // como página del programa. Los conductores sin cédula van primero y los más recientes arriba: son los
 // que dejan días sin cobrar en la cartera. Cada fila que no cuadra abre el día de ese bus.
 async function liqVerRevisar() {
-  if (!isAdmin()) return;
+  if (!puedeVerLiq()) return;
   const tok = liqPrepararVista('revisar', '🔎 Qué corregir en la hoja', 'nav-liq-rev');
   _liq.volver = 'lista';
   const body = liqBody();
@@ -30265,6 +30292,7 @@ function statsPrepararVista() {
   $('perfilstats-view').hidden = false;
   const sub = $('pst-sub'); if (sub) sub.textContent = '';   // cada tablero pone el suyo
   const xl = $('pst-excel'); if (xl) xl.hidden = false;      // Liquidaciones lo esconde (tiene su planilla)
+  const pv = $('pst-close'); if (pv) pv.hidden = isLiquidaciones();   // ese rol no tiene a dónde volver: usa el menú (sql/243)
   document.querySelectorAll('#sidebar button').forEach((b) => b.classList.remove('active'));
 }
 async function openPerfilStats(bloque) {
@@ -32709,7 +32737,7 @@ async function renderUsuarios() {
           <option value="despachador">Despachador</option>
           <option value="auditor">Auditor / Control</option>
           <option value="afiliado">Afiliado (dueño)</option>
-          ${isAdmin() ? '<option value="gestion_humana">Gestión Humana</option><option value="vigilante">Vigilante (portería)</option><option value="coordinador">Coordinador (despachadores y rutas)</option><option value="admin">Administrador</option>' : ''}
+          ${isAdmin() ? '<option value="gestion_humana">Gestión Humana</option><option value="vigilante">Vigilante (portería)</option><option value="coordinador">Coordinador (despachadores y rutas)</option><option value="liquidaciones">Liquidaciones (cartera y banco)</option><option value="admin">Administrador</option>' : ''}
         </select></label>
         <label>Nombre <b class="usr-req">*</b> <input id="usr-nombre" type="text" placeholder="Nombre y apellido" autocomplete="off" required /></label>
         <label>Correo <b class="usr-req">*</b> <input id="usr-email" type="email" placeholder="correo@dominio.com" autocomplete="off" required /></label>
@@ -32799,7 +32827,7 @@ async function crearUsuarioForm() {
   } catch (e) { toast('Error: ' + (e.message || e), 'err'); }
   finally { btn.disabled = false; }
 }
-const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'], vigilante: ['Vigilante', 'inc'], coordinador: ['Coordinador', 'ok'] };
+const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'], vigilante: ['Vigilante', 'inc'], coordinador: ['Coordinador', 'ok'], liquidaciones: ['Liquidaciones', 'ok'] };
 async function cargarUsuarios() {
   const cont = $('usr-lista'); if (!cont) return;
   const { data, error } = await sb.rpc('usuarios_listar');
@@ -36409,9 +36437,9 @@ $('inf-imp-btn')?.addEventListener('click', openInfImport);
 // Sin pasar el evento: el primer argumento de sincronizarPqrsf son sus opciones.
 $('pqr-sync-btn')?.addEventListener('click', () => sincronizarPqrsf());
 $('perfil-new-btn').addEventListener('click', async () => {
-  const rolIn = (prompt('Rol del acceso (despachador / auditor / admin / gestion_humana / vigilante / coordinador):', 'despachador') || '').trim().toLowerCase();
+  const rolIn = (prompt('Rol del acceso (despachador / auditor / admin / gestion_humana / vigilante / coordinador / liquidaciones):', 'despachador') || '').trim().toLowerCase();
   if (!rolIn) return;
-  if (!['despachador', 'auditor', 'admin', 'gestion_humana', 'vigilante', 'coordinador'].includes(rolIn)) { toast('Rol inválido. Usa despachador, auditor, admin, gestion_humana, vigilante o coordinador.', 'err'); return; }
+  if (!['despachador', 'auditor', 'admin', 'gestion_humana', 'vigilante', 'coordinador', 'liquidaciones'].includes(rolIn)) { toast('Rol inválido. Usa despachador, auditor, admin, gestion_humana, vigilante, coordinador o liquidaciones.', 'err'); return; }
   const email = (prompt(`Correo del ${rolIn}:`) || '').trim();
   if (!email) return;
   const nombre = (prompt(`Nombre del ${rolIn}:`) || '').trim();
@@ -40425,7 +40453,7 @@ const CORR_APROB = { pendiente: ['Pendiente de aprobación', 'chip-amber'], apro
 const CORR_MEDIOS = { fisico: 'Físico', mensajeria: 'Mensajería', correo_electronico: 'Correo electrónico', entrega_personal: 'Entrega personal', otro: 'Otro' };
 const CORR_MEDIOS_DE = { entrada: ['fisico', 'correo_electronico', 'otro'], salida: ['fisico', 'mensajeria', 'correo_electronico', 'entrega_personal', 'otro'] };
 const CORR_ROL_ERP = { admin: 'Administrador', despachador: 'Despachador', auditor: 'Auditor', afiliado: 'Afiliado', operaciones: 'Operaciones',
-  gestion_humana: 'Gestión humana', seguridad_vial: 'Seguridad vial', vigilante: 'Vigilante', coordinador: 'Coordinador' };
+  gestion_humana: 'Gestión humana', seguridad_vial: 'Seguridad vial', vigilante: 'Vigilante', coordinador: 'Coordinador', liquidaciones: 'Liquidaciones' };
 const CORR_PAG = 25;
 const CORR_MAX_MB = 50;                     // el tope de Supabase para un archivo
 const CORR_COLS = 'id,numero_radicado,tipo,fecha_radicado,remitente,destinatario,asunto,estado,estado_aprobacion,area_actual_id,'
@@ -41616,7 +41644,7 @@ const EVR_COLS = 'id,estado,cedula,nombre,cargo,en_personal,fecha,ruta_id,ruta,v
   + 'anulada_en,anulada_por,anulada_motivo,creado_en,creado_por,actualizado_en';
 const EVR_PEST = [['abiertas', '📅 Por aplicar'], ['APROBADO', '✅ Aprobadas'], ['NO_APROBADO', '❌ No aprobadas'], ['ANULADA', '⛔ Anuladas'], ['todas', 'Todas']];
 const EVR_ROL = { admin: 'Administración', auditor: 'Monitor', despachador: 'Despachador', gestion_humana: 'Gestión Humana', operaciones: 'Operaciones',
-  coordinador: 'Coordinador' };
+  coordinador: 'Coordinador', liquidaciones: 'Liquidaciones' };
 
 // ---------------- acceso ----------------
 async function refrescarEvalRutas(rebuild = true) {
@@ -43053,7 +43081,7 @@ async function evrDesignar(id, poner, btn) {
 const _msj = { visto: null, n: 0, lista: [], cargando: false, sinBase: false, audio: null, timer: null, envios: [], abiertos: new Set() };
 const MSJ_PANTALLAS = { despachos: '🚌 Despachos', restricciones_rutas: '🚫 Restricciones', horarios: '🕒 Horarios' };
 const MSJ_ROL = { admin: 'Administración', despachador: 'Despachador', auditor: 'Monitor', coordinador: 'Coordinador',
-  afiliado: 'Afiliado', gestion_humana: 'Gestión Humana', vigilante: 'Portería' };
+  afiliado: 'Afiliado', gestion_humana: 'Gestión Humana', vigilante: 'Portería', liquidaciones: 'Liquidaciones' };
 const msjRol = (r) => MSJ_ROL[String(r || '').toLowerCase()] || String(r || '');
 const msjNt = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 function msjHora(v) {
