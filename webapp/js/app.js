@@ -74,7 +74,12 @@ function isDespachador() { return CTX?.rol === 'despachador'; }
 function isAfiliado() { return CTX?.rol === 'afiliado'; }
 // GESTIÓN HUMANA (sql/78): rol aparte que SOLO ve 👥 Talento humano (perfil sociodemográfico,
 // estadísticas, actualizaciones de datos y aspirantes a conductor). Nada de la operación.
-function isGestionHumana() { return CTX?.rol === 'gestion_humana'; }
+function isGestionHumana() { return CTX?.rol === 'gestion_humana' || CTX?.rol === 'gh_comunicaciones'; }
+// GESTIÓN HUMANA Y COMUNICACIONES (sql/244, 14/12/2026): es Gestión Humana para todo Talento humano (también los tableros,
+// que escribe) y además radica 📬 entradas y salidas y crea y ve los comunicados de su área. El Perfil sociodemográfico lo
+// VE completo (con salario) pero NO edita las fichas ni el historial: sin «+ Nuevo», sin ✏️ y sin «Editar» en la ficha.
+// La base lo cierra igual (políticas ghc_no_* de sql/244). isGestionHumana() también le responde «sí».
+function isGhComunicaciones() { return CTX?.rol === 'gh_comunicaciones'; }
 // VIGILANTE (portería, sql/176): registra en el patio qué conductor sale en qué carro y con eso abre el
 // Resumen. Solo ve 🚪 Portería; en la base no lee ninguna tabla directo (sql/177), todo va por funciones.
 function isVigilante() { return CTX?.rol === 'vigilante'; }
@@ -932,6 +937,15 @@ function buildSidebar() {
     addNavAction(gCo, '🗂️', 'Todos los radicados', () => corrVerLista(''), 'nav-corr-todos');
     addNavAction(gCo, '⚙️', 'Áreas y usuarios', () => corrVerAdmin(), 'nav-corr-admin');
     if (currentView === 'correspondencia' && _corr.nav) $(_corr.nav)?.classList.add('active');
+  } else if (isGhComunicaciones()) {
+    // Gestión Humana y Comunicaciones (sql/244): radica entradas y salidas y los comunicados de su área (sin ⚙️ Áreas y usuarios)
+    const gCo = addNavGroup(nav, '📬', 'Correspondencia', 'corr');
+    addNavAction(gCo, '🏠', 'Inicio', () => corrVerInicio(), 'nav-corr-inicio');
+    addNavAction(gCo, '📥', 'Entradas', () => corrVerLista('entrada'), 'nav-corr-entrada');
+    addNavAction(gCo, '📤', 'Salidas', () => corrVerLista('salida'), 'nav-corr-salida');
+    addNavAction(gCo, '📣', 'Comunicados', () => corrVerLista('comunicado'), 'nav-corr-comunicado');
+    addNavAction(gCo, '🗂️', 'Todos los radicados', () => corrVerLista(''), 'nav-corr-todos');
+    if (currentView === 'correspondencia' && _corr.nav) $(_corr.nav)?.classList.add('active');
   } else if (isCoordinador()) {
     // El coordinador (sql/233): solo los 📣 comunicados (los suyos y los de su área; los aprueba la Gerencia, sql/239)
     const gCo = addNavGroup(nav, '📬', 'Correspondencia', 'corr');
@@ -1330,6 +1344,7 @@ function selectTable(name, filtroInicial) {
   $('perfil-kick-btn').hidden = name !== 'perfiles' || !isAdmin(); // expulsar sesión: solo admin en Perfiles
   // sin "+ Nuevo" donde no aplica (el auditor no crea; tampoco en la vista previa "como auditor")
   $('new-btn').hidden = !!TABLES[name].readonly || afiliadoSoloLectura() || isCoordinador() || !!TABLES[name].noCreate
+    || (isGhComunicaciones() && (name === 'perfilsociodemografico' || name === 'perfil_vinculaciones'))   // ve el Perfil, no lo edita (sql/244)
     || (name === 'restricciones_rutas'
           ? !puedeGestionarRestricciones()                       // restricciones: solo auditor/admin crean
           : (isAuditor() || (PREVIEW && PREVIEW.rol === 'auditor'))); // resto: el auditor no crea
@@ -6297,7 +6312,7 @@ async function loadData() {
       if (reqTabla !== current || reqPage !== page) return;
     }
   } else ({ data, error, count } = await armarQy().range(from, to));
-  // El usuario cambió de tabla o de página mientras respondía esta consulta: descartar
+  // El usuario cambió de tabla, de página o el texto buscado mientras respondía esta consulta: descartar
   // la respuesta vieja para no pintar datos de otra vista sobre la actual.
   if (reqTabla !== current || reqPage !== page || reqTerm !== term) return;
   $('loading').hidden = true;
@@ -6739,7 +6754,9 @@ function renderTable(cfg, rows, count, diaSel = false) {
         // Gestión Humana edita la ficha de las personas (su RLS solo le deja Talento humano)
         if ((current !== 'restricciones_rutas' || puedeGestionarRestricciones())  // el ojito es de todos; el lapiz no
             && (efIsAdmin() || efIsAuditor() || filtraComoDespachador()
-            || (isGestionHumana() && (current === 'perfilsociodemografico' || current === 'perfil_vinculaciones')))) {
+            || (isGestionHumana() && (current === 'perfilsociodemografico' || current === 'perfil_vinculaciones')))
+            // GH y Comunicaciones VE el Perfil completo pero no lo edita (sql/244); filtraComoDespachador() le daría el lápiz
+            && !(isGhComunicaciones() && (current === 'perfilsociodemografico' || current === 'perfil_vinculaciones'))) {
           const ed = Object.assign(document.createElement('button'), { className: 'act act-edit', innerHTML: ICON.edit });
           // No se edita una fecha adelantada (futura). El auditor sí audita días anteriores.
           if (esFutura) {
@@ -11019,6 +11036,7 @@ function etiquetaUsuario(user) {
   const nombre = CTX?.nombre || user?.email || '';
   if (CTX?.rol === 'admin') return `👤 ${nombre} · Administrador`;
   if (CTX?.rol === 'auditor') return `👤 ${nombre} · 🔎 Auditor`;
+  if (CTX?.rol === 'gh_comunicaciones') return `👤 ${nombre} · 👥 Gestión Humana y Comunicaciones`;
   if (CTX?.rol === 'gestion_humana') return `👤 ${nombre} · 👥 Gestión Humana`;
   if (CTX?.rol === 'vigilante') return `👤 ${nombre} · 🚪 Portería`;
   if (CTX?.rol === 'coordinador') return `👤 ${nombre} · 🧭 Coordinador`;
@@ -21998,7 +22016,7 @@ function pfRender(row, hist, sin) {
 
   m.querySelector('h3').textContent = '🪪 Ficha de la persona';
   // Editar abre el formulario de la tabla; solo tiene sentido estando en ella
-  m.querySelector('[data-editar]').hidden = !isTalentoHumano() || current !== 'perfilsociodemografico';
+  m.querySelector('[data-editar]').hidden = !isTalentoHumano() || isGhComunicaciones() || current !== 'perfilsociodemografico';
   m.querySelector('[data-cert]').hidden = !isTalentoHumano();
   m.querySelector('[data-hvdoc]').hidden = !isTalentoHumano();
   m.querySelector('[data-cedver]').hidden = !isTalentoHumano() || !_pfCedula;
@@ -22008,13 +22026,13 @@ function pfRender(row, hist, sin) {
     ? `<img src="${esc(_pfFoto.foto)}" alt="Foto">` : esc(iniciales)}</div>`;
   body.innerHTML = `
     <header class="pf-top">
-      ${pfDocsPuede() ? `<button type="button" class="pf-av-btn" data-pffoto title="${_pfFoto ? 'Ver o cambiar la foto' : 'Subir la foto del empleado'}">${avatar}<span class="pf-av-cam" aria-hidden="true">📷</span></button>` : avatar}
+      ${pfDocsEdita() ? `<button type="button" class="pf-av-btn" data-pffoto title="${_pfFoto ? 'Ver o cambiar la foto' : 'Subir la foto del empleado'}">${avatar}<span class="pf-av-cam" aria-hidden="true">📷</span></button>` : avatar}
       <div class="pf-idt">
         <h2>${esc(row.nombre || '—')}</h2>
         <div class="pf-sub">C.C. ${esc(row.cedula || '—')}${row.codigo ? ' · Código ' + esc(row.codigo) : ''}${row.cargo ? ' · ' + esc(row.cargo) : ''}</div>
         <div class="pf-chips">${chips}</div>
       </div>
-      ${pfDocsPuede() ? `<button type="button" class="btn ${_pfFoto ? '' : 'btn-primary '}pf-foto-abrir" data-pffoto>${_pfFoto ? '📷 Cambiar foto' : '📷 Subir foto'}</button>` : ''}
+      ${pfDocsEdita() ? `<button type="button" class="btn ${_pfFoto ? '' : 'btn-primary '}pf-foto-abrir" data-pffoto>${_pfFoto ? '📷 Cambiar foto' : '📷 Subir foto'}</button>` : ''}
       ${row.celular ? `<a class="pf-wabtn" href="https://wa.me/57${esc(String(row.celular).trim())}" target="_blank" rel="noopener">💬 ${esc(row.celular)}</a>` : ''}
     </header>
     ${kpis ? `<div class="pf-kpis">${kpis}</div>` : ''}
@@ -24426,6 +24444,8 @@ async function openPerfilFicha(row) {
 //  · Nada se borra: «Quitar» pide el motivo y deja el rastro (se ve en «Ver quitados»).
 //  · Lo ven administración y Gestión Humana (v384), igual que la base (es_talento_humano).
 const pfDocsPuede = () => isTalentoHumano();
+// Subir, cambiar o quitar la foto y la papelería: GH y Comunicaciones solo la ve y la descarga (sql/244).
+const pfDocsEdita = () => pfDocsPuede() && !isGhComunicaciones();
 // [tipo, icono, ejemplo de nombre]
 const PF_DOC_TIPOS = [
   ['Cédula', '🪪', 'Cédula (ambas caras)'],
@@ -24544,15 +24564,16 @@ function pfDocsHtml() {
       <div class="pf-doc-acc">
         <button type="button" class="btn btn-sm" data-docver="${esc(d.id)}">👁️ Ver</button>
         <button type="button" class="btn btn-sm" data-docbajar="${esc(d.id)}" title="Descargar con su nombre">⬇️</button>
-        ${d.quitado_en ? '' : `<button type="button" class="btn btn-sm" data-doceditar="${esc(d.id)}" title="Cambiar el nombre, el tipo o la fecha">✏️</button>
+        ${d.quitado_en || !pfDocsEdita() ? '' : `<button type="button" class="btn btn-sm" data-doceditar="${esc(d.id)}" title="Cambiar el nombre, el tipo o la fecha">✏️</button>
         <button type="button" class="btn btn-sm" data-docquitar="${esc(d.id)}" title="Quitar (no se borra: queda el rastro)">🗑️</button>`}
       </div></li>`;
   };
   const vacio = _pfDocsQuitados ? 'No hay documentos quitados.'
+    : !pfDocsEdita() ? 'Todavía no hay documentos.'
     : 'Todavía no hay documentos. Sube cada papel con un nombre que diga qué es: por ejemplo «Contrato a término fijo 2025» o «Cédula (ambas caras)».';
   return `<section class="pf-sec pf-docs" data-pfdocs>
     <h4>📁 Papelería <span class="pf-docs-n">${vivos.length}</span><span class="spacer"></span>
-      ${_pfDocsErr ? '' : '<button type="button" class="btn btn-sm btn-primary" data-docnuevo>📎 Subir documento</button>'}</h4>
+      ${_pfDocsErr || !pfDocsEdita() ? '' : '<button type="button" class="btn btn-sm btn-primary" data-docnuevo>📎 Subir documento</button>'}</h4>
     ${_pfDocsErr ? `<div class="pf-aviso ambar">${esc(_pfDocsErr)}</div>`
       : lista.length ? `<ul class="pf-docs-lista">${lista.map(fila).join('')}</ul>` : `<div class="muted pf-docs-vacio">${vacio}</div>`}
     ${quitados.length ? `<button type="button" class="pf-link pf-docs-tog" data-doctog>${_pfDocsQuitados ? '← Volver a los documentos'
@@ -24578,6 +24599,7 @@ function pfDocsWire(row) {
     if (!b) return;
     const doc = (id) => _pfDocs.find((x) => String(x.id) === String(id));
     const it = (k) => ((_pfCarpeta && _pfCarpeta.items) || []).find((x) => x.k === k);
+    if (!pfDocsEdita() && b.matches('[data-docnuevo],[data-cafalta],[data-careq],[data-doceditar],[data-docquitar]')) return;
     if (b.matches('[data-docnuevo]')) pfDocForm(row, null);
     else if (b.dataset.cafalta) pfDocForm(row, null, b.dataset.cafalta);
     else if (b.dataset.caver) pfCaAbrir(it(b.dataset.caver), false);
@@ -24824,7 +24846,7 @@ function pfCarpetaHtml() {
     const det = [it.formato ? '' : esc(it.doc_tipo), it.formato || fuente === it.doc_tipo ? '' : esc(fuente),
       it.fecha_doc ? 'del ' + esc(fechaLegible(it.fecha_doc)) : '',
       it.detalle ? esc(it.detalle) : '', quien].filter(Boolean).join(' · ');
-    const papel = it.fuente === 'PAPELERIA' && !it.quitado_en;
+    const papel = it.fuente === 'PAPELERIA' && !it.quitado_en && pfDocsEdita();
     const acc = it.formato
       ? (it.formato === 'disc' ? '' : `<button type="button" class="btn btn-sm" data-caformato="${esc(it.k)}">🖨️ Abrir</button>`)
       : `<button type="button" class="btn btn-sm" data-caver="${esc(it.k)}">👁️ Ver</button>
@@ -24862,16 +24884,16 @@ function pfCarpetaHtml() {
     chkTop = chk.length ? `<div class="pf-ca-chk ${faltan ? 'mal' : 'bien'}">
       <div class="pf-ca-chk-tit">✅ Lista de chequeo · ${esc(pfCaIngresoTxt(actual.ing))}
         <b>${faltan ? `faltan ${faltan} de ${chk.length}` : 'completa'}</b></div>
-      ${pfCaChkHtml(ca, actual.id, true)}</div>`
-      : `<div class="pf-aviso gris">No hay lista de chequeo para «${esc(actual.ing.tipo || 'sin tipo')}»: ármala con ⚙️.</div>`;
+      ${pfCaChkHtml(ca, actual.id, pfDocsEdita())}</div>`
+      : `<div class="pf-aviso gris">No hay lista de chequeo para «${esc(actual.ing.tipo || 'sin tipo')}»${pfDocsEdita() ? ': ármala con ⚙️' : ''}.</div>`;
   } else {
     chkTop = '<div class="pf-aviso gris">La persona no tiene ingresos registrados: la lista de chequeo sale cuando tenga uno.</div>';
   }
   return `<section class="pf-sec pf-docs pf-carpeta" data-pfdocs>
     <h4>🗂️ Carpeta de documentos <span class="pf-docs-n">${archivos.length}</span><span class="spacer"></span>
-      <button type="button" class="btn btn-sm btn-primary" data-docnuevo>📎 Subir documento</button>
+      ${pfDocsEdita() ? '<button type="button" class="btn btn-sm btn-primary" data-docnuevo>📎 Subir documento</button>' : ''}
       <button type="button" class="btn btn-sm" data-cazip title="Todos los archivos en un .zip, por ingreso y con su nombre"${archivos.length ? '' : ' disabled'}>⬇️ Bajar todo (.zip)</button>
-      <button type="button" class="btn btn-sm" data-careq title="Qué documentos debe tener cada persona">⚙️ Lista</button></h4>
+      ${pfDocsEdita() ? '<button type="button" class="btn btn-sm" data-careq title="Qué documentos debe tener cada persona">⚙️ Lista</button>' : ''}</h4>
     ${_pfDocsQuitados
       ? `<ul class="pf-docs-lista">${quitados.map(fila).join('')}</ul>`
       : `${chkTop}${grupos.map(grupoHtml).join('')}`}
@@ -33057,7 +33079,7 @@ async function renderUsuarios() {
           <option value="despachador">Despachador</option>
           <option value="auditor">Auditor / Control</option>
           <option value="afiliado">Afiliado (dueño)</option>
-          ${isAdmin() ? '<option value="gestion_humana">Gestión Humana</option><option value="vigilante">Vigilante (portería)</option><option value="coordinador">Coordinador (despachadores y rutas)</option><option value="liquidaciones">Liquidaciones (cartera y banco)</option><option value="admin">Administrador</option>' : ''}
+          ${isAdmin() ? '<option value="gestion_humana">Gestión Humana</option><option value="gh_comunicaciones">Gestión Humana y Comunicaciones</option><option value="vigilante">Vigilante (portería)</option><option value="coordinador">Coordinador (despachadores y rutas)</option><option value="liquidaciones">Liquidaciones (cartera y banco)</option><option value="admin">Administrador</option>' : ''}
         </select></label>
         <label>Nombre <b class="usr-req">*</b> <input id="usr-nombre" type="text" placeholder="Nombre y apellido" autocomplete="off" required /></label>
         <label>Correo <b class="usr-req">*</b> <input id="usr-email" type="email" placeholder="correo@dominio.com" autocomplete="off" required /></label>
@@ -33140,6 +33162,15 @@ async function crearUsuarioForm() {
       if (r2.error) toast('Usuario creado, pero falló asignar vehículos: ' + r2.error.message, 'err');
     }
     toast(`✓ Acceso de ${rol} creado para ${email} (clave: ${pass})`, 'ok');
+    // GH y Comunicaciones (sql/244): la correspondencia la deja lista la base; si quien crea no es administrador de la
+    // correspondencia, no la puede marcar y hay que hacerlo en 📬 → ⚙️ Áreas y usuarios
+    // (en una ventana: el aviso de 2,6 s no alcanza a leerse)
+    if (rol === 'gh_comunicaciones' && data.correspondencia_lista === false) {
+      confirmAction({ title: 'Falta su correspondencia', okLabel: 'Entendido', noCancel: true,
+        lead: `El acceso de ${email} quedó creado, pero su correspondencia no, porque usted no es administrador de la correspondencia. `
+          + 'Que un administrador de la correspondencia entre a 📬 Correspondencia → ⚙️ Áreas y usuarios y le ponga el área «Gestión Humana» '
+          + 'y la marca «📮 Radica entradas y salidas». Mientras tanto la cuenta entra a Talento humano, pero no a las entradas y salidas.' });
+    }
     $('usr-email').value = ''; $('usr-nombre').value = '';
     if ($('usr-veh-list')) $('usr-veh-list').querySelectorAll('input:checked').forEach((c) => (c.checked = false));
     actualizarVehCount();
@@ -33147,7 +33178,7 @@ async function crearUsuarioForm() {
   } catch (e) { toast('Error: ' + (e.message || e), 'err'); }
   finally { btn.disabled = false; }
 }
-const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'], vigilante: ['Vigilante', 'inc'], coordinador: ['Coordinador', 'ok'], liquidaciones: ['Liquidaciones', 'ok'] };
+const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'], gh_comunicaciones: ['GH y Comunicaciones', 'ok'], vigilante: ['Vigilante', 'inc'], coordinador: ['Coordinador', 'ok'], liquidaciones: ['Liquidaciones', 'ok'] };
 async function cargarUsuarios() {
   const cont = $('usr-lista'); if (!cont) return;
   const { data, error } = await sb.rpc('usuarios_listar');
@@ -36757,9 +36788,9 @@ $('inf-imp-btn')?.addEventListener('click', openInfImport);
 // Sin pasar el evento: el primer argumento de sincronizarPqrsf son sus opciones.
 $('pqr-sync-btn')?.addEventListener('click', () => sincronizarPqrsf());
 $('perfil-new-btn').addEventListener('click', async () => {
-  const rolIn = (prompt('Rol del acceso (despachador / auditor / admin / gestion_humana / vigilante / coordinador / liquidaciones):', 'despachador') || '').trim().toLowerCase();
+  const rolIn = (prompt('Rol del acceso (despachador / auditor / admin / gestion_humana / gh_comunicaciones / vigilante / coordinador / liquidaciones):', 'despachador') || '').trim().toLowerCase();
   if (!rolIn) return;
-  if (!['despachador', 'auditor', 'admin', 'gestion_humana', 'vigilante', 'coordinador', 'liquidaciones'].includes(rolIn)) { toast('Rol inválido. Usa despachador, auditor, admin, gestion_humana, vigilante, coordinador o liquidaciones.', 'err'); return; }
+  if (!['despachador', 'auditor', 'admin', 'gestion_humana', 'gh_comunicaciones', 'vigilante', 'coordinador', 'liquidaciones'].includes(rolIn)) { toast('Rol inválido. Usa despachador, auditor, admin, gestion_humana, vigilante, coordinador o liquidaciones.', 'err'); return; }
   const email = (prompt(`Correo del ${rolIn}:`) || '').trim();
   if (!email) return;
   const nombre = (prompt(`Nombre del ${rolIn}:`) || '').trim();
@@ -40773,7 +40804,7 @@ const CORR_APROB = { pendiente: ['Pendiente de aprobación', 'chip-amber'], apro
 const CORR_MEDIOS = { fisico: 'Físico', mensajeria: 'Mensajería', correo_electronico: 'Correo electrónico', entrega_personal: 'Entrega personal', otro: 'Otro' };
 const CORR_MEDIOS_DE = { entrada: ['fisico', 'correo_electronico', 'otro'], salida: ['fisico', 'mensajeria', 'correo_electronico', 'entrega_personal', 'otro'] };
 const CORR_ROL_ERP = { admin: 'Administrador', despachador: 'Despachador', auditor: 'Auditor', afiliado: 'Afiliado', operaciones: 'Operaciones',
-  gestion_humana: 'Gestión humana', seguridad_vial: 'Seguridad vial', vigilante: 'Vigilante', coordinador: 'Coordinador', liquidaciones: 'Liquidaciones' };
+  gestion_humana: 'Gestión humana', gh_comunicaciones: 'Gestión humana y comunicaciones', seguridad_vial: 'Seguridad vial', vigilante: 'Vigilante', coordinador: 'Coordinador', liquidaciones: 'Liquidaciones' };
 const CORR_PAG = 25;
 const CORR_MAX_MB = 50;                     // el tope de Supabase para un archivo
 const CORR_COLS = 'id,numero_radicado,tipo,fecha_radicado,remitente,destinatario,asunto,estado,estado_aprobacion,area_actual_id,'
@@ -40835,7 +40866,9 @@ async function corrTodo(tabla, cols) {
 }
 
 // Administración ve toda la correspondencia; el coordinador (sql/233) solo los 📣 comunicados. Lo demás lo decide la base.
-function corrPuede(tipo) { return isAdmin() || (isCoordinador() && tipo === 'comunicado'); }
+function corrPuede(tipo) { return corrVeTodo() || (isCoordinador() && tipo === 'comunicado'); }
+// Las pantallas de todos los tipos: administración y GH y Comunicaciones (sql/244). Lo que ve cada uno lo decide la base.
+function corrVeTodo() { return isAdmin() || isGhComunicaciones(); }
 // Lo mismo que deja la base (sql/239): radica entradas y salidas quien tiene la marca; aprueba la Gerencia
 const corrRadica = (yo) => !!(yo && yo.radica_correspondencia);
 const corrAprueba = (yo) => !!(yo && yo.es_aprobador_comunicados);
@@ -40888,7 +40921,7 @@ function corrSinCorreo(r) {
   return !!r.remitente_correo;
 }
 function corrBotonVolver(v) {
-  v = v || { vista: 'lista', tipo: isAdmin() ? '' : 'comunicado' };
+  v = v || { vista: 'lista', tipo: corrVeTodo() ? '' : 'comunicado' };
   const txt = v.vista === 'inicio' ? '‹ Volver al inicio de la correspondencia'
     : `‹ Volver a ${v.tipo && CORR_TIPOS[v.tipo] ? CORR_TIPOS[v.tipo].titulo.toLowerCase() : 'todos los radicados'}`;
   const b = pstEl('button', 'btn btn-sec liq-volver', txt);
@@ -40950,7 +40983,7 @@ function corrTabla(conf, volver) {
 
 // ---- 🏠 Inicio: lo que hay, por tipo y por estado, y lo último que se radicó ----
 async function corrVerInicio() {
-  if (!isAdmin()) return;
+  if (!corrVeTodo()) return;
   const tok = corrPrepararVista('inicio', '📬 Correspondencia', 'nav-corr-inicio');
   const body = $('pst-body');
   let yo = null, filas = [], ult = [];
@@ -40982,7 +41015,8 @@ async function corrVerInicio() {
   const n = (fn) => filas.filter(fn).length;
   const k1 = pstEl('div', 'pst-kpis');
   k1.append(
-    corrTile('📊 Total', filas.length, yo.rol === 'admin' ? 'todos los radicados' : 'los de tu área y los que creaste', () => corrVerLista('')),
+    corrTile('📊 Total', filas.length, yo.rol === 'admin' ? 'todos los radicados'
+      : corrRadica(yo) ? 'entradas, salidas y los comunicados de tu área' : 'los de tu área y los que creaste', () => corrVerLista('')),
     corrTile('📥 Entradas', n((r) => r.tipo === 'entrada'), '', () => corrVerLista('entrada')),
     corrTile('📤 Salidas', n((r) => r.tipo === 'salida'), '', () => corrVerLista('salida')),
     corrTile('📣 Comunicados', n((r) => r.tipo === 'comunicado'), '', () => corrVerLista('comunicado')));
@@ -41327,9 +41361,9 @@ async function corrVerRadicar(tipo) {
 
 // ---- 📄 Un radicado: datos, adjuntos, aprobación del comunicado, cambio de área o estado e historial ----
 async function corrVerDetalle(id, volver = null) {
-  if (!(isAdmin() || isCoordinador()) || !id) return;
+  if (!(corrVeTodo() || isCoordinador()) || !id) return;
   if (volver) _corr.volver = volver;
-  const v = _corr.volver || { vista: 'lista', tipo: isAdmin() ? '' : 'comunicado' };
+  const v = _corr.volver || { vista: 'lista', tipo: corrVeTodo() ? '' : 'comunicado' };
   const tok = corrPrepararVista('detalle', '📬 Radicado', v.vista === 'inicio' ? 'nav-corr-inicio' : 'nav-corr-' + (v.tipo || 'todos'));
   _corr.id = id;
   const body = $('pst-body');
@@ -41963,7 +41997,7 @@ const EVR_COLS = 'id,estado,cedula,nombre,cargo,en_personal,fecha,ruta_id,ruta,v
   + 'error_critico,errores,error_desc,resultado,observaciones,pide_gerencia,gerencia_nombre,gerencia_firmo_en,cerrada_en,cerrada_por,'
   + 'anulada_en,anulada_por,anulada_motivo,creado_en,creado_por,actualizado_en';
 const EVR_PEST = [['abiertas', '📅 Por aplicar'], ['APROBADO', '✅ Aprobadas'], ['NO_APROBADO', '❌ No aprobadas'], ['ANULADA', '⛔ Anuladas'], ['todas', 'Todas']];
-const EVR_ROL = { admin: 'Administración', auditor: 'Monitor', despachador: 'Despachador', gestion_humana: 'Gestión Humana', operaciones: 'Operaciones',
+const EVR_ROL = { admin: 'Administración', auditor: 'Monitor', despachador: 'Despachador', gestion_humana: 'Gestión Humana', gh_comunicaciones: 'Gestión Humana y Comunicaciones', operaciones: 'Operaciones',
   coordinador: 'Coordinador', liquidaciones: 'Liquidaciones' };
 
 // ---------------- acceso ----------------
@@ -43401,7 +43435,7 @@ async function evrDesignar(id, poner, btn) {
 const _msj = { visto: null, n: 0, lista: [], cargando: false, sinBase: false, audio: null, timer: null, envios: [], abiertos: new Set() };
 const MSJ_PANTALLAS = { despachos: '🚌 Despachos', restricciones_rutas: '🚫 Restricciones', horarios: '🕒 Horarios' };
 const MSJ_ROL = { admin: 'Administración', despachador: 'Despachador', auditor: 'Monitor', coordinador: 'Coordinador',
-  afiliado: 'Afiliado', gestion_humana: 'Gestión Humana', vigilante: 'Portería', liquidaciones: 'Liquidaciones' };
+  afiliado: 'Afiliado', gestion_humana: 'Gestión Humana', gh_comunicaciones: 'Gestión Humana y Comunicaciones', vigilante: 'Portería', liquidaciones: 'Liquidaciones' };
 const msjRol = (r) => MSJ_ROL[String(r || '').toLowerCase()] || String(r || '');
 const msjNt = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 function msjHora(v) {
