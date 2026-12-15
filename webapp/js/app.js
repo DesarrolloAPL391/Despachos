@@ -615,10 +615,10 @@ async function showApp(user) {
       return;
     }
   } catch { /* si la RPC aún no existe, no bloquea el ingreso */ }
-  // 🙂 Ingreso con la cara (sql/241, MODO PRUEBA): solo las cuentas de administración habilitadas que ya registraron
-  // su cara. Pide la prueba de vida una vez por sesión (al recargar no la vuelve a pedir).
+  // 🙂 Ingreso con la cara (sql/241, MODO PRUEBA): las cuentas de administración habilitadas y, desde el 15/12, los
+  // monitores (sql/245) que ya registraron su cara. Pide la prueba de vida una vez por sesión (al recargar no la vuelve a pedir).
   ROSTRO = null;
-  if (CTX?.rol === 'admin' && !(await rostroPuerta())) return;
+  if ((CTX?.rol === 'admin' || CTX?.rol === 'auditor') && !(await rostroPuerta())) return;
   // Registrar configs de las tablas de despacho del despachador (por si la lectura general falla)
   for (const t of (CTX?.tablas || [])) { if (t.tabla && !TABLES[t.tabla]) TABLES[t.tabla] = configTablaPuesto(t.label); }
   await registerPuestoTables();
@@ -750,6 +750,8 @@ function buildSidebar() {
   { const mf = $('map-fab'); if (mf) mf.hidden = isCoordinador(); } // el coordinador tampoco tiene el 🗺️ flotante (sql/233)
   // 🧭 Conozca la app (sql/213): el recorrido de bienvenida; a la Gerencia se le abre solo la primera vez
   if (puedeVerRecorrido()) addNavAction(nav, '🧭', 'Conozca la app', openRecorrido, 'nav-recorrido');
+  // 🛡️ Ingreso con la cara de los monitores (sql/245): su página, suelta en el menú (no tienen ⚙️ Administración)
+  if (isAuditor() && ROSTRO && ROSTRO.habilitada) addNavAction(nav, '🛡️', 'Mi ingreso con la cara', openRostroCuenta, 'nav-rostrocuenta');
 
   // 🚦 Operación en vivo
   const gOp = addNavGroup(nav, '🚦', 'Operación en vivo', 'op');
@@ -43880,6 +43882,7 @@ const ROS_ERR = {
   FOTO_NO_ENCONTRADA: 'No se encontró su cara registrada: regístrela otra vez.',   // rostro-ingreso (sql/241)
   FOTO_NO_GUARDADA: 'No se pudo guardar su cara: intente de nuevo.',
   FOTO_NO_BORRADA: 'No se pudo borrar la foto: intente de nuevo.',
+  SOLO_ADMIN: 'Solo administración puede quitar la cara de otra cuenta.',   // rostro-ingreso (sql/245)
   SIN_SERVICIO: 'La función de la cara no está bien configurada.',
 };
 
@@ -44339,13 +44342,15 @@ function rosClick(e) {
   else if (a === 'verificar') rosVerificar();
   else if (a === 'olvidar') { _ros.ref = null; _ros.intentos = []; _ros.res = null; rosMsg('Se borró su cara de esta página.', 'bien'); rosPintar(); }
 }
-// ---------- 🛡️ Ingreso con la cara para administración (12/12, sql/241, MODO PRUEBA) ----------
-// Solo las cuentas de administración que estén en rostro_cuentas (Gerencia NO). La función rostro-ingreso guarda la
-// foto de referencia en un compartimento privado y compara contra ELLA: la página nunca manda la referencia.
+// ---------- 🛡️ Ingreso con la cara para administración (12/12, sql/241) y monitores (15/12, sql/245), MODO PRUEBA ----------
+// Las cuentas de administración que estén en rostro_cuentas (Gerencia NO) y todo monitor activo (rol auditor). La función
+// rostro-ingreso guarda la foto de referencia en un compartimento privado y compara contra ELLA: la página nunca manda la
+// referencia. El monitor ve solo su fila y solo borra su cara; quitar la de otra cuenta es solo de administración.
 // · Al entrar (showApp → rostroPuerta): si la cuenta registró su cara y esta sesión no ha pasado la cara, se tapa el
 //   ERP con la prueba de vida (3 giros al azar). Se pide una vez por sesión. En modo prueba se puede «Entrar sin la
 //   cara»: queda en la 🔐 Auditoría de accesos.
-// · ⚙️ → 🛡️ Mi ingreso con la cara: autorización (Ley 1581), registrar / borrar la cara y la lista de las cuentas.
+// · ⚙️ → 🛡️ Mi ingreso con la cara (el monitor la tiene suelta en el menú): autorización (Ley 1581), registrar / borrar
+//   la cara y la lista de las cuentas.
 const ROSTRO_AUTORIZACION = [
   'Autorizo a Autobuses El Poblado Laureles (APL) a tratar mi imagen facial, que es un dato sensible, con una sola finalidad: confirmar que soy yo cuando entro al ERP.',
   'Es voluntario: no estoy obligado a autorizarlo, y mientras dure la prueba puedo entrar sin la cara.',
@@ -44546,7 +44551,7 @@ function rfaVista() {
   if (v) return v;
   v = document.createElement('div');
   v.id = 'rostrocuenta-view'; v.className = 'malla-view ros-vista'; v.hidden = true;
-  v.innerHTML = `<div class="toolbar"><h2>🛡️ Mi ingreso con la cara</h2><span class="ros-chip">MODO PRUEBA · administración</span></div>
+  v.innerHTML = `<div class="toolbar"><h2>🛡️ Mi ingreso con la cara</h2><span class="ros-chip" id="rfa-chip">MODO PRUEBA</span></div>
     <p class="dc-nota">Después de la clave, el ERP le pide la <b>prueba de vida</b> (3 giros de cabeza al azar) y la compara con
       la cara que registre aquí. Se pide una vez por sesión. Mientras dure la prueba puede entrar sin la cara: queda anotado
       en la 🔐 Auditoría de accesos. Cada registro o ingreso cuesta ≈ US$ 0,004.</p>
@@ -44562,7 +44567,7 @@ function rfaVista() {
       </div>
       <div class="ros-lado">
         <div id="rfa-accion"></div>
-        <h3 class="ros-h3">Cuentas con ingreso con la cara</h3>
+        <h3 class="ros-h3" id="rfa-lista-tit">Cuentas con ingreso con la cara</h3>
         <div id="rfa-lista" class="ros-scroll"></div>
       </div>
     </div>`;
@@ -44572,12 +44577,13 @@ function rfaVista() {
   (ancla && ancla.parentElement ? ancla.parentElement : document.body).appendChild(v);
   return v;
 }
-// 🛡️ Invitación al entrar (13/12): SOLO a la cuenta de administración habilitada para entrar con la cara que todavía no la
-// registró, una vez al día. NO obliga: registrar la cara es voluntario y con autorización (Ley 1581). «Registrar ahora»
+// 🛡️ Invitación al entrar (13/12): SOLO a la cuenta de administración habilitada para entrar con la cara (y, desde el 15/12,
+// al monitor, sql/245) que todavía no la registró, una vez al día. NO obliga: registrar la cara es voluntario y con
+// autorización (Ley 1581). «Registrar ahora»
 // abre 🛡️ Mi ingreso con la cara; «Después» (o cerrar) la deja para mañana y sigue con lo que tocara (✨ Novedades).
 // Devuelve true si la mostró. Prefijo rfi- (libre).
 function rfaInvitar(alCerrar) {
-  if (!efIsAdmin() || !ROSTRO || !ROSTRO.habilitada || ROSTRO.registrada) return false;
+  if (!(efIsAdmin() || isAuditor()) || !ROSTRO || !ROSTRO.habilitada || ROSTRO.registrada) return false;
   const hoy = hoyServidor();
   try {
     if (localStorage.getItem('rfi-visto') === hoy) return false;
@@ -44590,12 +44596,12 @@ function rfaInvitar(alCerrar) {
     <div class="modal-head"><h3 id="rfi-tit">🛡️ Esta cuenta puede entrar con la cara</h3><span class="spacer"></span>
       <button type="button" class="icon-btn" data-rfi="despues" aria-label="Cerrar">✕</button></div>
     <div class="rfi-body">
-      <p>Administración tiene en <b>prueba</b> la entrada con la cara: después de la clave, la app confirma que es usted
+      <p>${isAuditor() ? 'El ERP' : 'Administración'} tiene en <b>prueba</b> la entrada con la cara: después de la clave, la app confirma que es usted
         con la cámara (3 giros de cabeza en un orden al azar, que revisa Amazon).</p>
       <p>Para usarla, registre <b>su propia cara</b> una sola vez. Antes se le pide la autorización de datos biométricos
         (Ley 1581): es voluntario y la puede borrar en esa misma página.</p>
       <p class="rfi-nota">Toma menos de un minuto: buena luz y el celular a la altura de la cara. Si toca «Después», se lo
-        recordamos mañana; también está en ⚙️ Administración → 🛡️ Mi ingreso con la cara.</p>
+        recordamos mañana; también está en ${isAuditor() ? 'el menú: 🛡️ Mi ingreso con la cara' : '⚙️ Administración → 🛡️ Mi ingreso con la cara'}.</p>
     </div>
     <div class="modal-foot"><span class="spacer"></span>
       <button type="button" class="btn" data-rfi="despues">Después</button>
@@ -44612,7 +44618,7 @@ function rfaInvitar(alCerrar) {
   return true;
 }
 async function openRostroCuenta() {
-  if (!efIsAdmin()) return;
+  if (!efIsAdmin() && !isAuditor()) return;   // monitores desde el 15/12 (sql/245)
   closeMenu();
   if (mapaFlotante) cerrarMapaFlotante();
   cerrarRecorridoBus();
@@ -44663,9 +44669,12 @@ function rfaOcupado(si, txt) {
 }
 function rfaPintar() {
   const v = rfaVista(), est = _rfa.est, acc = $('rfa-accion');
+  const mon = isAuditor();   // el monitor ve solo su fila (sql/245)
+  $('rfa-chip').textContent = mon ? 'MODO PRUEBA · monitores' : 'MODO PRUEBA · administración';
+  $('rfa-lista-tit').textContent = mon ? 'Su ingreso con la cara' : 'Cuentas con ingreso con la cara';
   v.querySelector('.ros-cam').hidden = !(est && est.habilitada);
   if (!est || !est.habilitada) {
-    acc.innerHTML = `<div class="ros-vacio">${est ? 'Esta cuenta no tiene habilitado el ingreso con la cara. Por ahora es solo para las cuentas de administración escogidas para la prueba.'
+    acc.innerHTML = `<div class="ros-vacio">${est ? 'Esta cuenta no tiene habilitado el ingreso con la cara. Por ahora es solo para los monitores y las cuentas de administración escogidas para la prueba.'
       : 'Todavía no está instalado el ingreso con la cara.'}</div>`;
   } else if (!est.registrada) {
     const acepto = !!($('rfa-acepto') && $('rfa-acepto').checked);
@@ -44690,7 +44699,7 @@ function rfaPintar() {
   $('rfa-lista').innerHTML = !L.length ? '<div class="ros-vacio">Sin cuentas habilitadas.</div>'
     : `<table class="ros-int"><thead><tr><th>Persona</th><th>Cara</th><th>Último ingreso</th>
       <th title="Con la cara · no coincidió · sin la cara">Últimos 7 días</th><th></th></tr></thead><tbody>${L.map((x) => `<tr>
-      <td>${esc(x.nombre)}${x.soy_yo ? ' <span class="muted">(usted)</span>' : ''}</td>
+      <td>${esc(x.nombre)}${x.soy_yo ? ' <span class="muted">(usted)</span>' : ''}${!mon && x.rol === 'auditor' ? ' <span class="muted">· monitor</span>' : ''}</td>
       <td>${x.registrada ? `✅ desde ${esc(rosFecha(x.registrada_en))}` : '— sin registrar'}</td>
       <td>${esc(rosFecha(x.ultimo_ok))}</td>
       <td title="Con la cara · no coincidió · sin la cara">✅ ${x.ok_7d || 0} · ❌ ${x.fallidas_7d || 0} · ⏭️ ${x.omitidas_7d || 0}</td>
