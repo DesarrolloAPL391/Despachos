@@ -41136,7 +41136,8 @@ function corrPuede(tipo) { return corrVeTodo() || (isCoordinador() && tipo === '
 // Las pantallas de todos los tipos: administración y GH y Comunicaciones (sql/244). Lo que ve cada uno lo decide la base.
 function corrVeTodo() { return isAdmin() || isGhComunicaciones(); }
 // Lo mismo que deja la base (sql/239): radica entradas y salidas quien tiene la marca; aprueba la Gerencia
-const corrRadica = (yo) => !!(yo && yo.radica_correspondencia);
+// sql/252: el rol Gestión Humana y Comunicaciones radica entradas y salidas por su ROL, sin depender de la marca
+const corrRadica = (yo) => !!(yo && (yo.radica_correspondencia || isGhComunicaciones()));
 const corrAprueba = (yo) => !!(yo && yo.es_aprobador_comunicados);
 const corrPuedoDecidir = (r, yo) => !!(r && r.tipo === 'comunicado' && corrAprueba(yo));
 function corrSinPerfil() {
@@ -41149,6 +41150,7 @@ function corrSinPerfil() {
 function corrQuienSoy(yo) {
   return [yo.nombre_completo || 'Tu usuario', yo.rol === 'admin' ? 'administrador de la correspondencia' : 'usuario de la correspondencia',
     yo.area ? 'área ' + yo.area.nombre : 'sin área', corrRadica(yo) ? '📮 radica entradas y salidas' : '',
+    isGhComunicaciones() ? '📣 maneja los comunicados de todas las áreas' : '',
     corrAprueba(yo) ? '🖊️ aprueba comunicados (Gerencia)' : ''].filter(Boolean).join(' · ');
 }
 // Sin la marca, entradas y salidas no se pueden radicar (la base no deja)
@@ -41281,7 +41283,7 @@ async function corrVerInicio() {
   const n = (fn) => filas.filter(fn).length;
   const k1 = pstEl('div', 'pst-kpis');
   k1.append(
-    corrTile('📊 Total', filas.length, yo.rol === 'admin' ? 'todos los radicados'
+    corrTile('📊 Total', filas.length, yo.rol === 'admin' || isGhComunicaciones() ? 'todos los radicados'
       : corrRadica(yo) ? 'entradas, salidas y los comunicados de tu área' : 'los de tu área y los que creaste', () => corrVerLista('')),
     corrTile('📥 Entradas', n((r) => r.tipo === 'entrada'), '', () => corrVerLista('entrada')),
     corrTile('📤 Salidas', n((r) => r.tipo === 'salida'), '', () => corrVerLista('salida')),
@@ -41665,7 +41667,7 @@ async function corrVerDetalle(id, volver = null) {
   $('pst-sub').textContent = `${conf.uno} · radicado el ${fmtFechaHora(rad.fecha_radicado)}`;
   // Lo mismo que deja la base (puede_gestionar_radicado, sql/239)
   const puede = yo.rol === 'admin' || (!esCom && corrRadica(yo))
-    || (esCom && (rad.area_actual_id === yo.area_id || rad.creado_por === yo.id || corrAprueba(yo)));
+    || (esCom && (rad.area_actual_id === yo.area_id || rad.creado_por === yo.id || corrAprueba(yo) || isGhComunicaciones()));
   const recargar = () => { if (corrVivo(tok)) corrVerDetalle(id); };
   const dato = (k, val, ancho = false) => `<div${ancho ? ' class="corr-d-ancho"' : ''}><dt>${k}</dt><dd>${val}</dd></div>`;
   const conCorreo = (nom, correo) => esc(nom || '—') + (correo ? ` <small>&lt;${esc(correo)}&gt;</small>` : '');
