@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#ED1C24" />
+  <title>Registro de proveedores · Autobuses El Poblado</title>
+  <link rel="icon" href="icons/icon-192.png" />
+  <!--
+    LINK PÚBLICO (sql/247, 17/12/2026): el lavadero, taller, llantería… se registra para atender los buses de APL.
+    Queda como SOLICITUD; Administración lo revisa en el ERP (🏪 Proveedores), lo aprueba y le crea el usuario.
+    No lee nada de la base: pide un código de un solo uso para subir la foto de la fachada (prov_registro_ticket),
+    la sube al depósito privado y envía el formulario (proveedor_solicitar). La ubicación se toma con el GPS del
+    celular estando en el establecimiento.
+  -->
+  <style>
+    :root { --rojo: #ED1C24; --txt: #1c1c1c; --muted: #6b6b6b; --borde: #e6dada; --fondo: #f6f5f5; --ok: #16a34a; --okbg: #e9f8ee; --mal: #dc2626; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background: var(--fondo); color: var(--txt); font-size: 16px; }
+    header { background: linear-gradient(135deg, #ED1C24 0%, #D5141B 55%, #B70E14 100%); color: #fff; padding: 18px 16px 50px; text-align: center; }
+    header img { width: 54px; height: 54px; border-radius: 14px; background: #fff; padding: 6px; }
+    header h1 { font-size: 19px; margin: 8px 0 3px; }
+    header p { margin: 0; opacity: .92; font-size: 14px; }
+    main { max-width: 640px; margin: -36px auto 40px; padding: 0 14px; }
+    .card { background: #fff; border-radius: 16px; box-shadow: 0 10px 30px rgba(237,28,36,.10); padding: 18px; margin-bottom: 14px; }
+    h2 { font-size: 17px; margin: 0 0 4px; }
+    .sub { color: var(--muted); font-size: 14px; margin: 0 0 6px; line-height: 1.4; }
+    label.l { display: block; font-weight: 600; font-size: 14px; margin: 14px 0 6px; }
+    .req { color: var(--mal); font-weight: 400; }
+    .opc { color: var(--muted); font-weight: 400; }
+    input[type=text], input[type=tel], input[type=email] { width: 100%; padding: 13px; border: 1px solid var(--borde); border-radius: 12px;
+      font-size: 17px; font-family: inherit; background: #fff; color: var(--txt); }
+    input:focus { outline: 2px solid var(--rojo); outline-offset: 1px; }
+    .btn { display: block; width: 100%; padding: 15px; border: 0; border-radius: 14px; font-size: 17px; font-weight: 800; cursor: pointer;
+           background: var(--rojo); color: #fff; margin-top: 14px; text-align: center; }
+    .btn:disabled { opacity: .5; }
+    .btn-sec { background: #fff; color: var(--txt); border: 1px solid var(--borde); font-weight: 600; }
+    .err { color: var(--mal); font-size: 14.5px; margin-top: 10px; min-height: 18px; font-weight: 600; line-height: 1.35; }
+    .hint { color: var(--muted); font-size: 13px; margin-top: 6px; line-height: 1.4; }
+    .gps { font-size: 14px; font-weight: 700; color: var(--muted); background: #f7f7f7; border-radius: 10px; padding: 10px 12px; margin-top: 10px; line-height: 1.4; }
+    .gps.ok { color: #15803d; background: var(--okbg); }
+    .gps.mal { color: #b91c1c; background: #fdecec; }
+    .gps a { color: inherit; }
+    .fotos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .fotos label { margin-top: 0; }
+    .fotos input { display: none; }
+    .foto-prev { width: 100%; border-radius: 12px; margin-top: 10px; border: 1px solid var(--borde); }
+    .habeas { font-size: 13px; color: #3f3f3c; line-height: 1.5; background: #fafafa; border: 1px solid #eee; border-radius: 12px; padding: 12px; }
+    .chk { display: flex; gap: 10px; align-items: flex-start; font-size: 14.5px; margin-top: 12px; cursor: pointer; line-height: 1.4; }
+    .chk input { width: 20px; height: 20px; flex: 0 0 auto; margin: 1px 0 0; accent-color: var(--rojo); }
+    .trampa { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+    .listo { text-align: center; padding: 26px 18px; }
+    .listo .ic { font-size: 54px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="icons/logo.png" alt="Autobuses El Poblado" />
+    <h1>Registro de proveedores</h1>
+    <p>Lavaderos, talleres y servicios para los buses de Autobuses El Poblado</p>
+  </header>
+  <main>
+    <div id="form">
+      <div class="card">
+        <h2>🏪 Datos del establecimiento</h2>
+        <p class="sub">Llene este registro <b>estando en el establecimiento</b>: se toma la ubicación del celular y la foto de la fachada.
+          APL lo revisa y le entrega el usuario y la clave para registrar los buses que atienda.</p>
+        <label class="l" for="f-nombre">Nombre o razón social <span class="req">*</span></label>
+        <input type="text" id="f-nombre" maxlength="120" autocomplete="organization" />
+        <label class="l" for="f-nit">NIT <span class="opc">(opcional)</span></label>
+        <input type="tel" id="f-nit" maxlength="20" inputmode="numeric" />
+        <label class="l" for="f-dir">Dirección <span class="req">*</span></label>
+        <input type="text" id="f-dir" maxlength="200" autocomplete="street-address" />
+        <label class="l" for="f-tel">Teléfono <span class="req">*</span></label>
+        <input type="tel" id="f-tel" maxlength="15" inputmode="tel" autocomplete="tel" />
+        <label class="l" for="f-contacto">Persona de contacto <span class="opc">(opcional)</span></label>
+        <input type="text" id="f-contacto" maxlength="100" autocomplete="name" />
+        <label class="l" for="f-correo">Correo <span class="opc">(opcional)</span></label>
+        <input type="email" id="f-correo" maxlength="120" autocomplete="email" />
+        <div class="trampa" aria-hidden="true"><label>Página web <input type="text" id="f-web" tabindex="-1" autocomplete="off" /></label></div>
+      </div>
+
+      <div class="card">
+        <h2>📍 Ubicación <span class="req">*</span></h2>
+        <p class="sub">Párese en la entrada del establecimiento y toque el botón. Si el celular lo pide, permita la ubicación.</p>
+        <button type="button" class="btn btn-sec" id="b-gps">📍 Estoy en el establecimiento: tomar la ubicación</button>
+        <div class="gps" id="gps" hidden></div>
+      </div>
+
+      <div class="card">
+        <h2>📷 Foto de la fachada <span class="req">*</span></h2>
+        <p class="sub">Que se vea el aviso o la entrada.</p>
+        <div class="fotos">
+          <label class="btn btn-sec" style="margin-top:6px">📷 Tomar la foto<input type="file" id="f-cam" accept="image/*" capture="environment" /></label>
+          <label class="btn btn-sec" style="margin-top:6px">🖼️ De la galería<input type="file" id="f-gal" accept="image/*" /></label>
+        </div>
+        <img id="f-prev" class="foto-prev" alt="Foto de la fachada" hidden />
+      </div>
+
+      <div class="card">
+        <h2>🔒 Autorización de tratamiento de datos</h2>
+        <div class="habeas">En cumplimiento de la Ley 1581 de 2012 y el Decreto 1377 de 2013, autorizo de manera previa, expresa e informada a
+          <b>Autobuses El Poblado Laureles S.A.</b> para recolectar, almacenar y usar los datos de este registro (nombre, NIT, dirección,
+          teléfono, contacto, correo, ubicación y foto de la fachada) y los que se generen al registrar los buses que atienda (fecha, hora,
+          ubicación del celular, servicio y foto de la factura), con la finalidad de identificar el establecimiento, darle acceso a la
+          aplicación de proveedores y llevar la trazabilidad de los servicios prestados a los vehículos afiliados. Sé que puedo conocer,
+          actualizar, rectificar y solicitar la supresión de mis datos comunicándome con la empresa.</div>
+        <label class="chk"><input type="checkbox" id="f-autoriza" /><span>Acepto la autorización de tratamiento de datos.</span></label>
+        <div class="err" id="err" role="alert"></div>
+        <button type="button" class="btn" id="b-enviar">Enviar el registro</button>
+      </div>
+    </div>
+
+    <div class="card listo" id="listo" hidden>
+      <div class="ic">✅</div>
+      <h2>Registro recibido</h2>
+      <p class="sub" id="listo-txt"></p>
+      <a class="btn btn-sec" href="proveedores.html">Ir a la app de proveedores</a>
+    </div>
+  </main>
+
+  <script type="module">
+    import { SUPABASE_URL, SUPABASE_ANON_KEY } from './js/config.js';
+    const $ = (id) => document.getElementById(id);
+    const H = { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + SUPABASE_ANON_KEY };
+    const SIN_RED = 'No se pudo conectar. Revise la señal e intente otra vez.';
+    let GPS = null, FOTO = null, TICKET = null, SUBIDA = false;
+
+    async function rpc(fn, args) {
+      let r;
+      try { r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify(args || {}) }); }
+      catch (e) { throw new Error(SIN_RED); }
+      if (!r.ok) throw new Error(SIN_RED);
+      return (await r.json()) || {};
+    }
+
+    // ---------- Ubicación ----------
+    function pintarGps(clase, html) { const g = $('gps'); g.hidden = false; g.className = 'gps' + (clase ? ' ' + clase : ''); g.innerHTML = html; }
+    $('b-gps').addEventListener('click', () => {
+      if (!navigator.geolocation) return pintarGps('mal', 'Este celular no da la ubicación. Intente desde otro.');
+      pintarGps('', '📍 Buscando la ubicación…');
+      navigator.geolocation.getCurrentPosition((p) => {
+        GPS = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), precision: Math.round(p.coords.accuracy || 0) };
+        const mapa = `https://www.google.com/maps?q=${GPS.lat},${GPS.lng}`;
+        pintarGps('ok', `✅ Ubicación tomada (±${GPS.precision} m) · <a href="${mapa}" target="_blank" rel="noopener">ver en el mapa</a>`
+          + (GPS.precision > 100 ? '<br>La precisión es baja: si puede, salga a la calle y tómela otra vez.' : ''));
+        $('b-gps').textContent = '📍 Tomar la ubicación otra vez';
+      }, (e) => {
+        GPS = null;
+        pintarGps('mal', e && e.code === 1
+          ? 'Sin permiso de ubicación. Actívela (toque el candado junto a la dirección, o Ajustes → Ubicación) y vuelva a tocar el botón.'
+          : 'No se pudo tomar la ubicación. Revise que el GPS esté encendido y vuelva a tocar el botón.');
+      }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    });
+
+    // ---------- Foto (se reduce a 1600 px y se guarda en JPG antes de subir) ----------
+    async function reducir(file) {
+      const url = URL.createObjectURL(file);
+      try {
+        const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+        const f = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.naturalWidth * f); c.height = Math.round(img.naturalHeight * f);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        let b = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.78));
+        if (b && b.size > 1900000) b = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.55));
+        return b;
+      } finally { URL.revokeObjectURL(url); }
+    }
+    async function elegirFoto(e) {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      if (!/^image\//.test(file.type)) return ($('err').textContent = 'Escoja una foto.');
+      try {
+        const b = await reducir(file);
+        if (!b) throw new Error();
+        if (FOTO && FOTO.url) URL.revokeObjectURL(FOTO.url);
+        FOTO = { blob: b, url: URL.createObjectURL(b) };
+        TICKET = null; SUBIDA = false;
+        $('f-prev').src = FOTO.url; $('f-prev').hidden = false; $('err').textContent = '';
+      } catch (ex) { $('err').textContent = 'No se pudo leer esa foto. Tómela otra vez.'; }
+    }
+    $('f-autoriza').addEventListener('change', () => { if ($('f-autoriza').checked && /autorización/.test($('err').textContent)) $('err').textContent = ''; });
+    $('f-cam').addEventListener('change', elegirFoto);
+    $('f-gal').addEventListener('change', elegirFoto);
+
+    // ---------- Enviar ----------
+    $('b-enviar').addEventListener('click', async () => {
+      const v = (id) => $(id).value.trim();
+      const e = (m) => { $('err').textContent = m; };
+      if (v('f-nombre').length < 3) return e('Escriba el nombre o la razón social.');
+      if (v('f-dir').length < 5) return e('Escriba la dirección.');
+      const tel = v('f-tel').replace(/\D/g, '');
+      if (tel.length < 7 || tel.length > 10) return e('El teléfono debe tener entre 7 y 10 números.');
+      if (v('f-correo') && !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(v('f-correo'))) return e('El correo no es válido.');
+      if (!GPS) return e('Falta la ubicación: toque «Estoy en el establecimiento».');
+      if (!FOTO) return e('Falta la foto de la fachada.');
+      if (!$('f-autoriza').checked) return e('Falta aceptar la autorización de tratamiento de datos.');
+      e('');
+      const b = $('b-enviar'); b.disabled = true;
+      try {
+        if (!TICKET) {
+          b.textContent = 'Preparando la foto…';
+          const t = await rpc('prov_registro_ticket', {});
+          if (!t.ok) return e(t.error);
+          TICKET = t;
+        }
+        if (!SUBIDA) {
+          b.textContent = 'Subiendo la foto…';
+          let r;
+          try {
+            r = await fetch(`${SUPABASE_URL}/storage/v1/object/proveedores/${TICKET.path}`, {
+              method: 'POST', headers: { ...H, 'Content-Type': 'image/jpeg', 'x-upsert': 'false' }, body: FOTO.blob });
+          } catch (ex) { throw new Error(SIN_RED); }
+          if (!r.ok) {
+            const txt = await r.text().catch(() => '');
+            if (!(r.status === 409 || /already exists|Duplicate/i.test(txt))) { TICKET = null; return e('No se pudo subir la foto. Intente otra vez.'); }
+          }
+          SUBIDA = true;
+        }
+        b.textContent = 'Enviando…';
+        const d = await rpc('proveedor_solicitar', { p: {
+          nombre: v('f-nombre'), nit: v('f-nit'), direccion: v('f-dir'), telefono: tel, contacto: v('f-contacto'), correo: v('f-correo'),
+          lat: GPS.lat, lng: GPS.lng, precision: GPS.precision, autoriza: true, web: $('f-web').value }, p_ticket: TICKET.ticket });
+        if (!d.ok) { if (/foto/i.test(d.error || '')) { TICKET = null; SUBIDA = false; } return e(d.error); }
+        $('listo-txt').innerHTML = `Su solicitud quedó con el número <b>${String(d.radicado).replace(/\D/g, '')}</b>. APL la revisa y le entrega por teléfono el usuario y la clave para entrar a la app de proveedores.`;
+        $('form').hidden = true; $('listo').hidden = false; window.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch (ex) { e(ex.message || SIN_RED); }
+      finally { b.disabled = false; b.textContent = 'Enviar el registro'; }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#ED1C24" />
+  <link rel="manifest" href="proveedores.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Proveedores APL" />
+  <title>Proveedores · Autobuses El Poblado</title>
+  <link rel="icon" href="icons/icon-192.png" />
+  <!--
+    APP DEL PROVEEDOR DE SERVICIOS AUTOMOTRICES (sql/247, 17/12/2026): lavaderos, talleres, llanterías… a los que van los
+    buses afiliados. El proveedor NO tiene cuenta del ERP: entra con el usuario y la clave que le da APL, y la base le
+    entrega un código de sesión (30 días, se renueva con el uso) que viaja en cada llamada. Todo pasa por las funciones
+    prov_* de la base, que validan ese código por dentro; no lee ninguna tabla.
+    Ingreso: escanear el QR del bus → confirmar el conductor → la base pone fecha, hora y el GPS del celular. Sin servicio.
+    Salida: escanear OTRA VEZ el QR del mismo bus → servicio(s) → foto de la factura TOMADA EN EL MOMENTO (cámara de la
+    página, sin galería) → GPS. La duración la calcula la base. Si el QR no se deja leer, se digita el número con un motivo.
+  -->
+  <style>
+    :root { --rojo: #ED1C24; --txt: #1c1c1c; --muted: #6b6b6b; --borde: #e6dada; --fondo: #f6f5f5;
+            --ok: #16a34a; --okbg: #e9f8ee; --mal: #dc2626; --azul: #1d4ed8; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background: var(--fondo);
+           color: var(--txt); font-size: 16px; overflow-x: hidden; }
+    header { background: linear-gradient(135deg, #ED1C24 0%, #D5141B 55%, #B70E14 100%); color: #fff;
+             padding: 18px 16px 50px; text-align: center; }
+    header img { width: 54px; height: 54px; border-radius: 14px; background: #fff; padding: 6px; }
+    header h1 { font-size: 19px; margin: 8px 0 3px; }
+    header p { margin: 0; opacity: .92; font-size: 14px; }
+    main { max-width: 640px; margin: -36px auto 40px; padding: 0 14px; }
+    .card { background: #fff; border-radius: 16px; box-shadow: 0 10px 30px rgba(237,28,36,.10); padding: 18px; margin-bottom: 14px; }
+    h2 { font-size: 17px; margin: 0 0 4px; }
+    h3 { font-size: 15px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+    h3 .n { background: #fde8e9; color: #b70e14; border-radius: 99px; padding: 1px 9px; font-size: 13px; }
+    .sub { color: var(--muted); font-size: 14px; margin: 0 0 14px; line-height: 1.4; }
+    label.l { display: block; font-weight: 600; font-size: 14px; margin: 12px 0 6px; }
+    input[type=text], input[type=password], input[type=tel], input[type=date], select, textarea {
+      width: 100%; padding: 13px; border: 1px solid var(--borde); border-radius: 12px; font-size: 17px;
+      font-family: inherit; background: #fff; color: var(--txt); }
+    input:focus, select:focus { outline: 2px solid var(--rojo); outline-offset: 1px; }
+    .btn { width: 100%; padding: 15px; border: 0; border-radius: 14px; font-size: 17px; font-weight: 800; cursor: pointer;
+           background: var(--rojo); color: #fff; margin-top: 14px; }
+    .btn:disabled { opacity: .5; }
+    .btn-sec { background: #fff; color: var(--txt); border: 1px solid var(--borde); font-weight: 600; }
+    .btn-azul { background: var(--azul); font-size: 18px; padding: 18px; }
+    .btn-mini { width: auto; padding: 10px 14px; font-size: 14px; margin: 0; border-radius: 10px; }
+    .fila-btn { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .fila-btn .btn { margin-top: 10px; }
+    .err { color: var(--mal); font-size: 14.5px; margin-top: 10px; min-height: 18px; font-weight: 600; line-height: 1.35; }
+    .hint { color: var(--muted); font-size: 13px; margin-top: 8px; line-height: 1.4; }
+    .o-sep { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; font-weight: 700; margin: 14px 0 6px; }
+    .o-sep::before, .o-sep::after { content: ''; flex: 1; height: 1px; background: var(--borde); }
+    .num-fila { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+    .num-fila .btn { margin: 0; width: auto; padding: 0 18px; }
+    .gps { display: flex; gap: 8px; align-items: center; font-size: 13.5px; font-weight: 700; color: var(--muted);
+           background: #f7f7f7; border-radius: 10px; padding: 9px 12px; margin-top: 12px; line-height: 1.35; }
+    .gps.ok { color: #15803d; background: var(--okbg); }
+    .gps.mal { color: #b91c1c; background: #fdecec; }
+    /* bus */
+    .bus { display: flex; gap: 14px; align-items: center; background: #f3f6fb; border: 1px solid #dde6f3; border-radius: 14px; padding: 12px 14px; }
+    .bus .ic { font-size: 34px; }
+    .bus b { font-size: 26px; display: block; line-height: 1.1; }
+    .bus span { color: #334155; font-size: 14px; }
+    .aviso { border-radius: 12px; padding: 11px 13px; font-size: 14px; line-height: 1.42; margin-top: 12px; }
+    .aviso.am { background: #fffbeb; border: 1px solid #fcd34d; color: #78350f; }
+    .aviso.az { background: #eff6ff; border: 1px solid #c8ddfd; color: #1e3a8a; }
+    /* opciones (conductor) */
+    .opc { display: flex; gap: 10px; align-items: flex-start; border: 2px solid var(--borde); border-radius: 12px; padding: 12px;
+           margin-top: 8px; cursor: pointer; font-size: 15px; line-height: 1.35; }
+    .opc input { width: 20px; height: 20px; margin: 1px 0 0; flex: 0 0 auto; accent-color: var(--rojo); }
+    .opc.on { border-color: var(--rojo); background: #fff7f7; }
+    .opc small { display: block; color: var(--muted); font-size: 13px; }
+    /* servicios */
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip { position: relative; }
+    .chip input { position: absolute; opacity: 0; inset: 0; }
+    .chip span { display: inline-block; border: 2px solid var(--borde); border-radius: 99px; padding: 9px 14px; font-size: 15px;
+                 font-weight: 600; background: #fff; cursor: pointer; }
+    .chip input:checked + span { background: var(--rojo); border-color: var(--rojo); color: #fff; }
+    .chip input:focus-visible + span { outline: 2px solid var(--azul); outline-offset: 2px; }
+    .foto-prev { width: 100%; border-radius: 12px; margin-top: 10px; display: block; border: 1px solid var(--borde); }
+    /* listas */
+    .lista { border: 1px solid var(--borde); border-radius: 12px; overflow: hidden; }
+    .item { display: flex; gap: 10px; align-items: center; padding: 12px 13px; border-top: 1px solid #f1eaea; }
+    .item:first-child { border-top: 0; }
+    .item .t { flex: 1; min-width: 0; }
+    .item b { font-size: 16px; }
+    .item small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; line-height: 1.35; }
+    .vacio { color: var(--muted); font-size: 14px; padding: 6px 2px; }
+    .estado { font-size: 12px; font-weight: 800; border-radius: 99px; padding: 2px 9px; white-space: nowrap; }
+    .estado.CERRADA { background: var(--okbg); color: #15803d; }
+    .estado.SIN_SALIDA { background: #fff4e5; color: #9a3412; }
+    .estado.ANULADA { background: #f1f1f1; color: #6b6b6b; }
+    .estado.ABIERTA { background: #eff6ff; color: var(--azul); }
+    .listo { text-align: center; padding: 26px 18px; }
+    .listo .ic { font-size: 54px; }
+    .listo h2 { font-size: 21px; margin: 8px 0 6px; }
+    .menu-pie { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 4px; }
+    .menu-pie button { background: none; border: 0; color: #52514e; font-size: 14px; font-weight: 600; padding: 8px 10px; cursor: pointer; text-decoration: underline; }
+    .rango { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    @keyframes entra { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+    .anim { animation: entra .25s ease both; }
+    @media (prefers-reduced-motion: reduce) { .anim { animation: none; } }
+    /* cámara (QR del bus, carnet y factura) */
+    .cam { position: fixed; inset: 0; background: #000; z-index: 60; display: none; flex-direction: column; }
+    .cam.on { display: flex; }
+    .cam video { flex: 1; width: 100%; min-height: 0; object-fit: cover; }
+    .cam-marco { position: absolute; top: 42%; left: 50%; width: 65vw; height: 65vw; max-width: 290px; max-height: 290px;
+                 transform: translate(-50%, -50%); border: 3px solid rgba(255,255,255,.9); border-radius: 20px;
+                 box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); pointer-events: none; }
+    .cam-marco.doc { width: 80vw; height: 108vw; max-width: 420px; max-height: 560px; border-radius: 10px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.3); }
+    .cam-pie { position: relative; z-index: 1; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); background: #000; }
+    .cam-pie p { color: #fff; text-align: center; margin: 0 0 10px; font-size: 15px; line-height: 1.35; }
+    .cam-pie .btn { margin-top: 8px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="icons/logo.png" alt="Autobuses El Poblado" />
+    <h1 id="hd-tit">Proveedores de servicios</h1>
+    <p id="hd-sub">Autobuses El Poblado</p>
+  </header>
+
+  <main>
+    <!-- Entrar -->
+    <section id="p-login" class="card" hidden>
+      <h2>Ingresar</h2>
+      <p class="sub">Con el usuario y la clave que le entregó APL.</p>
+      <label class="l" for="l-usr">Usuario</label>
+      <input type="text" id="l-usr" autocomplete="username" autocapitalize="none" spellcheck="false" />
+      <label class="l" for="l-clave">Clave</label>
+      <input type="password" id="l-clave" autocomplete="current-password" />
+      <div class="err" id="l-err" role="alert"></div>
+      <button class="btn" id="l-btn">Entrar</button>
+      <p class="hint">¿Su establecimiento todavía no está registrado? <a href="proveedor-registro.html">Regístrelo aquí</a>.
+        ¿Olvidó la clave? Pídale a APL una nueva.</p>
+    </section>
+
+    <!-- Cambiar la clave -->
+    <section id="p-clave" class="card" hidden>
+      <h2>Cambie la clave</h2>
+      <p class="sub" id="c-sub">La clave que le dio APL es temporal. Escriba una nueva que solo usted conozca.</p>
+      <label class="l" for="c-actual">Clave actual</label>
+      <input type="password" id="c-actual" autocomplete="current-password" />
+      <label class="l" for="c-nueva">Clave nueva <span class="hint">(mínimo 8, con letras y números)</span></label>
+      <input type="password" id="c-nueva" autocomplete="new-password" />
+      <label class="l" for="c-otra">Repita la clave nueva</label>
+      <input type="password" id="c-otra" autocomplete="new-password" />
+      <div class="err" id="c-err" role="alert"></div>
+      <button class="btn" id="c-btn">Guardar la clave</button>
+      <button class="btn btn-sec" id="c-volver" hidden>Volver</button>
+    </section>
+
+    <!-- Inicio -->
+    <section id="p-inicio" hidden>
+      <div class="card">
+        <button class="btn btn-azul" id="i-qr" style="margin-top:0">📷 Escanear el QR del bus</button>
+        <p class="hint" style="text-align:center">Si el bus está adentro, registra la <b>salida</b>; si no, el <b>ingreso</b>.</p>
+        <div class="o-sep">o escriba el número del bus</div>
+        <div class="num-fila">
+          <input type="tel" id="i-num" inputmode="numeric" placeholder="Número del bus" aria-label="Número del bus" maxlength="8" />
+          <button class="btn" id="i-buscar">Buscar</button>
+        </div>
+        <div class="err" id="i-err" role="alert"></div>
+        <div class="gps gps-est" aria-live="polite">📍 Buscando la ubicación…</div>
+      </div>
+      <div class="card">
+        <h3>🔧 Buses en el establecimiento <span class="n" id="i-n-abiertas">0</span></h3>
+        <div id="i-abiertas"></div>
+      </div>
+      <div class="card">
+        <h3>📋 Hoy <span class="n" id="i-n-hoy">0</span></h3>
+        <div id="i-hoy"></div>
+      </div>
+      <div class="menu-pie">
+        <button id="i-hist">📅 Historial</button>
+        <button id="i-clave">🔑 Cambiar la clave</button>
+        <button id="i-salir">↩ Salir</button>
+      </div>
+    </section>
+
+    <!-- Ingreso -->
+    <section id="p-ingreso" class="card" hidden>
+      <h2>Registrar el ingreso</h2>
+      <div class="bus" id="g-bus"></div>
+      <div id="g-avisos"></div>
+      <div id="g-motivo-w" hidden>
+        <label class="l" for="g-motivo">¿Por qué no se escaneó el QR?</label>
+        <select id="g-motivo"></select>
+      </div>
+      <label class="l">¿Quién trae el bus?</label>
+      <div id="g-cond" role="radiogroup" aria-label="Conductor"></div>
+      <div id="g-nombre-w" hidden>
+        <label class="l" for="g-nombre">Nombre del conductor</label>
+        <input type="text" id="g-nombre" autocomplete="off" maxlength="80" />
+      </div>
+      <div class="gps gps-est" aria-live="polite">📍 Buscando la ubicación…</div>
+      <p class="hint">La fecha y la hora las pone el sistema al registrar. El servicio se escoge a la salida.</p>
+      <div class="err" id="g-err" role="alert"></div>
+      <button class="btn" id="g-btn">✅ Registrar el ingreso</button>
+      <button class="btn btn-sec" id="g-volver">Cancelar</button>
+    </section>
+
+    <!-- Salida -->
+    <section id="p-salida" class="card" hidden>
+      <h2>Registrar la salida</h2>
+      <div class="bus" id="s-bus"></div>
+      <div id="s-motivo-w" hidden>
+        <label class="l" for="s-motivo">¿Por qué no se escaneó el QR?</label>
+        <select id="s-motivo"></select>
+      </div>
+      <label class="l">¿Qué servicio se le hizo? <span class="hint">(puede marcar varios)</span></label>
+      <div class="chips" id="s-servicios"></div>
+      <div id="s-otro-w" hidden>
+        <label class="l" for="s-otro">¿Cuál otro servicio?</label>
+        <input type="text" id="s-otro" maxlength="120" autocomplete="off" />
+      </div>
+      <label class="l">Foto de la factura <span style="color:var(--mal)">(obligatoria)</span></label>
+      <button class="btn btn-sec" id="s-foto" style="margin-top:0">📸 Tomar la foto de la factura</button>
+      <img id="s-prev" class="foto-prev" alt="Foto de la factura" hidden />
+      <button class="btn btn-sec" id="s-refoto" hidden>📸 Tomar otra foto</button>
+      <label class="l" for="s-num">Número de la factura <span class="hint">(opcional)</span></label>
+      <input type="text" id="s-num" maxlength="40" autocomplete="off" />
+      <div class="gps gps-est" aria-live="polite">📍 Buscando la ubicación…</div>
+      <div class="err" id="s-err" role="alert"></div>
+      <button class="btn" id="s-btn">🏁 Registrar la salida</button>
+      <button class="btn btn-sec" id="s-volver">Cancelar</button>
+    </section>
+
+    <!-- Listo -->
+    <section id="p-listo" class="card listo" hidden>
+      <div class="ic" id="k-ic">✅</div>
+      <h2 id="k-tit">Listo</h2>
+      <p class="sub" id="k-txt"></p>
+      <button class="btn" id="k-btn">Volver al inicio</button>
+    </section>
+
+    <!-- Historial -->
+    <section id="p-hist" class="card" hidden>
+      <h2>Historial</h2>
+      <p class="sub">Los buses que han pasado por su establecimiento (máximo dos meses por consulta).</p>
+      <div class="rango">
+        <div><label class="l" for="h-desde">Desde</label><input type="date" id="h-desde" /></div>
+        <div><label class="l" for="h-hasta">Hasta</label><input type="date" id="h-hasta" /></div>
+      </div>
+      <button class="btn btn-sec" id="h-ver">Consultar</button>
+      <div class="err" id="h-err" role="alert"></div>
+      <p class="hint" id="h-res"></p>
+      <div id="h-lista"></div>
+      <button class="btn btn-sec" id="h-volver">Volver</button>
+    </section>
+  </main>
+
+  <!-- Cámara: el QR del bus, el carnet del conductor y la foto de la factura. La factura se fotografía AQUÍ (no hay
+       selector de archivos): así no se puede subir una imagen vieja de la galería. -->
+  <div class="cam" id="cam">
+    <video id="cam-video" playsinline muted></video>
+    <div class="cam-marco" id="cam-marco"></div>
+    <div class="cam-pie">
+      <p id="cam-msg">Apunte la cámara al QR…</p>
+      <button class="btn" id="cam-tomar" hidden>📸 Tomar la foto</button>
+      <button class="btn btn-sec" id="cam-manual" hidden>⌨️ No se deja leer: escribir el número</button>
+      <button class="btn btn-sec" id="cam-cerrar">Cancelar</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import { SUPABASE_URL, SUPABASE_ANON_KEY } from './js/config.js';
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const err = (id, m) => { $(id).textContent = m || ''; };
+    const H = { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + SUPABASE_ANON_KEY };
+    const MANUAL = '__manual__';
+    const SIN_RED = 'No se pudo conectar. Revise la señal e intente otra vez.';
+
+    let TOK = null, INI = null, BUS = null, FACT = null, GPS = null, gpsErr = null, gpsWatch = null;
+
+    // ---------- La base ----------
+    async function rpc(fn, args) {
+      let r;
+      try {
+        r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify(args || {}) });
+      } catch (e) { throw new Error(SIN_RED); }
+      if (!r.ok) throw new Error(SIN_RED);
+      const d = await r.json();
+      if (d && d.sesion === false) { sinSesion(d.error); throw new Error('SESION'); }
+      return d || {};
+    }
+    // Sube la foto al depósito con el código de un solo uso que entregó la base.
+    async function subir(path, blob) {
+      let r;
+      try {
+        r = await fetch(`${SUPABASE_URL}/storage/v1/object/proveedores/${path}`, {
+          method: 'POST', headers: { ...H, 'Content-Type': 'image/jpeg', 'x-upsert': 'false' }, body: blob });
+      } catch (e) { throw new Error(SIN_RED); }
+      if (r.ok) return;
+      const t = await r.text().catch(() => '');
+      if (r.status === 409 || /already exists|Duplicate/i.test(t)) return;   // ya había subido (reintento)
+      throw new Error('No se pudo subir la foto. Intente otra vez.');
+    }
+    const fallo = (id, e) => { if (e && e.message === 'SESION') return; err(id, (e && e.message) || SIN_RED); };
+
+    // ---------- Pantallas ----------
+    const PANT = ['p-login', 'p-clave', 'p-inicio', 'p-ingreso', 'p-salida', 'p-listo', 'p-hist'];
+    let PANTALLA = '';
+    function ver(id) {
+      PANT.forEach((p) => { $(p).hidden = p !== id; });
+      $(id).classList.remove('anim'); void $(id).offsetWidth; $(id).classList.add('anim');
+      PANTALLA = id;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    const hora = (iso) => iso ? new Date(iso).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'America/Bogota' }) : '';
+    const dia = (iso) => iso ? new Date(iso).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', timeZone: 'America/Bogota' }) : '';
+    const dur = (m) => {
+      if (m == null) return '';
+      m = Math.max(0, Math.round(m));
+      if (m < 60) return m + ' min';
+      const h = Math.floor(m / 60), r = m % 60;
+      if (h < 48) return h + ' h' + (r ? ' ' + r + ' min' : '');
+      return Math.floor(h / 24) + ' días ' + (h % 24) + ' h';
+    };
+    const hoyCol = () => new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10);
+
+    // ---------- Entrar ----------
+    function sinSesion(msg) {
+      TOK = null;
+      try { localStorage.removeItem('prov_tok'); } catch (e) { /* modo privado */ }
+      pararGps();
+      $('hd-sub').textContent = 'Autobuses El Poblado';
+      ver('p-login');
+      err('l-err', msg || 'Su sesión terminó. Vuelva a ingresar.');
+    }
+    $('l-btn').addEventListener('click', async () => {
+      const u = $('l-usr').value.trim(), c = $('l-clave').value;
+      if (!u || !c) return err('l-err', 'Escriba el usuario y la clave.');
+      err('l-err', '');
+      const b = $('l-btn'); b.disabled = true; b.textContent = 'Entrando…';
+      try {
+        const d = await rpc('prov_login', { p_usuario: u, p_clave: c });
+        if (!d.ok) return err('l-err', d.error || 'No se pudo entrar.');
+        TOK = d.token;
+        try { localStorage.setItem('prov_tok', TOK); localStorage.setItem('prov_usr', u); } catch (e) { /* modo privado */ }
+        $('l-clave').value = '';
+        if (d.debe_cambiar) return pedirClave(c);
+        await inicio();
+      } catch (e) { fallo('l-err', e); }
+      finally { b.disabled = false; b.textContent = 'Entrar'; }
+    });
+    $('l-clave').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('l-btn').click(); });
+
+    function pedirClave(actual) {
+      $('c-actual').value = actual || '';
+      $('c-actual').closest('section').querySelector('label[for=c-actual]').hidden = !!actual;
+      $('c-actual').hidden = !!actual;
+      $('c-nueva').value = ''; $('c-otra').value = ''; err('c-err', '');
+      $('c-sub').textContent = actual ? 'La clave que le dio APL es temporal. Escriba una nueva que solo usted conozca.'
+        : 'Escriba la clave actual y la nueva.';
+      $('c-volver').hidden = !!actual;
+      ver('p-clave');
+    }
+    $('c-btn').addEventListener('click', async () => {
+      const a = $('c-actual').value, n = $('c-nueva').value, o = $('c-otra').value;
+      if (!a) return err('c-err', 'Escriba la clave actual.');
+      if (n.length < 8 || !/[A-Za-z]/.test(n) || !/[0-9]/.test(n)) return err('c-err', 'La clave nueva debe tener al menos 8 caracteres, con letras y números.');
+      if (n !== o) return err('c-err', 'Las dos claves nuevas no son iguales.');
+      const b = $('c-btn'); b.disabled = true;
+      try {
+        const d = await rpc('prov_cambiar_clave', { p_token: TOK, p_actual: a, p_nueva: n });
+        if (!d.ok) return err('c-err', d.error);
+        $('c-actual').value = ''; $('c-nueva').value = ''; $('c-otra').value = '';
+        await inicio();
+      } catch (e) { fallo('c-err', e); }
+      finally { b.disabled = false; }
+    });
+    $('c-volver').addEventListener('click', () => ver('p-inicio'));
+
+    // ---------- Inicio ----------
+    async function inicio(silencioso) {
+      const d = await rpc('prov_inicio', { p_token: TOK });
+      if (!d.ok) { if (!silencioso) sinSesion(d.error); return; }
+      if (d.debe_cambiar) return pedirClave('');
+      INI = d;
+      $('hd-sub').textContent = (d.proveedor && d.proveedor.nombre) || 'Autobuses El Poblado';
+      pintarInicio();
+      if (!silencioso) { ver('p-inicio'); err('i-err', ''); }
+      arrancarGps();
+    }
+    // Volver al inicio desde un botón: si no hay señal, se queda en el inicio con lo último que tenía y lo dice.
+    function irInicio() {
+      return inicio().catch((e) => {
+        if (e && e.message === 'SESION') return;
+        if (INI) { pintarInicio(); ver('p-inicio'); err('i-err', SIN_RED); } else { ver('p-login'); err('l-err', SIN_RED); }
+      });
+    }
+    function pintarInicio() {
+      const ab = INI.abiertas || [], hoy = INI.hoy || [];
+      $('i-n-abiertas').textContent = ab.length;
+      $('i-n-hoy').textContent = hoy.length;
+      const alerta = (INI.horas_alerta || 24) * 60;
+      $('i-abiertas').innerHTML = ab.length ? `<div class="lista">${ab.map((v) => `<div class="item"><div class="t">
+          <b>Bus ${esc(v.movil)}</b> <span class="hint">${esc(v.placa || '')}</span>
+          <small>Entró ${esc(dia(v.ingreso_en))} a las ${esc(hora(v.ingreso_en))} · lleva <b${v.min >= alerta ? ' style="color:var(--mal)"' : ''}>${esc(dur(v.min))}</b>${v.conductor ? ' · ' + esc(v.conductor) : ''}</small></div>
+          <button class="btn btn-mini" data-salida="${esc(v.movil)}">Salida</button></div>`).join('')}</div>`
+        : '<p class="vacio">No hay buses adentro.</p>';
+      $('i-hoy').innerHTML = hoy.length ? `<div class="lista">${hoy.map((v) => `<div class="item"><div class="t">
+          <b>Bus ${esc(v.movil)}</b> <span class="estado ${esc(v.estado)}">${esc(ESTADO[v.estado] || v.estado)}</span>
+          <small>${esc(hora(v.ingreso_en))}${v.salida_en ? ' → ' + esc(hora(v.salida_en)) + ' · ' + esc(dur(v.min)) : ''}${(v.servicios || []).length ? ' · ' + esc(v.servicios.join(', ')) : ''}</small></div></div>`).join('')}</div>`
+        : '<p class="vacio">Todavía no hay salidas hoy.</p>';
+    }
+    const ESTADO = { ABIERTA: 'Adentro', CERRADA: 'Salió', SIN_SALIDA: 'Sin salida', ANULADA: 'Anulada' };
+    setInterval(() => { if (PANTALLA === 'p-inicio' && TOK && !document.hidden) inicio(true).catch(() => {}); }, 60000);
+
+    $('i-qr').addEventListener('click', async () => {
+      err('i-err', '');
+      const t = await leerQr('Apunte la cámara al QR del bus…', true);
+      if (t == null) return;
+      if (t === MANUAL) { $('i-num').focus(); return err('i-err', 'Escriba el número del bus y toque Buscar.'); }
+      buscarBus({ qr: t });
+    });
+    $('i-buscar').addEventListener('click', () => {
+      const n = ($('i-num').value || '').replace(/\D/g, '');
+      if (!n) return err('i-err', 'Escriba el número del bus.');
+      buscarBus({ movil: n });
+    });
+    $('i-num').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('i-buscar').click(); });
+    // La salida desde la lista también pide escanear el QR de ESE bus
+    $('i-abiertas').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-salida]');
+      if (!b) return;
+      err('i-err', '');
+      const m = b.dataset.salida;
+      const t = await leerQr('Escanee el QR del bus ' + m + ' para registrar la salida', true);
+      if (t == null) return;
+      buscarBus(t === MANUAL ? { movil: m, esperado: m } : { qr: t, esperado: m });
+    });
+
+    async function buscarBus({ qr, movil, esperado }) {
+      const b = $('i-buscar'); b.disabled = true;
+      try {
+        const d = await rpc('prov_bus', { p_token: TOK, p_qr: qr || null, p_movil: movil || null });
+        if (!d.ok) return err('i-err', d.error);
+        if (esperado && d.movil !== esperado) return err('i-err', `Ese QR es del bus ${d.movil}, no del ${esperado}.`);
+        BUS = Object.assign({}, d, { modo: qr ? 'QR' : 'MANUAL', qr: qr || null });
+        $('i-num').value = '';
+        if (d.abierta_aqui) return abrirSalida();
+        if (esperado) { await inicio(true).catch(() => {}); return err('i-err', `El bus ${esperado} ya no está adentro.`); }
+        abrirIngreso();
+      } catch (e) { fallo('i-err', e); }
+      finally { b.disabled = false; }
+    }
+    const busHtml = (extra) => `<div class="ic">🚌</div><div><b>Bus ${esc(BUS.movil)}</b>
+      <span>${esc(BUS.placa || '')}${BUS.marca ? ' · ' + esc(BUS.marca) : ''}</span>${extra ? `<span style="display:block">${extra}</span>` : ''}</div>`;
+    const motivosHtml = () => '<option value="">— Escoja el motivo —</option>' + (INI.motivos || []).map((m) => `<option>${esc(m)}</option>`).join('');
+
+    // ---------- Ingreso ----------
+    let COND = '';
+    function abrirIngreso() {
+      $('g-bus').innerHTML = busHtml();
+      let av = '';
+      if (BUS.abierta_otro) av += `<div class="aviso am">⚠️ Este bus tiene un ingreso abierto en <b>otro establecimiento</b> desde el ${esc(dia(BUS.abierta_otro.desde))} a las ${esc(hora(BUS.abierta_otro.desde))}. Si registra el ingreso aquí, aquel queda cerrado como «sin salida» y APL lo revisa.</div>`;
+      if (BUS.recien_min != null) av += `<div class="aviso az">ℹ️ Este bus salió de aquí hace ${esc(dur(BUS.recien_min))}. ¿Es un ingreso nuevo? Si es así, regístrelo.</div>`;
+      $('g-avisos').innerHTML = av;
+      $('g-motivo-w').hidden = BUS.modo !== 'MANUAL';
+      $('g-motivo').innerHTML = motivosHtml();
+      const ops = [];
+      if (BUS.conductor_sugerido) ops.push(['SUGERIDO', `Es <b>${esc(BUS.conductor_sugerido)}</b><small>Según la programación de hoy</small>`]);
+      ops.push(['CARNET', '🪪 Escanear el carnet del conductor']);
+      ops.push(['ESCRITO', '✍️ Escribir el nombre']);
+      ops.push(['NINGUNO', 'Llegó sin conductor / no sé quién es']);
+      $('g-cond').innerHTML = ops.map(([k, t]) => `<label class="opc" data-k="${k}"><input type="radio" name="cond" value="${k}" /><span>${t}<small data-cnom></small></span></label>`).join('');
+      COND = ''; $('g-nombre').value = ''; $('g-nombre-w').hidden = true;
+      if (BUS.conductor_sugerido) marcarCond('SUGERIDO');
+      err('g-err', '');
+      $('g-btn').textContent = (BUS.abierta_otro || BUS.recien_min != null) ? '✅ Registrar el ingreso de todas formas' : '✅ Registrar el ingreso';
+      ver('p-ingreso');
+    }
+    function marcarCond(k) {
+      COND = k;
+      document.querySelectorAll('#g-cond .opc').forEach((o) => {
+        const on = o.dataset.k === k; o.classList.toggle('on', on); o.querySelector('input').checked = on;
+      });
+      $('g-nombre-w').hidden = k !== 'ESCRITO';
+      if (k === 'ESCRITO') setTimeout(() => $('g-nombre').focus(), 50);
+    }
+    $('g-cond').addEventListener('change', async (e) => {
+      const k = e.target.value;
+      if (k !== 'CARNET') return marcarCond(k);
+      marcarCond('CARNET');
+      const t = await leerQr('Apunte la cámara al QR del carnet del conductor…', false);
+      if (t == null) { if (!BUS.cond_carnet) marcarCond(BUS.conductor_sugerido ? 'SUGERIDO' : ''); return; }
+      try {
+        const d = await rpc('prov_carnet', { p_token: TOK, p_texto: t });
+        if (!d.ok) { marcarCond('ESCRITO'); return err('g-err', d.error); }
+        BUS.cond_carnet = { nombre: d.nombre, qr: t };
+        const o = document.querySelector('#g-cond .opc[data-k=CARNET] [data-cnom]'); if (o) o.textContent = d.nombre;
+        err('g-err', '');
+      } catch (ex) { fallo('g-err', ex); marcarCond(''); }
+    });
+    $('g-btn').addEventListener('click', async () => {
+      err('g-err', '');
+      const motivo = BUS.modo === 'MANUAL' ? $('g-motivo').value : null;
+      if (BUS.modo === 'MANUAL' && !motivo) return err('g-err', 'Escoja por qué no se escaneó el QR.');
+      if (!COND) return err('g-err', 'Diga quién trae el bus.');
+      let nombre = null, cqr = null;
+      if (COND === 'SUGERIDO') nombre = BUS.conductor_sugerido;
+      if (COND === 'CARNET') { if (!BUS.cond_carnet) return err('g-err', 'Escanee el carnet o escoja otra opción.'); nombre = BUS.cond_carnet.nombre; cqr = BUS.cond_carnet.qr; }
+      if (COND === 'ESCRITO') { nombre = $('g-nombre').value.trim(); if (nombre.length < 3) return err('g-err', 'Escriba el nombre del conductor.'); }
+      const b = $('g-btn'), txt = b.textContent; b.disabled = true; b.textContent = 'Tomando la ubicación…';
+      try {
+        const g = await gpsFresco();
+        if (!g) return err('g-err', gpsErr || 'Falta la ubicación del celular. Active el GPS y dele permiso.');
+        b.textContent = 'Registrando…';
+        const d = await rpc('prov_ingreso', { p_token: TOK, p_movil: BUS.movil, p_modo: BUS.modo, p_qr: BUS.qr, p_motivo: motivo,
+          p_conductor: nombre, p_cond_fuente: COND, p_cond_qr: cqr, p_lat: g.lat, p_lng: g.lng, p_prec: g.prec,
+          p_confirmar: !!(BUS.abierta_otro || BUS.recien_min != null) });
+        if (d.confirmar) {   // cambió algo mientras tanto: se vuelve a mostrar con los avisos
+          const r = await rpc('prov_bus', { p_token: TOK, p_qr: null, p_movil: BUS.movil });
+          if (r.ok) { BUS = Object.assign(BUS, { abierta_otro: r.abierta_otro, recien_min: r.recien_min }); abrirIngreso(); }
+          return err('g-err', 'Revise el aviso y vuelva a tocar Registrar.');
+        }
+        if (!d.ok) {
+          if (d.abierta_aqui) { await irInicio(); return err('i-err', d.error); }
+          return err('g-err', d.error);
+        }
+        listo('✅', 'Ingreso registrado', `Bus <b>${esc(d.movil)}</b> · entró a las <b>${esc(hora(d.ingreso_en))}</b>.<br>Cuando salga, escanee otra vez su QR.`);
+      } catch (e) { fallo('g-err', e); }
+      finally { b.disabled = false; b.textContent = txt; }
+    });
+    $('g-volver').addEventListener('click', irInicio);
+
+    // ---------- Salida ----------
+    function abrirSalida() {
+      const a = BUS.abierta_aqui;
+      $('s-bus').innerHTML = busHtml(`Entró ${esc(dia(a.ingreso_en))} a las ${esc(hora(a.ingreso_en))} · lleva <b>${esc(dur(a.min))}</b>`);
+      $('s-motivo-w').hidden = BUS.modo !== 'MANUAL';
+      $('s-motivo').innerHTML = motivosHtml();
+      $('s-servicios').innerHTML = (INI.servicios || []).map((s) => `<label class="chip"><input type="checkbox" value="${esc(s)}" /><span>${esc(s)}</span></label>`).join('');
+      $('s-otro').value = ''; $('s-otro-w').hidden = true; $('s-num').value = '';
+      if (FACT && FACT.url) URL.revokeObjectURL(FACT.url);
+      FACT = null; $('s-prev').hidden = true; $('s-foto').hidden = false; $('s-refoto').hidden = true;
+      err('s-err', '');
+      ver('p-salida');
+    }
+    $('s-servicios').addEventListener('change', () => {
+      const otro = [...document.querySelectorAll('#s-servicios input:checked')].some((i) => i.value === 'Otro');
+      $('s-otro-w').hidden = !otro;
+    });
+    async function fotoFactura() {
+      const blob = await tomarFoto('Ponga la factura completa dentro del marco, con buena luz, y toque Tomar la foto');
+      if (!blob) return;
+      if (FACT && FACT.url) URL.revokeObjectURL(FACT.url);
+      FACT = { blob, url: URL.createObjectURL(blob), ticket: null, path: null, subida: false };
+      $('s-prev').src = FACT.url; $('s-prev').hidden = false;
+      $('s-foto').hidden = true; $('s-refoto').hidden = false;
+      err('s-err', '');
+    }
+    $('s-foto').addEventListener('click', fotoFactura);
+    $('s-refoto').addEventListener('click', fotoFactura);
+    $('s-btn').addEventListener('click', async () => {
+      err('s-err', '');
+      const motivo = BUS.modo === 'MANUAL' ? $('s-motivo').value : null;
+      if (BUS.modo === 'MANUAL' && !motivo) return err('s-err', 'Escoja por qué no se escaneó el QR.');
+      const srv = [...document.querySelectorAll('#s-servicios input:checked')].map((i) => i.value);
+      if (!srv.length) return err('s-err', 'Marque el servicio que se le hizo.');
+      const otro = $('s-otro').value.trim();
+      if (srv.includes('Otro') && otro.length < 3) return err('s-err', 'Escriba cuál fue el otro servicio.');
+      if (!FACT) { err('s-err', 'Falta la foto de la factura.'); return $('s-foto').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+      const b = $('s-btn'); b.disabled = true; b.textContent = 'Tomando la ubicación…';
+      try {
+        const g = await gpsFresco();
+        if (!g) return err('s-err', gpsErr || 'Falta la ubicación del celular. Active el GPS y dele permiso.');
+        if (!FACT.ticket) {
+          b.textContent = 'Preparando la foto…';
+          const t = await rpc('prov_ticket_factura', { p_token: TOK, p_visita: BUS.abierta_aqui.id });
+          if (!t.ok) return err('s-err', t.error);
+          FACT.ticket = t.ticket; FACT.path = t.path;
+        }
+        if (!FACT.subida) { b.textContent = 'Subiendo la foto…'; await subir(FACT.path, FACT.blob); FACT.subida = true; }
+        b.textContent = 'Registrando…';
+        const d = await rpc('prov_salida', { p_token: TOK, p_visita: BUS.abierta_aqui.id, p_modo: BUS.modo, p_qr: BUS.qr, p_motivo: motivo,
+          p_servicios: srv, p_otro: otro || null, p_ticket: FACT.ticket, p_factura_num: $('s-num').value.trim() || null,
+          p_lat: g.lat, p_lng: g.lng, p_prec: g.prec });
+        if (!d.ok) {
+          if (/foto de la factura/i.test(d.error || '')) { FACT.ticket = null; FACT.subida = false; }
+          return err('s-err', d.error);
+        }
+        listo('🏁', d.ya ? 'Esta salida ya estaba registrada' : 'Salida registrada',
+          `Bus <b>${esc(BUS.movil)}</b> · salió a las <b>${esc(hora(d.salida_en))}</b> · estuvo <b>${esc(dur(d.min))}</b>.`);
+      } catch (e) { fallo('s-err', e); }
+      finally { b.disabled = false; b.textContent = '🏁 Registrar la salida'; }
+    });
+    $('s-volver').addEventListener('click', irInicio);
+
+    function listo(ic, tit, html) {
+      $('k-ic').textContent = ic; $('k-tit').textContent = tit; $('k-txt').innerHTML = html;
+      ver('p-listo');
+    }
+    $('k-btn').addEventListener('click', irInicio);
+
+    // ---------- Historial ----------
+    $('i-hist').addEventListener('click', () => {
+      const h = hoyCol();
+      if (!$('h-hasta').value) $('h-hasta').value = h;
+      if (!$('h-desde').value) $('h-desde').value = new Date(Date.parse(h) - 6 * 86400000).toISOString().slice(0, 10);
+      $('h-lista').innerHTML = ''; $('h-res').textContent = ''; err('h-err', '');
+      ver('p-hist');
+      $('h-ver').click();
+    });
+    $('h-ver').addEventListener('click', async () => {
+      const a = $('h-desde').value, z = $('h-hasta').value;
+      if (!a || !z) return err('h-err', 'Escoja las dos fechas.');
+      err('h-err', ''); $('h-res').textContent = 'Consultando…';
+      try {
+        const d = await rpc('prov_historial', { p_token: TOK, p_desde: a, p_hasta: z });
+        if (!d.ok) { $('h-res').textContent = ''; return err('h-err', d.error); }
+        const f = d.filas || [], cer = f.filter((x) => x.estado === 'CERRADA');
+        const prom = cer.length ? cer.reduce((s, x) => s + (x.min || 0), 0) / cer.length : null;
+        $('h-res').textContent = `${f.length} ${f.length === 1 ? 'visita' : 'visitas'}` + (prom != null ? ` · permanencia promedio ${dur(prom)}` : '');
+        $('h-lista').innerHTML = f.length ? `<div class="lista">${f.map((v) => `<div class="item"><div class="t">
+            <b>Bus ${esc(v.movil)}</b> <span class="estado ${esc(v.estado)}">${esc(ESTADO[v.estado] || v.estado)}</span>
+            <small>${esc(dia(v.ingreso_en))} · ${esc(hora(v.ingreso_en))}${v.salida_en ? ' → ' + esc(hora(v.salida_en)) + ' · ' + esc(dur(v.min)) : ''}${v.conductor ? ' · ' + esc(v.conductor) : ''}</small>
+            ${(v.servicios || []).length ? `<small>🔧 ${esc(v.servicios.join(', '))}${v.otro ? ' (' + esc(v.otro) + ')' : ''}${v.factura ? ' · 🧾 factura' : ''}</small>` : ''}</div></div>`).join('')}</div>`
+          : '<p class="vacio">No hay visitas en esas fechas.</p>';
+      } catch (e) { $('h-res').textContent = ''; fallo('h-err', e); }
+    });
+    $('h-volver').addEventListener('click', () => ver('p-inicio'));
+    $('i-clave').addEventListener('click', () => pedirClave(''));
+    $('i-salir').addEventListener('click', async () => {
+      try { await rpc('prov_salir', { p_token: TOK }); } catch (e) { /* igual se sale */ }
+      sinSesion('Salió de la cuenta.');
+    });
+
+    // ---------- GPS ----------
+    // Se sigue mientras la app está abierta; al registrar se exige una lectura de los últimos 2 minutos (o se pide una).
+    function arrancarGps() {
+      if (gpsWatch != null) return;
+      if (!navigator.geolocation) { gpsErr = 'Este celular no da la ubicación: no se puede registrar.'; return pintarGps(); }
+      gpsWatch = navigator.geolocation.watchPosition((p) => {
+        GPS = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), prec: Math.round(p.coords.accuracy || 0), t: Date.now() };
+        gpsErr = null; pintarGps();
+      }, gpsFalla, { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+    }
+    function gpsFalla(e) {
+      gpsErr = e && e.code === 1
+        ? 'Sin permiso de ubicación. Actívela (toque el candado junto a la dirección, o Ajustes → Ubicación) y recargue la página.'
+        : 'No se pudo tomar la ubicación. Revise que el GPS esté encendido.';
+      pintarGps();
+    }
+    function pararGps() { if (gpsWatch != null && navigator.geolocation) navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null; }
+    function pintarGps() {
+      document.querySelectorAll('.gps-est').forEach((el) => {
+        el.classList.remove('ok', 'mal');
+        if (GPS && Date.now() - GPS.t < 120000) { el.classList.add('ok'); el.textContent = '📍 Ubicación lista (±' + GPS.prec + ' m)'; }
+        else if (gpsErr) { el.classList.add('mal'); el.textContent = '📍 ' + gpsErr; }
+        else el.textContent = '📍 Buscando la ubicación…';
+      });
+    }
+    function gpsFresco() {
+      if (GPS && Date.now() - GPS.t < 120000) return Promise.resolve(GPS);
+      if (!navigator.geolocation) return Promise.resolve(null);
+      return new Promise((res) => navigator.geolocation.getCurrentPosition((p) => {
+        GPS = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), prec: Math.round(p.coords.accuracy || 0), t: Date.now() };
+        gpsErr = null; pintarGps(); res(GPS);
+      }, (e) => { gpsFalla(e); res(null); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }));
+    }
+
+    // ---------- Cámara ----------
+    let camStream = null, camRAF = null, camRes = null;
+    function ensureJsQR() {
+      if (window.jsQR) return Promise.resolve();
+      return new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'js/jsqr.min.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+    }
+    function pararCam() {
+      if (camRAF) { cancelAnimationFrame(camRAF); camRAF = null; }
+      if (camStream) { camStream.getTracks().forEach((t) => t.stop()); camStream = null; }
+      $('cam-video').srcObject = null;
+    }
+    function cerrarCam(v) { pararCam(); $('cam').classList.remove('on'); const r = camRes; camRes = null; if (r) r(v == null ? null : v); }
+    $('cam-cerrar').addEventListener('click', () => cerrarCam(null));
+    $('cam-manual').addEventListener('click', () => cerrarCam(MANUAL));
+    async function arrancarCam(video, pista) {
+      const cam = $('cam'), msg = $('cam-msg');
+      pararCam(); msg.textContent = 'Iniciando la cámara…'; cam.classList.add('on');
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({ video: Object.assign({ facingMode: { ideal: 'environment' } }, video || {}) });
+      } catch (e) {
+        msg.textContent = 'No se pudo abrir la cámara. Dele permiso a esta página para usar la cámara (toque el candado junto a la dirección).';
+        return false;
+      }
+      if (!cam.classList.contains('on')) { pararCam(); return false; }
+      $('cam-video').srcObject = camStream;
+      try { await $('cam-video').play(); } catch (e) { /* algunos navegadores lo bloquean y siguen */ }
+      msg.textContent = pista;
+      return true;
+    }
+    function leerQr(pista, conManual) {
+      $('cam-marco').className = 'cam-marco'; $('cam-tomar').hidden = true; $('cam-manual').hidden = !conManual;
+      return new Promise((resolve) => {
+        camRes = resolve;
+        (async () => {
+          if (!(await arrancarCam(null, pista))) return;
+          let nativo = null;
+          if ('BarcodeDetector' in window) {
+            try { const f = await window.BarcodeDetector.getSupportedFormats(); if (f.includes('qr_code')) nativo = new window.BarcodeDetector({ formats: ['qr_code'] }); }
+            catch (e) { /* se usa jsQR */ }
+          }
+          if (!nativo) {
+            try { await ensureJsQR(); } catch (e) { $('cam-msg').textContent = 'No se pudo cargar el lector de QR.'; return; }
+          }
+          const video = $('cam-video'), c = document.createElement('canvas'), ctx = c.getContext('2d', { willReadFrequently: true });
+          const tick = async () => {
+            if (!$('cam').classList.contains('on') || !camStream) return;
+            if (video.readyState >= 2 && video.videoWidth) {
+              let txt = null;
+              try {
+                if (nativo) { const codes = await nativo.detect(video); if (codes && codes.length) txt = codes[0].rawValue; }
+                else if (window.jsQR) {
+                  c.width = video.videoWidth; c.height = video.videoHeight; ctx.drawImage(video, 0, 0, c.width, c.height);
+                  const img = ctx.getImageData(0, 0, c.width, c.height);
+                  const r = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+                  if (r) txt = r.data;
+                }
+              } catch (e) { /* un cuadro ilegible no detiene la lectura */ }
+              if (txt && txt.trim()) { if (navigator.vibrate) navigator.vibrate(60); cerrarCam(txt.trim()); return; }
+            }
+            camRAF = requestAnimationFrame(tick);
+          };
+          camRAF = requestAnimationFrame(tick);
+        })();
+      });
+    }
+    // Foto en el momento (factura): se toma del video, se reduce a 1600 px y se guarda en JPG.
+    function tomarFoto(pista) {
+      $('cam-marco').className = 'cam-marco doc'; $('cam-manual').hidden = true; $('cam-tomar').hidden = false;
+      return new Promise((resolve) => {
+        camRes = resolve;
+        $('cam-tomar').onclick = () => {
+          const v = $('cam-video');
+          if (!v.videoWidth) return;
+          const f = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight));
+          const c = document.createElement('canvas');
+          c.width = Math.round(v.videoWidth * f); c.height = Math.round(v.videoHeight * f);
+          c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+          const fin = (b) => { if (b && b.size > 1900000) return c.toBlob(fin, 'image/jpeg', 0.55); cerrarCam(b); };
+          c.toBlob(fin, 'image/jpeg', 0.78);
+        };
+        arrancarCam({ width: { ideal: 1920 }, height: { ideal: 1080 } }, pista);
+      });
+    }
+
+    // ---------- Arranque ----------
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('sw-proveedores.js', { scope: 'proveedores.html' }).catch(() => { /* funciona igual, solo no se instala */ });
+      });
+    }
+    try { $('l-usr').value = localStorage.getItem('prov_usr') || ''; TOK = localStorage.getItem('prov_tok'); } catch (e) { TOK = null; }
+    if (TOK) irInicio();
+    else ver('p-login');
+  </script>
+</body>
+</html>

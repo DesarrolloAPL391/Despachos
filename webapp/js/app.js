@@ -814,6 +814,15 @@ function buildSidebar() {
   if (puedeVerTaller()) addNavAction(gRe, '🛠️', `Taller y mantenimiento${TALLER_FUERA ? ` <span class="nav-badge">${TALLER_FUERA}</span>` : ''}`, () => openTaller(), 'nav-taller');
   if (isAdmin() || isOperaciones()) addNavAction(gRe, '🪪', `Licencias de conductores${LIC_PEND ? ` <span class="nav-badge">${LIC_PEND}</span>` : ''}`, openLicencias, 'nav-licencias');
 
+  // 🏪 Proveedores de servicios (sql/247, 17/12, v416): lavaderos, talleres… a los que van los buses. Por ahora solo administración.
+  if (efIsAdmin()) {
+    const gPv = addNavGroup(nav, '🏪', 'Proveedores de servicios', 'prov');
+    addNavAction(gPv, '🏪', 'Proveedores', () => openProveedores(), 'nav-prov');
+    addNavAction(gPv, '🔧', 'Visitas de los buses', () => openProvVisitas(), 'nav-prov-vis');
+    if (currentView === 'proveedores') $('nav-prov')?.classList.add('active');
+    if (currentView === 'provvisitas') $('nav-prov-vis')?.classList.add('active');
+  }
+
   // ⛽ Combustible: los tanqueos que trae el SCA de la estación (sql/103+104).
   if (puedeVerComb()) {
     const gCb = addNavGroup(nav, '⛽', 'Combustible', 'comb');
@@ -45279,6 +45288,530 @@ async function algTabExcel() {
       { name: 'Por monitor', aoa: [['Monitor', 'Atendió (primero en reportar)', 'Reportes escritos', 'La mitad en (min)'],
         ...[...S.mon.values()].map((m) => [m.k, m.primero, m.reportes, vigMediana(m.mins) == null ? '' : Math.round(vigMediana(m.mins))])] },
     ], `tablero_alertas_gps_${R.desde}_a_${R.hasta}.xlsx`);
+  } catch (e) { toast('No se pudo generar el Excel: ' + (e.message || e), 'err'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
+}
+
+// ---------- 🏪 PROVEEDORES DE SERVICIOS AUTOMOTRICES (sql/247, 17/12/2026, v416, solo administración) ----------
+// Lavaderos, talleres, llanterías… a los que van los buses. El proveedor NO tiene cuenta del ERP: se registra con el link
+// público (proveedor-registro.html) y usa su propia app (proveedores.html) con el usuario y la clave que le crea APL aquí.
+// Aquí: aprobar los registros, crear sus usuarios, el listado de servicios, y consultar las visitas con sus alertas.
+const _prv = { d: null, f: null, filtro: 'TODOS', q: '', conf: false, tok: 0, v: null, vf: null, valerta: '', vtok: 0, sub: null };
+const PRV_EST = { SOLICITUD: ['🆕', 'Solicitud'], ACTIVO: ['✅', 'Activo'], INACTIVO: ['⏸', 'Inactivo'], RECHAZADO: ['⛔', 'Rechazado'] };
+const PRV_VEST = { ABIERTA: ['🔧', 'Adentro'], CERRADA: ['✅', 'Salió'], SIN_SALIDA: ['🚪', 'Sin salida'], ANULADA: ['🚫', 'Anulada'] };
+const PRV_ALERTA = {
+  SIN_QR: ['⌨️', 'Sin QR', 'No se escaneó el QR del bus: se digitó el número con un motivo'],
+  LEJOS_ESTAB: ['📍', 'Lejos del establecimiento', 'El celular registró lejos de la ubicación del proveedor'],
+  BUS_LEJOS: ['🛰️', 'El GPS del bus en otro lado', 'Según el GPS del bus (SONAR), el bus no estaba donde estaba el celular'],
+  ABIERTA_LARGA: ['⏰', 'Abierta mucho tiempo', 'Lleva adentro más de las horas de alerta sin registrar la salida'],
+  SIN_SALIDA: ['🚪', 'Sin salida', 'El bus entró a otro establecimiento sin que este registrara la salida'],
+};
+const PRV_COND = { SUGERIDO: 'confirmó el de la programación', CARNET: 'escaneó el carnet', ESCRITO: 'escrito a mano', NINGUNO: 'sin conductor' };
+const prvHora = (iso) => (iso ? new Date(iso).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'America/Bogota' }) : '');
+const prvDia = (iso) => (iso ? new Date(iso).toLocaleDateString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Bogota' }) : '');
+const prvFH = (iso) => (iso ? `${prvDia(iso)} ${prvHora(iso)}` : '');
+const prvNorm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const prvMapa = (lat, lng) => `https://www.google.com/maps?q=${lat},${lng}`;
+const prvUrl = (pag) => new URL(pag, location.href).href;
+function prvDur(m) {
+  if (m == null || m === '') return '';
+  m = Math.max(0, Math.round(Number(m)));
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60), r = m % 60;
+  if (h < 48) return `${h} h${r ? ` ${r} min` : ''}`;
+  return `${Math.floor(h / 24)} días ${h % 24} h`;
+}
+function prvFalta(e) {
+  const m = String((e && (e.message || e.details)) || e || '');
+  return /prov_admin|Could not find the function|does not exist|PGRST202/i.test(m)
+    ? 'La base todavía no tiene el módulo de proveedores: falta aplicar sql/247.' : `No se pudo consultar: ${m}`;
+}
+async function prvCopiar(txt, ok) {
+  try { await navigator.clipboard.writeText(txt); toast(ok || 'Copiado'); } catch (e) { window.prompt('Copie el texto:', txt); }
+}
+// Clave temporal: 8 caracteres con letras y números, sin los que se confunden (l, 1, o, 0, i). El proveedor la cambia al entrar.
+function prvClaveTemporal() {
+  const L = 'abcdefghjkmnpqrstuvwxyz', D = '23456789', r = crypto.getRandomValues(new Uint32Array(8));
+  let s = '';
+  for (let i = 0; i < 8; i++) s += i < 5 ? L[r[i] % L.length] : D[r[i] % D.length];
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+const prvUsuarioSugerido = (nombre) => (prvNorm(nombre).replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '').slice(0, 24) || 'proveedor');
+
+// La vista: la misma de los tableros (pst-*). Recargar y Excel se atienden aquí sin tocar el despachador general.
+function prvVista(view, nav, titulo) {
+  currentView = view;
+  statsPrepararVista();
+  $('pst-fl-perfil').hidden = true; $('pst-fl-sin').hidden = true; $('pst-fl-pqr').hidden = true;
+  $(nav)?.classList.add('active');
+  buildBottomNav();
+  const tit = $('pst-title'); if (tit) tit.textContent = titulo;
+  window.scrollTo(0, 0);
+}
+$('perfilstats-view')?.addEventListener('click', (e) => {
+  if (currentView !== 'proveedores' && currentView !== 'provvisitas') return;
+  const b = e.target.closest('#pst-recargar, #pst-excel');
+  if (!b) return;
+  e.stopPropagation();   // los botones tienen su despachador general: este tablero responde primero
+  if (b.id === 'pst-recargar') { if (currentView === 'proveedores') prvCargar(); else prvVisCargar(); return; }
+  if (currentView === 'proveedores') prvExcel(); else prvVisExcel();
+}, true);
+
+// ===== 🏪 Proveedores =====
+async function openProveedores() {
+  if (!efIsAdmin()) return;
+  prvVista('proveedores', 'nav-prov', '🏪 Proveedores de servicios');
+  await prvCargar();
+}
+async function prvCargar() {
+  const body = $('pst-body'), tok = ++_prv.tok;
+  const vivo = () => _prv.tok === tok && currentView === 'proveedores';
+  if (!_prv.d) body.innerHTML = '<div class="loading">Trayendo los proveedores…</div>';
+  try {
+    const { data, error } = await sb.rpc('prov_admin_listar');
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'sin respuesta');
+    _prv.d = data;
+    if (vivo()) prvPintar();
+  } catch (e) { if (vivo()) body.innerHTML = `<div class="cump-empty">${esc(prvFalta(e))}</div>`; }
+}
+function prvPintar() {
+  const D = _prv.d, body = $('pst-body');
+  if (!D || currentView !== 'proveedores') return;
+  $('pst-sub').textContent = 'Lavaderos, talleres y demás establecimientos a los que van los buses · el proveedor se registra con el link y usa su propia app, sin cuenta del ERP';
+  const P = D.proveedores || [], n = (k) => P.filter((p) => p.estado === k).length;
+  const tile = (l, v, d) => `<div class="rcu-tile"><div class="rcu-tile-l">${l}</div><div class="rcu-tile-v">${v}</div><div class="rcu-tile-d">${d}</div></div>`;
+  const q = prvNorm(_prv.q).trim();
+  const vis = P.filter((p) => (_prv.filtro === 'TODOS' || p.estado === _prv.filtro)
+    && (!q || prvNorm(`${p.nombre} ${p.nit || ''} ${p.telefono} ${p.direccion} ${p.contacto || ''}`).includes(q)));
+  const tab = (k, t) => `<button type="button" class="rev-tab${_prv.filtro === k ? ' on' : ''}" data-prv-f="${k}">${t}${k === 'TODOS' ? ` <b>${pstNum(P.length)}</b>` : ` <b>${pstNum(n(k))}</b>`}</button>`;
+  body.innerHTML = `<div class="rcu prv">
+    <div class="prv-kpis">
+      ${tile('🆕 Solicitudes por revisar', pstNum(n('SOLICITUD')), n('SOLICITUD') ? 'Ábralas, revise la foto y la ubicación, y apruébelas o rechácelas' : 'No hay registros nuevos')}
+      ${tile('✅ Proveedores activos', pstNum(n('ACTIVO')), `${pstNum(P.filter((p) => p.estado === 'ACTIVO' && !p.usuarios).length)} sin usuario todavía`)}
+      ${tile('🔧 Visitas en 30 días', pstNum(P.reduce((s, p) => s + (p.visitas_30 || 0), 0)), '<a href="#" data-prv-ir-vis>Ver las visitas →</a>')}
+      ${tile('🚌 Buses adentro ahora', pstNum(P.reduce((s, p) => s + (p.abiertas || 0), 0)), 'Ingresos sin salida todavía')}
+    </div>
+    <div class="rcu-box prv-links">
+      <div><b>Para enviar al proveedor</b> <span class="rcu-nota">El registro se llena en el establecimiento: pide la ubicación y la foto de la fachada. Cuando lo apruebe, créele el usuario en su ficha.</span></div>
+      <div class="prv-links-b"><button type="button" class="btn btn-sm" data-prv-copiar="reg">🔗 Copiar el link de registro</button>
+        <button type="button" class="btn btn-sm" data-prv-copiar="app">📲 Copiar el link de la app</button></div>
+    </div>
+    <div class="rcu-box">
+      <div class="prv-fil"><div class="prv-tabs" role="group" aria-label="Filtrar por estado">${tab('TODOS', 'Todos')}${tab('SOLICITUD', '🆕 Solicitudes')}${tab('ACTIVO', '✅ Activos')}${tab('INACTIVO', '⏸ Inactivos')}${tab('RECHAZADO', '⛔ Rechazados')}</div>
+        <input type="search" class="prv-buscar" data-prv-q placeholder="Buscar por nombre, NIT, teléfono o dirección" value="${esc(_prv.q)}" aria-label="Buscar proveedor"></div>
+      <div class="rcu-wrap"><table class="pst-tabla prv-tabla"><thead><tr><th>Establecimiento</th><th>Teléfono</th><th>Estado</th><th>Usuarios</th><th>Visitas 30 días</th><th>Adentro</th><th>Registrado</th></tr></thead>
+      <tbody>${vis.map((p) => `<tr class="pst-clic" data-prv-id="${p.id}" tabindex="0" title="Abrir la ficha">
+        <td><b>${esc(p.nombre)}</b><small>${esc(p.direccion)}</small></td><td>${esc(p.telefono)}</td>
+        <td><span class="prv-est ${esc(p.estado)}">${(PRV_EST[p.estado] || ['', p.estado]).join(' ')}</span></td>
+        <td>${pstNum(p.usuarios)}</td><td>${pstNum(p.visitas_30)}</td><td>${p.abiertas ? `<b>${pstNum(p.abiertas)}</b>` : '0'}</td><td>${esc(prvDia(p.creado_en))}</td></tr>`).join('')
+        || `<tr><td colspan="7" class="prv-vacio">${P.length ? 'Ningún proveedor coincide con el filtro.' : 'Todavía no hay proveedores. Envíe el link de registro.'}</td></tr>`}</tbody></table></div>
+    </div>
+    <details class="rcu-box prv-conf"${_prv.conf ? ' open' : ''}><summary>⚙️ Servicios que el proveedor escoge a la salida, y alertas</summary>
+      <p class="rcu-nota">Un servicio que ya no se usa se apaga (no se borra: las visitas viejas lo conservan). «Otro» pide escribir cuál.</p>
+      <div class="prv-srv">${(D.servicios || []).map((s) => prvSrvFila(s)).join('')}${prvSrvFila(null)}</div>
+      <div class="prv-cfg"><label>Alerta si un bus lleva adentro más de <input type="number" data-cfg-h value="${esc(D.config.horas_alerta)}" min="1" max="720"> horas</label>
+        <label>«Lejos» si el celular registra a más de <input type="number" data-cfg-m value="${esc(D.config.metros_lejos)}" min="50" max="5000" step="50"> metros del establecimiento o del bus</label>
+        <button type="button" class="btn btn-sm" data-cfg-guardar>Guardar</button></div>
+    </details>
+  </div>`;
+  const w = body.querySelector('.prv');
+  w.addEventListener('click', prvClick);
+  w.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-prv-id]')) prvFicha(+e.target.dataset.prvId); });
+  w.addEventListener('input', (e) => {
+    if (!e.target.matches('[data-prv-q]')) return;
+    _prv.q = e.target.value;
+    clearTimeout(_prv.qT);
+    _prv.qT = setTimeout(() => { const pos = e.target.selectionStart; prvPintar(); const i = $('pst-body').querySelector('[data-prv-q]'); if (i) { i.focus(); i.setSelectionRange(pos, pos); } }, 250);
+  });
+  w.querySelector('.prv-conf').addEventListener('toggle', (e) => { _prv.conf = e.target.open; });
+}
+function prvSrvFila(s) {
+  const otro = s && s.nombre === 'Otro';
+  return `<div class="prv-srv-f" data-srv="${s ? s.id : ''}">
+    <input type="text" value="${s ? esc(s.nombre) : ''}" placeholder="${s ? '' : 'Servicio nuevo'}" maxlength="60" aria-label="Nombre del servicio"${otro ? ' disabled title="«Otro» no se renombra"' : ''}>
+    <input type="number" value="${s ? esc(s.orden) : 500}" min="0" max="9999" aria-label="Orden" title="Orden en la lista">
+    <label><input type="checkbox"${!s || s.activo ? ' checked' : ''}> Activo</label>
+    <button type="button" class="btn btn-sm${s ? '' : ' btn-primary'}" data-srv-guardar>${s ? 'Guardar' : '➕ Agregar'}</button></div>`;
+}
+async function prvClick(e) {
+  const t = (s) => e.target.closest(s);
+  let x;
+  if ((x = t('[data-prv-f]'))) { _prv.filtro = x.dataset.prvF; prvPintar(); return; }
+  if ((x = t('[data-prv-copiar]'))) {
+    return x.dataset.prvCopiar === 'reg' ? prvCopiar(prvUrl('proveedor-registro.html'), 'Link de registro copiado')
+      : prvCopiar(prvUrl('proveedores.html'), 'Link de la app copiado');
+  }
+  if (t('[data-prv-ir-vis]')) { e.preventDefault(); openProvVisitas({ desde: fechaMasDias(hoyServidor(), -29), hasta: hoyServidor() }); return; }
+  if ((x = t('[data-prv-id]'))) { prvFicha(+x.dataset.prvId); return; }
+  if ((x = t('[data-srv-guardar]'))) {
+    const f = x.closest('[data-srv]'), [nom, ord] = f.querySelectorAll('input:not([type=checkbox])'), act = f.querySelector('input[type=checkbox]');
+    x.disabled = true;
+    try {
+      const { data, error } = await sb.rpc('prov_admin_servicio_guardar', { p_id: f.dataset.srv ? +f.dataset.srv : null,
+        p_nombre: nom.disabled ? 'Otro' : nom.value, p_orden: ord.value === '' ? null : +ord.value, p_activo: act.checked });
+      if (error) throw error;
+      if (!data.ok) return toast(data.error, 'err');
+      toast('Servicio guardado'); await prvCargar();
+    } catch (ex) { toast(prvFalta(ex), 'err'); } finally { x.disabled = false; }
+    return;
+  }
+  if ((x = t('[data-cfg-guardar]'))) {
+    const w = x.closest('.prv-cfg');
+    x.disabled = true;
+    try {
+      const { data, error } = await sb.rpc('prov_admin_config_guardar', { p_horas: +w.querySelector('[data-cfg-h]').value || null, p_metros: +w.querySelector('[data-cfg-m]').value || null });
+      if (error) throw error;
+      if (!data.ok) return toast(data.error, 'err');
+      toast('Alertas guardadas'); _prv.v = null; await prvCargar();
+    } catch (ex) { toast(prvFalta(ex), 'err'); } finally { x.disabled = false; }
+  }
+}
+
+// ----- La ficha del proveedor (ventana) -----
+async function prvFicha(id) {
+  const m = dcModal('prv-ficha', '🏪 Proveedor', 'prv-card');
+  if (!m.dataset.prv) { m.dataset.prv = '1'; m.querySelector('.iv-modal-body').addEventListener('click', prvFichaClick); }
+  m.querySelector('[data-ok]').hidden = true; m.querySelector('[data-err]').hidden = true;
+  const b = m.querySelector('.iv-modal-body');
+  b.innerHTML = '<div class="loading">Cargando la ficha…</div>';
+  m.hidden = false;
+  try {
+    const { data, error } = await sb.rpc('prov_admin_ficha', { p_id: id });
+    if (error) throw error;
+    if (!data.ok) throw new Error(data.error);
+    _prv.f = data; _prv.sub = null;
+    prvFichaPintar();
+  } catch (e) { b.innerHTML = `<div class="cump-empty">${esc(prvFalta(e))}</div>`; }
+}
+function prvFichaPintar(credenciales) {
+  const m = $('prv-ficha'), F = _prv.f, p = F.proveedor, b = m.querySelector('.iv-modal-body');
+  m.querySelector('h3').textContent = `🏪 ${p.nombre}`;
+  const fila = (l, v) => (v ? `<div class="prv-dato"><span>${l}</span><b>${v}</b></div>` : '');
+  const acc = [];
+  if (p.estado === 'SOLICITUD') acc.push('<button type="button" class="btn btn-primary btn-sm" data-dec="ACTIVO">✅ Aprobar</button>', '<button type="button" class="btn btn-sm btn-danger" data-sub="RECHAZADO">⛔ Rechazar</button>');
+  if (p.estado === 'ACTIVO') acc.push('<button type="button" class="btn btn-sm" data-sub="INACTIVO">⏸ Desactivar</button>');
+  if (p.estado === 'INACTIVO' || p.estado === 'RECHAZADO') acc.push('<button type="button" class="btn btn-sm" data-dec="ACTIVO">✅ Activar</button>');
+  acc.push('<button type="button" class="btn btn-sm" data-sub="EDITAR">✏️ Editar los datos</button>');
+  acc.push(`<button type="button" class="btn btn-sm" data-ir-vis="${p.id}">🔧 Ver sus visitas</button>`);
+  let sub = '';
+  if (_prv.sub === 'RECHAZADO' || _prv.sub === 'INACTIVO') {
+    sub = `<div class="prv-sub"><label class="field"><span>${_prv.sub === 'RECHAZADO' ? 'Por qué se rechaza' : 'Por qué se desactiva'} (obligatorio)</span>
+      <textarea rows="2" maxlength="300" data-sub-motivo></textarea></label>
+      ${_prv.sub === 'INACTIVO' ? '<p class="rcu-nota">Sus usuarios salen de la app y no pueden volver a entrar mientras esté inactivo.</p>' : ''}
+      <div class="prv-acc"><button type="button" class="btn btn-sm btn-primary" data-dec="${_prv.sub}">${_prv.sub === 'RECHAZADO' ? '⛔ Rechazar' : '⏸ Desactivar'}</button>
+      <button type="button" class="btn btn-sm" data-sub="">Cancelar</button></div></div>`;
+  } else if (_prv.sub === 'EDITAR') {
+    const inp = (k, l, max, tipo) => `<label class="field"><span>${l}</span><input type="${tipo || 'text'}" data-ed="${k}" value="${esc(p[k] || '')}" maxlength="${max}"></label>`;
+    sub = `<div class="prv-sub"><div class="prv-ed">${inp('nombre', 'Nombre o razón social *', 120)}${inp('nit', 'NIT', 20)}${inp('direccion', 'Dirección *', 200)}
+      ${inp('telefono', 'Teléfono *', 15, 'tel')}${inp('contacto', 'Contacto', 100)}${inp('correo', 'Correo', 120, 'email')}</div>
+      <p class="rcu-nota">La ubicación y la foto de la fachada son las del registro (se tomaron en el establecimiento).</p>
+      <div class="prv-acc"><button type="button" class="btn btn-sm btn-primary" data-editar>Guardar</button><button type="button" class="btn btn-sm" data-sub="">Cancelar</button></div></div>`;
+  } else if (_prv.sub === 'USUARIO') {
+    sub = `<div class="prv-sub"><div class="prv-ed">
+      <label class="field"><span>Usuario * (sin espacios ni tildes)</span><input type="text" data-nu="usuario" value="${esc(prvUsuarioSugerido(p.nombre))}" maxlength="60" autocapitalize="none" spellcheck="false"></label>
+      <label class="field"><span>Nombre de quien lo usa</span><input type="text" data-nu="nombre" maxlength="80" value="${esc(p.contacto || '')}"></label>
+      <label class="field"><span>Clave temporal *</span><input type="text" data-nu="clave" value="${prvClaveTemporal()}" maxlength="72" spellcheck="false"></label></div>
+      <p class="rcu-nota">La primera vez que entre, la app le pide cambiar la clave temporal por una suya.</p>
+      <div class="prv-acc"><button type="button" class="btn btn-sm btn-primary" data-crear-usr>Crear el usuario</button><button type="button" class="btn btn-sm" data-sub="">Cancelar</button></div></div>`;
+  }
+  const cred = credenciales ? `<div class="prv-cred" role="status"><b>🔑 Entréguele estos datos al proveedor</b> (la clave no se vuelve a mostrar):
+      <div>Usuario: <code>${esc(credenciales.usuario)}</code> · Clave temporal: <code>${esc(credenciales.clave)}</code></div>
+      <div>App: <code>${esc(prvUrl('proveedores.html'))}</code></div>
+      <button type="button" class="btn btn-sm" data-copiar-cred>📋 Copiar todo</button></div>` : '';
+  const U = F.usuarios || [], A = F.accesos || [];
+  b.innerHTML = `<div class="prv-ficha">
+    <div class="prv-ficha-top">
+      <div class="prv-foto"><img alt="Fachada del establecimiento" data-fachada hidden><span class="rcu-nota" data-fachada-msg>${p.fachada_path ? 'Cargando la foto…' : 'Sin foto'}</span></div>
+      <div class="prv-datos">
+        <div><span class="prv-est ${esc(p.estado)}">${(PRV_EST[p.estado] || ['', p.estado]).join(' ')}</span></div>
+        ${fila('NIT', esc(p.nit || ''))}${fila('Dirección', esc(p.direccion))}${fila('Teléfono', `<a href="tel:${esc(p.telefono)}">${esc(p.telefono)}</a>`)}
+        ${fila('Contacto', esc(p.contacto || ''))}${fila('Correo', esc(p.correo || ''))}
+        ${fila('Ubicación', `<a href="${prvMapa(p.lat, p.lng)}" target="_blank" rel="noopener">ver en el mapa</a>${p.gps_precision_m != null ? ` <small>(±${esc(p.gps_precision_m)} m)</small>` : ''}`)}
+        ${fila('Registrado', esc(prvFH(p.creado_en)))}
+        ${fila(p.estado === 'SOLICITUD' ? '' : 'Decidido', p.decidido_en ? `${esc(prvFH(p.decidido_en))}${p.decidido_por ? ` · ${esc(p.decidido_por)}` : ''}` : '')}
+        ${fila('Nota', esc(p.nota || ''))}
+      </div>
+    </div>
+    <div class="prv-acc">${acc.join('')}</div>${sub}${cred}
+    <h4>👤 Usuarios de la app</h4>
+    ${U.length ? `<div class="rcu-wrap"><table class="pst-tabla prv-tabla"><thead><tr><th>Usuario</th><th>Nombre</th><th>Estado</th><th>Último ingreso</th><th></th></tr></thead><tbody>
+      ${U.map((u) => `<tr><td><code>${esc(u.usuario)}</code></td><td>${esc(u.nombre || '')}</td>
+        <td>${u.activo ? (u.debe_cambiar ? '🔑 Con clave temporal' : '✅ Activo') : '⏸ Inactivo'}</td><td>${esc(prvFH(u.ultimo_ingreso)) || '—'}</td>
+        <td class="prv-acc-td"><button type="button" class="btn btn-sm" data-usr-clave="${u.id}" data-usr="${esc(u.usuario)}">🔑 Clave nueva</button>
+          <button type="button" class="btn btn-sm" data-usr-act="${u.id}" data-v="${u.activo ? '0' : '1'}">${u.activo ? '⏸ Desactivar' : '▶ Activar'}</button></td></tr>`).join('')}</tbody></table></div>`
+      : `<p class="rcu-nota">${p.estado === 'ACTIVO' ? 'Todavía no tiene usuario: créelo para que pueda registrar los buses.' : 'Primero apruebe el proveedor; después le crea el usuario.'}</p>`}
+    ${p.estado === 'ACTIVO' && _prv.sub !== 'USUARIO' ? '<div class="prv-acc"><button type="button" class="btn btn-sm btn-primary" data-sub="USUARIO">➕ Crear usuario</button></div>' : ''}
+    ${A.length ? `<h4>🔐 Últimos ingresos a la app</h4><div class="rcu-wrap"><table class="pst-tabla prv-tabla"><thead><tr><th>Cuándo</th><th>Usuario</th><th>Resultado</th></tr></thead><tbody>
+      ${A.map((a) => `<tr><td>${esc(prvFH(a.en))}</td><td><code>${esc(a.usuario || '')}</code></td><td>${a.ok ? '✅ Entró' : `❌ ${esc({ CLAVE: 'Clave equivocada', INACTIVO: 'Cuenta inactiva', NO_EXISTE: 'Usuario no existe' }[a.motivo] || a.motivo || '')}`}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  </div>`;
+  if (p.fachada_path) {
+    sb.storage.from('proveedores').createSignedUrl(p.fachada_path, 600).then(({ data, error }) => {
+      const img = b.querySelector('[data-fachada]'), msg = b.querySelector('[data-fachada-msg]');
+      if (!img) return;
+      if (error || !data) { if (msg) msg.textContent = 'No se pudo cargar la foto.'; return; }
+      img.src = data.signedUrl; img.hidden = false; if (msg) msg.hidden = true;
+      img.onclick = () => window.open(data.signedUrl, '_blank', 'noopener');
+    });
+  }
+  const foco = b.querySelector('[data-sub-motivo], [data-ed="nombre"], [data-nu="usuario"]');
+  if (foco) foco.focus();
+}
+async function prvFichaClick(e) {
+  const t = (s) => e.target.closest(s), p = _prv.f && _prv.f.proveedor;
+  if (!p) return;
+  let x;
+  const rpcOk = async (fn, args, ok) => {
+    const { data, error } = await sb.rpc(fn, args);
+    if (error) throw error;
+    if (!data.ok) { toast(data.error, 'err'); return null; }
+    if (ok) toast(ok);
+    return data;
+  };
+  const recargar = async (cred) => {
+    const { data } = await sb.rpc('prov_admin_ficha', { p_id: p.id });
+    if (data && data.ok) _prv.f = data;
+    prvFichaPintar(cred);
+    _prv.d = null; if (currentView === 'proveedores') prvCargar();
+  };
+  try {
+    if ((x = t('[data-sub]'))) { _prv.sub = x.dataset.sub || null; prvFichaPintar(); return; }
+    if ((x = t('[data-ir-vis]'))) { $('prv-ficha').hidden = true; openProvVisitas({ prov: String(p.id), desde: fechaMasDias(hoyServidor(), -29), hasta: hoyServidor() }); return; }
+    if ((x = t('[data-copiar-cred]'))) { prvCopiar(x.closest('.prv-cred').innerText.replace(/📋 Copiar todo/, '').trim(), 'Datos copiados'); return; }
+    if ((x = t('[data-dec]'))) {
+      const est = x.dataset.dec, mot = $('prv-ficha').querySelector('[data-sub-motivo]');
+      if (est !== 'ACTIVO' && (!mot || mot.value.trim().length < 3)) { toast('Escriba el motivo.', 'err'); if (mot) mot.focus(); return; }
+      x.disabled = true;
+      if (await rpcOk('prov_admin_decidir', { p_id: p.id, p_estado: est, p_nota: mot ? mot.value : null },
+        est === 'ACTIVO' ? 'Proveedor activo: ahora créele el usuario' : est === 'RECHAZADO' ? 'Solicitud rechazada' : 'Proveedor desactivado')) {
+        _prv.sub = est === 'ACTIVO' && !(_prv.f.usuarios || []).length ? 'USUARIO' : null;
+        await recargar();
+      } else x.disabled = false;
+      return;
+    }
+    if ((x = t('[data-editar]'))) {
+      const v = {}; $('prv-ficha').querySelectorAll('[data-ed]').forEach((i) => { v[i.dataset.ed] = i.value; });
+      x.disabled = true;
+      if (await rpcOk('prov_admin_editar', { p_id: p.id, p: v }, 'Datos guardados')) { _prv.sub = null; await recargar(); } else x.disabled = false;
+      return;
+    }
+    if ((x = t('[data-crear-usr]'))) {
+      const v = {}; $('prv-ficha').querySelectorAll('[data-nu]').forEach((i) => { v[i.dataset.nu] = i.value.trim(); });
+      x.disabled = true;
+      const d = await rpcOk('prov_admin_usuario_crear', { p_proveedor: p.id, p_usuario: v.usuario, p_clave: v.clave, p_nombre: v.nombre || null }, 'Usuario creado');
+      if (d) { _prv.sub = null; await recargar({ usuario: d.usuario, clave: v.clave }); } else x.disabled = false;
+      return;
+    }
+    if ((x = t('[data-usr-clave]'))) {
+      const usr = x.dataset.usr, uid = +x.dataset.usrClave;
+      if (!(await confirmAction({ title: '🔑 Clave temporal nueva', lead: `Usuario «${usr}»`,
+        message: 'Se cierra su sesión en la app y, al volver a entrar con la clave temporal, tendrá que cambiarla por una suya.', okLabel: 'Dar clave nueva' }))) return;
+      const clave = prvClaveTemporal();
+      x.disabled = true;
+      if (await rpcOk('prov_admin_usuario_clave', { p_usuario_id: uid, p_clave: clave }, 'Clave temporal nueva')) await recargar({ usuario: usr, clave });
+      else x.disabled = false;
+      return;
+    }
+    if ((x = t('[data-usr-act]'))) {
+      x.disabled = true;
+      if (await rpcOk('prov_admin_usuario_activo', { p_usuario_id: +x.dataset.usrAct, p_activo: x.dataset.v === '1' }, x.dataset.v === '1' ? 'Usuario activo' : 'Usuario desactivado')) await recargar();
+      else x.disabled = false;
+    }
+  } catch (ex) { toast(prvFalta(ex), 'err'); if (x) x.disabled = false; }
+}
+async function prvExcel() {
+  const P = (_prv.d && _prv.d.proveedores) || [];
+  if (!P.length) return toast('No hay proveedores para descargar.', 'err');
+  const btn = $('pst-excel'), prev = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Generando…'; }
+  try {
+    await _xlsxDescargar([{ name: 'Proveedores', filtro: true, aoa: [
+      ['Establecimiento', 'NIT', 'Dirección', 'Teléfono', 'Contacto', 'Correo', 'Estado', 'Usuarios activos', 'Visitas 30 días', 'Buses adentro', 'Registrado', 'Latitud', 'Longitud', 'Nota'],
+      ...P.map((p) => [p.nombre, p.nit || '', p.direccion, p.telefono, p.contacto || '', p.correo || '', (PRV_EST[p.estado] || ['', p.estado])[1],
+        p.usuarios || 0, p.visitas_30 || 0, p.abiertas || 0, prvDia(p.creado_en), p.lat, p.lng, p.nota || ''])] }],
+      `proveedores_${hoyServidor()}.xlsx`);
+  } catch (e) { toast('No se pudo generar el Excel: ' + (e.message || e), 'err'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
+}
+
+// ===== 🔧 Visitas de los buses =====
+async function openProvVisitas(filtros) {
+  if (!efIsAdmin()) return;
+  const h = hoyServidor();
+  if (!_prv.vf) _prv.vf = { desde: fechaMasDias(h, -6), hasta: h, prov: '', movil: '', estado: '' };
+  if (filtros) { Object.assign(_prv.vf, filtros); _prv.valerta = ''; }
+  prvVista('provvisitas', 'nav-prov-vis', '🔧 Visitas de los buses a los proveedores');
+  await prvVisCargar();
+}
+async function prvVisCargar() {
+  const body = $('pst-body'), tok = ++_prv.vtok, F = _prv.vf;
+  const vivo = () => _prv.vtok === tok && currentView === 'provvisitas';
+  body.innerHTML = '<div class="loading">Trayendo las visitas…</div>';
+  try {
+    const [v, l] = await Promise.all([
+      sb.rpc('prov_admin_visitas', { p_desde: F.desde, p_hasta: F.hasta, p_proveedor: F.prov ? +F.prov : null, p_movil: F.movil || null, p_estado: F.estado || null }),
+      _prv.d ? Promise.resolve({ data: _prv.d }) : sb.rpc('prov_admin_listar'),
+    ]);
+    if (v.error) throw v.error;
+    if (!v.data || !v.data.ok) throw new Error((v.data && v.data.error) || 'sin respuesta');
+    if (l.data && l.data.ok) _prv.d = l.data;
+    _prv.v = v.data;
+    if (vivo()) prvVisPintar();
+  } catch (e) { if (vivo()) body.innerHTML = `<div class="cump-empty">${esc(prvFalta(e))}</div>`; }
+}
+function prvVisPintar() {
+  const V = _prv.v, F = _prv.vf, body = $('pst-body'), h = hoyServidor();
+  if (!V || currentView !== 'provvisitas') return;
+  const R = V.resumen || {}, cfg = V.config || {};
+  $('pst-sub').textContent = `Del ${fechaLegible(F.desde)} al ${fechaLegible(F.hasta)} · ingreso y salida con la hora del servidor y el GPS del celular del proveedor`;
+  const tile = (l, v, d) => `<div class="rcu-tile"><div class="rcu-tile-l">${l}</div><div class="rcu-tile-v">${v}</div><div class="rcu-tile-d">${d}</div></div>`;
+  const filas = (V.filas || []).filter((x) => !_prv.valerta || (x.alertas || []).includes(_prv.valerta));
+  const cuentaA = (k) => (V.filas || []).filter((x) => (x.alertas || []).includes(k)).length;
+  const per = (k, t, d, a) => `<button type="button" class="${F.desde === d && F.hasta === a ? 'on' : ''}" data-v-per="${d}|${a}">${t}</button>`;
+  const provs = ((_prv.d && _prv.d.proveedores) || []).filter((p) => p.estado !== 'RECHAZADO');
+  const chip = (k) => `<span class="prv-alerta" title="${esc(PRV_ALERTA[k][2])}">${PRV_ALERTA[k][0]} ${esc(PRV_ALERTA[k][1])}</span>`;
+  body.innerHTML = `<div class="rcu prv">
+    <div class="rcu-fil">
+      <div class="rcu-per" role="group" aria-label="Periodo">${per('h', 'Hoy', h, h)}${per('7', '7 días', fechaMasDias(h, -6), h)}${per('30', '30 días', fechaMasDias(h, -29), h)}${per('m', 'Este mes', h.slice(0, 8) + '01', h)}</div>
+      <span class="rcu-rango"><input type="date" data-v-f="desde" value="${esc(F.desde)}" max="${esc(h)}" aria-label="Desde"> a <input type="date" data-v-f="hasta" value="${esc(F.hasta)}" max="${esc(h)}" aria-label="Hasta"></span>
+      <label class="rcu-ruta">Establecimiento <select data-v-f="prov"><option value="">Todos</option>${provs.map((p) => `<option value="${p.id}"${String(p.id) === F.prov ? ' selected' : ''}>${esc(p.nombre)}</option>`).join('')}</select></label>
+      <label class="rcu-ruta">Bus <input type="search" data-v-f="movil" value="${esc(F.movil)}" placeholder="Número" inputmode="numeric" size="7"></label>
+      <label class="rcu-ruta">Estado <select data-v-f="estado"><option value="">Todos</option>${Object.keys(PRV_VEST).map((k) => `<option value="${k}"${F.estado === k ? ' selected' : ''}>${PRV_VEST[k].join(' ')}</option>`).join('')}</select></label>
+    </div>
+    <div class="prv-kpis">
+      ${tile('🔧 Visitas', pstNum(R.visitas), `${pstNum(R.buses)} buses distintos${R.anuladas ? ` · ${pstNum(R.anuladas)} anuladas aparte` : ''}`)}
+      ${tile('🚌 Adentro ahora', pstNum(R.abiertas), `Alerta después de ${pstNum(cfg.horas_alerta)} horas`)}
+      ${tile('✅ Con salida', pstNum(R.cerradas), R.prom_min != null ? `Permanencia promedio <b>${esc(prvDur(R.prom_min))}</b>` : 'Sin salidas en el periodo')}
+      ${tile('🚪 Sin salida', pstNum(R.sin_salida), 'Entraron a otro establecimiento sin registrar la salida')}
+      ${tile('⚠️ Con alguna alerta', pstNum(R.con_alerta), R.visitas ? `${Math.round(100 * (R.con_alerta || 0) / R.visitas)} % de las visitas` : '—')}
+    </div>
+    <div class="rcu-g2">
+      <div class="rcu-box"><h4>Por establecimiento</h4><div class="rcu-wrap"><table class="pst-tabla"><thead><tr><th>Establecimiento</th><th>Visitas</th><th>Permanencia</th><th>Adentro</th></tr></thead><tbody>
+        ${(V.por_proveedor || []).map((p) => `<tr class="pst-clic" data-v-prov="${p.id}" title="Ver solo este"><td>${esc(p.nombre)}</td><td>${pstNum(p.visitas)}</td><td>${esc(prvDur(p.prom_min)) || '—'}</td><td>${pstNum(p.abiertas)}</td></tr>`).join('') || '<tr><td colspan="4" class="prv-vacio">Sin visitas</td></tr>'}</tbody></table></div></div>
+      <div class="rcu-box"><h4>Por servicio <span class="rcu-nota">(una visita puede tener varios)</span></h4><div class="rcu-wrap"><table class="pst-tabla"><thead><tr><th>Servicio</th><th>Visitas</th><th>Permanencia</th></tr></thead><tbody>
+        ${(V.por_servicio || []).map((s) => `<tr><td>${esc(s.servicio)}</td><td>${pstNum(s.visitas)}</td><td>${esc(prvDur(s.prom_min)) || '—'}</td></tr>`).join('') || '<tr><td colspan="3" class="prv-vacio">Sin salidas</td></tr>'}</tbody></table></div></div>
+      <div class="rcu-box"><h4>Buses con más visitas</h4><div class="rcu-wrap"><table class="pst-tabla"><thead><tr><th>Bus</th><th>Visitas</th><th>Tiempo adentro</th></tr></thead><tbody>
+        ${(V.por_bus || []).map((b) => `<tr class="pst-clic" data-v-bus="${esc(b.movil)}" title="Ver solo este bus"><td>${esc(b.movil)}</td><td>${pstNum(b.visitas)}</td><td>${esc(prvDur(b.min))}</td></tr>`).join('') || '<tr><td colspan="3" class="prv-vacio">Sin visitas</td></tr>'}</tbody></table></div></div>
+    </div>
+    <div class="rcu-box">
+      <div class="prv-tabs" role="group" aria-label="Filtrar por alerta">
+        <button type="button" class="rev-tab${!_prv.valerta ? ' on' : ''}" data-v-alerta="">Todas <b>${pstNum((V.filas || []).length)}</b></button>
+        ${Object.keys(PRV_ALERTA).filter((k) => cuentaA(k) || _prv.valerta === k).map((k) => `<button type="button" class="rev-tab${_prv.valerta === k ? ' on' : ''}" data-v-alerta="${k}" title="${esc(PRV_ALERTA[k][2])}">${PRV_ALERTA[k][0]} ${esc(PRV_ALERTA[k][1])} <b>${pstNum(cuentaA(k))}</b></button>`).join('')}
+      </div>
+      ${V.cortado ? `<p class="rcu-nota">⚠️ Hay ${pstNum(V.total)} visitas: se muestran las 5.000 más recientes. Acorte el periodo.</p>` : ''}
+      <div class="rcu-wrap"><table class="pst-tabla prv-tabla"><thead><tr><th>Ingreso</th><th>Bus</th><th>Establecimiento</th><th>Conductor</th><th>Salida</th><th>Tiempo</th><th>Servicio</th><th>Factura</th><th>Estado</th><th>Alertas</th></tr></thead><tbody>
+      ${filas.map((x) => `<tr class="pst-clic${x.estado === 'ANULADA' ? ' prv-anulada' : ''}" data-v-id="${x.id}" tabindex="0" title="Ver el detalle">
+        <td>${esc(prvFH(x.ingreso_en))}</td><td><b>${esc(x.movil)}</b><small>${esc(x.placa || '')}</small></td><td>${esc(x.proveedor)}</td><td>${esc(x.conductor || '—')}</td>
+        <td>${esc(prvHora(x.salida_en)) || '—'}${x.salida_en && prvDia(x.salida_en) !== prvDia(x.ingreso_en) ? `<small>${esc(prvDia(x.salida_en))}</small>` : ''}</td>
+        <td>${x.min != null ? esc(prvDur(x.min)) : x.estado === 'ABIERTA' ? `<small>lleva ${esc(prvDur((Date.now() - Date.parse(x.ingreso_en)) / 60000))}</small>` : '—'}</td>
+        <td>${esc((x.servicios || []).join(', '))}${x.otro ? `<small>${esc(x.otro)}</small>` : ''}</td><td>${x.factura ? '🧾' : '—'}</td>
+        <td><span class="prv-est v-${esc(x.estado)}">${(PRV_VEST[x.estado] || ['', x.estado]).join(' ')}</span></td>
+        <td class="prv-al-td">${(x.alertas || []).map(chip).join(' ')}</td></tr>`).join('')
+        || `<tr><td colspan="10" class="prv-vacio">${(V.filas || []).length ? 'Ninguna visita con esa alerta.' : 'No hay visitas en el periodo.'}</td></tr>`}</tbody></table></div>
+    </div>
+  </div>`;
+  const w = body.querySelector('.prv');
+  const cambiar = (k, val) => { _prv.vf[k] = val; if (k !== 'movil' || !val || /^\d+$/.test(val)) prvVisCargar(); };
+  w.addEventListener('click', (e) => {
+    const t = (s) => e.target.closest(s);
+    let x;
+    if ((x = t('[data-v-per]'))) { const [d, a] = x.dataset.vPer.split('|'); _prv.vf.desde = d; _prv.vf.hasta = a; prvVisCargar(); return; }
+    if ((x = t('[data-v-alerta]'))) { _prv.valerta = x.dataset.vAlerta; prvVisPintar(); return; }
+    if ((x = t('[data-v-prov]'))) { cambiar('prov', x.dataset.vProv); return; }
+    if ((x = t('[data-v-bus]'))) { cambiar('movil', x.dataset.vBus); return; }
+    if ((x = t('[data-v-id]'))) prvVisFicha(+x.dataset.vId);
+  });
+  w.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-v-id]')) prvVisFicha(+e.target.dataset.vId); });
+  w.addEventListener('change', (e) => {
+    const k = e.target.dataset && e.target.dataset.vF;
+    if (!k) return;
+    let val = e.target.value.trim();
+    if (k === 'desde' || k === 'hasta') {
+      if (!val) return;
+      if (val > h) val = h;
+      if (k === 'desde' && val > _prv.vf.hasta) _prv.vf.hasta = val;
+      if (k === 'hasta' && val < _prv.vf.desde) _prv.vf.desde = val;
+    }
+    cambiar(k, k === 'movil' ? val.replace(/\D/g, '') : val);
+  });
+}
+// El detalle de una visita (ventana): los dos registros con su GPS, el del bus, la factura y anular.
+function prvVisFicha(id) {
+  const x = ((_prv.v && _prv.v.filas) || []).find((r) => r.id === id);
+  if (!x) return;
+  const m = dcModal('prv-visita', `🔧 Bus ${x.movil} en ${x.proveedor}`, 'prv-card');
+  m.querySelector('[data-ok]').hidden = true; m.querySelector('[data-err]').hidden = true;
+  const cfg = (_prv.v && _prv.v.config) || {}, b = m.querySelector('.iv-modal-body');
+  const busTxt = (est, d) => (est === 'CERCA' ? `✅ cerca del celular (${pstNum(d)} m)` : est === 'LEJOS' ? `⚠️ <b>lejos del celular</b> (${pstNum(d)} m)` : est === 'BUS_SIN_GPS' ? 'sin posición reciente' : '—');
+  const lado = (t, en, lat, lng, prec, dist, best, bdist, modo, motivo) => `<div class="prv-lado"><h4>${t}</h4>${en ? `
+    <div class="prv-dato"><span>Fecha y hora</span><b>${esc(prvFH(en))}</b></div>
+    <div class="prv-dato"><span>Bus</span><b>${modo === 'MANUAL' ? `⌨️ Digitado · ${esc(motivo || '')}` : modo === 'QR' ? '📷 QR escaneado' : '—'}</b></div>
+    <div class="prv-dato"><span>Celular</span><b><a href="${prvMapa(lat, lng)}" target="_blank" rel="noopener">ver en el mapa</a>${prec != null ? ` <small>±${pstNum(prec)} m</small>` : ''}</b></div>
+    <div class="prv-dato"><span>Del establecimiento</span><b>${dist != null ? `${dist > (cfg.metros_lejos || 300) + Math.min(prec || 0, 200) ? '⚠️ ' : ''}${pstNum(dist)} m` : '—'}</b></div>
+    <div class="prv-dato"><span>GPS del bus</span><b>${busTxt(best, bdist)}</b></div>` : '<p class="rcu-nota">Todavía no tiene.</p>'}</div>`;
+  b.innerHTML = `<div class="prv-ficha">
+    <div class="prv-datos">
+      <div><span class="prv-est v-${esc(x.estado)}">${(PRV_VEST[x.estado] || ['', x.estado]).join(' ')}</span> ${(x.alertas || []).map((k) => `<span class="prv-alerta" title="${esc(PRV_ALERTA[k][2])}">${PRV_ALERTA[k][0]} ${esc(PRV_ALERTA[k][1])}</span>`).join(' ')}</div>
+      <div class="prv-dato"><span>Bus</span><b>${esc(x.movil)} · ${esc(x.placa || '')}${x.marca ? ` · ${esc(x.marca)}` : ''}</b></div>
+      <div class="prv-dato"><span>Establecimiento</span><b>${esc(x.proveedor)} · <a href="${prvMapa(x.prov_lat, x.prov_lng)}" target="_blank" rel="noopener">${esc(x.direccion || 'ver en el mapa')}</a></b></div>
+      <div class="prv-dato"><span>Conductor</span><b>${esc(x.conductor || '—')} <small>(${esc(PRV_COND[x.cond_fuente] || '')})</small></b></div>
+      ${x.min != null ? `<div class="prv-dato"><span>Tiempo adentro</span><b>${esc(prvDur(x.min))}</b></div>` : ''}
+      ${x.estado === 'SIN_SALIDA' ? `<div class="prv-dato"><span>Sin salida</span><b>Se cerró el ${esc(prvFH(x.sin_salida_en))} al entrar a otro establecimiento</b></div>` : ''}
+      ${x.estado === 'ANULADA' ? `<div class="prv-dato"><span>Anulada</span><b>${esc(x.anulada_motivo || '')}</b></div>` : ''}
+    </div>
+    <div class="prv-lados">${lado('➡️ Ingreso', x.ingreso_en, x.ingreso_lat, x.ingreso_lng, x.ingreso_prec, x.ingreso_dist, x.ingreso_bus, x.ingreso_bus_dist, x.ident, x.motivo)}
+      ${lado('⬅️ Salida', x.salida_en, x.salida_lat, x.salida_lng, x.salida_prec, x.salida_dist, x.salida_bus, x.salida_bus_dist, x.salida_ident, x.salida_motivo)}</div>
+    ${x.salida_en ? `<div class="prv-datos"><div class="prv-dato"><span>Servicio</span><b>${esc((x.servicios || []).join(', '))}${x.otro ? ` (${esc(x.otro)})` : ''}</b></div>
+      <div class="prv-dato"><span>N.° de factura</span><b>${esc(x.factura_num || '—')}</b></div></div>` : ''}
+    ${x.factura ? '<div class="prv-foto prv-factura"><img alt="Foto de la factura" data-factura hidden><span class="rcu-nota" data-factura-msg>Cargando la foto de la factura…</span></div>' : ''}
+    ${x.estado !== 'ANULADA' ? `<details class="prv-anular"><summary>🚫 Anular esta visita</summary>
+      <p class="rcu-nota">Para un registro hecho por error. No se borra: queda anulado con el motivo y no cuenta en los indicadores.</p>
+      <label class="field"><span>Motivo (obligatorio)</span><textarea rows="2" maxlength="300" data-anular-motivo></textarea></label>
+      <div class="prv-acc"><button type="button" class="btn btn-sm btn-danger" data-anular>Anular</button></div></details>` : ''}
+  </div>`;
+  m.hidden = false;
+  if (x.factura) {
+    sb.storage.from('proveedores').createSignedUrl(x.factura, 600).then(({ data, error }) => {
+      const img = b.querySelector('[data-factura]'), msg = b.querySelector('[data-factura-msg]');
+      if (!img) return;
+      if (error || !data) { if (msg) msg.textContent = 'No se pudo cargar la foto de la factura.'; return; }
+      img.src = data.signedUrl; img.hidden = false; if (msg) msg.textContent = 'Toque la foto para verla completa.';
+      img.onclick = () => window.open(data.signedUrl, '_blank', 'noopener');
+    });
+  }
+  const an = b.querySelector('[data-anular]');
+  if (an) an.onclick = async () => {
+    const mot = b.querySelector('[data-anular-motivo]').value.trim();
+    if (mot.length < 5) { toast('Escriba el motivo.', 'err'); return; }
+    an.disabled = true;
+    try {
+      const { data, error } = await sb.rpc('prov_admin_visita_anular', { p_id: x.id, p_motivo: mot });
+      if (error) throw error;
+      if (!data.ok) { toast(data.error, 'err'); an.disabled = false; return; }
+      toast('Visita anulada'); m.hidden = true; prvVisCargar();
+    } catch (e) { toast(prvFalta(e), 'err'); an.disabled = false; }
+  };
+}
+async function prvVisExcel() {
+  const V = _prv.v, F = _prv.vf;
+  if (!V || !(V.filas || []).length) return toast('No hay visitas para descargar.', 'err');
+  const btn = $('pst-excel'), prev = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Generando…'; }
+  const busTxt = (e, d) => (e === 'CERCA' ? `Cerca (${d} m)` : e === 'LEJOS' ? `Lejos (${d} m)` : e === 'BUS_SIN_GPS' ? 'Sin posición' : '');
+  try {
+    await _xlsxDescargar([
+      { name: 'Visitas', filtro: true, aoa: [['Ingreso: fecha', 'Ingreso: hora', 'Bus', 'Placa', 'Marca', 'Establecimiento', 'Conductor', 'Conductor: cómo', 'Ingreso: identificación',
+        'Ingreso: m del establecimiento', 'Ingreso: GPS del bus', 'Salida: fecha', 'Salida: hora', 'Salida: identificación', 'Salida: m del establecimiento', 'Salida: GPS del bus',
+        'Minutos adentro', 'Servicios', 'Otro servicio', 'N.° factura', 'Foto de factura', 'Estado', 'Alertas', 'Motivo de anulación'],
+        ...V.filas.map((x) => [prvDia(x.ingreso_en), prvHora(x.ingreso_en), x.movil, x.placa || '', x.marca || '', x.proveedor, x.conductor || '', PRV_COND[x.cond_fuente] || '',
+          x.ident === 'MANUAL' ? `Digitado: ${x.motivo || ''}` : 'QR', x.ingreso_dist == null ? '' : x.ingreso_dist, busTxt(x.ingreso_bus, x.ingreso_bus_dist),
+          prvDia(x.salida_en), prvHora(x.salida_en), x.salida_ident === 'MANUAL' ? `Digitado: ${x.salida_motivo || ''}` : x.salida_ident ? 'QR' : '',
+          x.salida_dist == null ? '' : x.salida_dist, busTxt(x.salida_bus, x.salida_bus_dist), x.min == null ? '' : x.min, (x.servicios || []).join(', '), x.otro || '',
+          x.factura_num || '', x.factura ? 'Sí' : 'No', (PRV_VEST[x.estado] || ['', x.estado])[1], (x.alertas || []).map((k) => PRV_ALERTA[k][1]).join(', '), x.anulada_motivo || ''])] },
+      { name: 'Por establecimiento', aoa: [['Establecimiento', 'Visitas', 'Permanencia promedio (min)', 'Adentro'],
+        ...(V.por_proveedor || []).map((p) => [p.nombre, p.visitas, p.prom_min == null ? '' : p.prom_min, p.abiertas])] },
+      { name: 'Por servicio', aoa: [['Servicio', 'Visitas', 'Permanencia promedio (min)'], ...(V.por_servicio || []).map((s) => [s.servicio, s.visitas, s.prom_min == null ? '' : s.prom_min])] },
+    ], `visitas_proveedores_${F.desde}_a_${F.hasta}.xlsx`);
   } catch (e) { toast('No se pudo generar el Excel: ' + (e.message || e), 'err'); }
   finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
 }
