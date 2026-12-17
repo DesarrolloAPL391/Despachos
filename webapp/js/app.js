@@ -26706,7 +26706,7 @@ function permFichaHtml(r) {
       ${PERM_GER ? `<div class="perm-acc-g"><b>Gerencia</b>
         <button type="button" class="btn btn-sm" data-dec="GERENCIA:APROBADO">✅ Aprobar</button>
         <button type="button" class="btn btn-sm" data-dec="GERENCIA:NEGADO">⛔ Negar</button></div>` : ''}
-      <label class="perm-nota">Observación (opcional)
+      <label class="perm-nota">Observación <span data-obl hidden>(obligatoria para negar: la persona la ve)</span>
         <input type="text" data-nota maxlength="200" placeholder="Queda en el formato impreso"></label>
       ${PERM_GH ? '<button type="button" class="btn btn-sm" data-anular>🗑️ Anular solicitud</button>' : ''}
       <span class="pst-nota" data-msg></span>
@@ -26715,16 +26715,23 @@ function permFichaHtml(r) {
 
 function permConectarFicha(body, r) {
   const msg = body.querySelector('[data-msg]');
-  const nota = () => (body.querySelector('[data-nota]') || {}).value || null;
+  const nota = () => ((body.querySelector('[data-nota]') || {}).value || '').trim() || null;
   body.querySelectorAll('[data-dec]').forEach((b) => b.addEventListener('click', async () => {
     const [instancia, estado] = b.dataset.dec.split(':');
+    // Negar pide el motivo, como en Vacaciones: la persona lo ve al consultar (sql/246).
+    if (estado === 'NEGADO' && !nota()) {
+      body.querySelector('[data-obl]').hidden = false;
+      msg.textContent = 'Escribe por qué se niega.';
+      body.querySelector('[data-nota]').focus();
+      return;
+    }
     b.disabled = true; msg.textContent = 'Guardando…';
     try {
       const { data, error } = await sb.rpc('permiso_decidir',
         { p_id: r.id, p_instancia: instancia, p_estado: estado, p_nota: nota() });
       if (error) throw error;
       if (!data?.ok) throw new Error(data?.error || 'no se pudo');
-      toast(`Solicitud ${estado.toLowerCase()} por ${instancia === 'GH' ? 'Gestión Humana' : 'Gerencia'}.`, 'ok');
+      toast(`Solicitud ${estado === 'APROBADO' ? 'aprobada' : 'negada'} por ${instancia === 'GH' ? 'Gestión Humana' : 'Gerencia'}.`, 'ok');
       $('permf-modal').hidden = true;
       await cargarPermisos();
     } catch (e) {
