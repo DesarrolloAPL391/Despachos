@@ -920,6 +920,8 @@ function buildSidebar() {
     }
     // 🎯 Indicadores de Gestión Humana (sql/220): el aviso son los retiros de 2026 sin tipo o sin causa
     if (isTalentoHumano()) addNavAction(gTh, '🎯', `Indicadores de Gestión Humana${GH_SIN_MOTIVO ? ` <span class="nav-badge">${GH_SIN_MOTIVO}</span>` : ''}`, () => openGhInd('ind'), 'nav-ghind');
+    // 📎 Los ingresos con documentos escaneados pendientes (sql/250): el número son las personas
+    if (isTalentoHumano()) addNavAction(gTh, '📎', `Documentos pendientes${DOCS_PEND ? ` <span class="nav-badge">${DOCS_PEND}</span>` : ''}`, () => openDocsPendientes(), 'nav-docs-pend');
     if (isTalentoHumano()) addNavAction(gTh, '📨', `Actualizaciones de datos${PERFIL_ACT_PEND ? ` <span class="nav-badge">${PERFIL_ACT_PEND}</span>` : ''}`, openPerfilActualizaciones, 'nav-perfil-act');
     if (isTalentoHumano()) addNavAction(gTh, '📢', 'Link general (para todos)', openPerfilLink, 'nav-perfil-link');
     if (isTalentoHumano()) addNavAction(gTh, '✍️', 'Firmas del certificado', openCertFirmas, 'nav-cert-firmas');
@@ -1355,7 +1357,8 @@ function selectTable(name, filtroInicial) {
   $('perfil-kick-btn').hidden = name !== 'perfiles' || !isAdmin(); // expulsar sesión: solo admin en Perfiles
   // sin "+ Nuevo" donde no aplica (el auditor no crea; tampoco en la vista previa "como auditor")
   $('new-btn').hidden = !!TABLES[name].readonly || afiliadoSoloLectura() || isCoordinador() || !!TABLES[name].noCreate
-    || (isGhComunicaciones() && (name === 'perfilsociodemografico' || name === 'perfil_vinculaciones'))   // ve el Perfil, no lo edita (sql/244)
+    // GH y Comunicaciones crea empleados desde el 17/12 (sql/250); el historial lo sigue llenando la base sola (sql/244)
+    || (isGhComunicaciones() && name === 'perfil_vinculaciones')
     || (name === 'restricciones_rutas'
           ? !puedeGestionarRestricciones()                       // restricciones: solo auditor/admin crean
           : (isAuditor() || (PREVIEW && PREVIEW.rol === 'auditor'))); // resto: el auditor no crea
@@ -2985,6 +2988,7 @@ async function registrarReingreso(cedula) {
     $('reing-modal').hidden = true;
     toast(`Reingreso registrado. ${data.nota || ''}`, 'ok');
     if (current === 'perfilsociodemografico') load();
+    pfRecordarDocs(cedula);   // 📎 (sql/250): los documentos de este nuevo ingreso
   } catch (ex) {
     e.textContent = 'No se pudo registrar: ' + (ex.message || ex); e.hidden = false;
   } finally { b.disabled = false; b.textContent = '🔁 Registrar el reingreso'; }
@@ -5875,8 +5879,10 @@ async function recorridoAlEntrar() {
 // Lo que sale al entrar, en orden: el recorrido (si toca) y si no, ✨ Novedades. Nunca los dos juntos.
 async function avisarAlEntrar() {
   if (await recorridoAlEntrar()) return;
-  if (rfaInvitar(avisarNovedades)) return;   // 🛡️ (13/12): si invita a registrar la cara, ✨ Novedades sale al tocar «Después»
-  avisarNovedades();
+  // 📎 (17/12, sql/250): a Gestión Humana, una vez al día, los ingresos con documentos pendientes; al cerrarla, ✨ Novedades
+  const seguir = () => { if (!avisarDocsPendientes(avisarNovedades)) avisarNovedades(); };
+  if (rfaInvitar(seguir)) return;   // 🛡️ (13/12): si invita a registrar la cara, lo demás sale al tocar «Después»
+  seguir();
 }
 
 // ---------- Asignar puesto (admin): varios despachadores y rango de fechas ----------
@@ -8014,11 +8020,11 @@ async function cargarAlertasDocumentos() {
 async function refrescarAlertasDocs() {
   if (isVigilante()) return;   // no ve vehículos ni documentos
   // Gestión Humana no ve vehículos ni licencias: solo sus contadores de Talento humano
-  if (isGestionHumana()) { await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarPqrsfAcceso(false), refrescarPermisos(false), refrescarVacaciones(false), refrescarAntecedentes(false), refrescarIngresos(false), refrescarGhPend(false)]); buildSidebar(); return; }
+  if (isGestionHumana()) { await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarPqrsfAcceso(false), refrescarPermisos(false), refrescarVacaciones(false), refrescarAntecedentes(false), refrescarIngresos(false), refrescarGhPend(false), refrescarDocsPend(false)]); buildSidebar(); return; }
   try { DOC_ALERTAS = await cargarAlertasDocumentos(); } catch { DOC_ALERTAS = []; }
   try { PV_REPROG = await cargarPreventivasReprog(); } catch { PV_REPROG = []; }
   try { const { data } = await sb.rpc('doc_desbloqueos_pendientes_n'); DESBLOQ_PEND = data || 0; } catch { DESBLOQ_PEND = 0; }
-  if (isTalentoHumano()) await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarAntecedentes(false), refrescarGhPend(false)]);
+  if (isTalentoHumano()) await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarAntecedentes(false), refrescarGhPend(false), refrescarDocsPend(false)]);
   await refrescarPqrsfAcceso(false);
   await refrescarPermisos(false);
   await refrescarVacaciones(false);
@@ -8673,8 +8679,11 @@ $('modal-save').addEventListener('click', async () => {
     err.textContent = 'No se pudo guardar el cambio (sesión o permisos). Actualiza la página e inténtalo de nuevo.';
     err.hidden = false; return;
   }
+  const eraNuevo = !editing;   // closeModal() deja editing en null: se mira antes
   closeModal();
   toast(cerrado ? 'Registro completo: cerrado y bloqueado' : (editing ? 'Registro actualizado' : 'Registro creado'), 'ok');
+  // 📎 (sql/250): al crear un empleado, lo que le falta de los documentos escaneados de su ingreso
+  if (eraNuevo && current === 'perfilsociodemografico' && payload.cedula) pfRecordarDocs(payload.cedula);
   // Si se editó el catálogo de tablas de despacho (encender/apagar una tabla en el menú),
   // re-descubrir las tablas de puesto y reconstruir el menú al instante (sin esperar el timer de 12s).
   if (current === 'tablas_despacho') {
@@ -16840,6 +16849,9 @@ function thMapa() {
       { k: 'ingresos', icon: '✅', l: 'Aprobación de ingresos', e: 'si', id: 'nav-ingresos', badge: () => ING_MIOS,
         que: 'Check list de requisitos y aprobaciones en orden: Gestión Humana, Gerencia y, cuando aplica, el afiliado y la Junta Directiva.',
         quien: 'Gestión Humana y Gerencia', ver: () => ING_OK, abrir: openIngresos },
+      { k: 'docs_pend', icon: '📎', l: 'Documentos pendientes', e: 'si', id: 'nav-docs-pend', badge: () => DOCS_PEND,
+        que: 'Quién entró desde el 01/11/2026 y qué le falta de los documentos escaneados de su lista de chequeo (cédula, hoja de vida, licencia, antecedentes, exámenes, contrato, afiliaciones…). Al crear a alguien sale lo que le falta y, mientras haya pendientes, Gestión Humana lo ve una vez al día al entrar.',
+        quien: 'Gestión Humana', ver: isTalentoHumano, abrir: () => openDocsPendientes() },
       { k: 'examenes', icon: '🩺', l: 'Exámenes médicos', e: 'parte',
         que: 'El de ingreso solo se chequea en la aprobación de ingresos. No quedan el certificado ni las recomendaciones, y nada avisa del examen periódico ni del de egreso.',
         quien: 'Gestión Humana' },
@@ -24455,8 +24467,11 @@ async function openPerfilFicha(row) {
 //  · Nada se borra: «Quitar» pide el motivo y deja el rastro (se ve en «Ver quitados»).
 //  · Lo ven administración y Gestión Humana (v384), igual que la base (es_talento_humano).
 const pfDocsPuede = () => isTalentoHumano();
-// Subir, cambiar o quitar la foto y la papelería: GH y Comunicaciones solo la ve y la descarga (sql/244).
-const pfDocsEdita = () => pfDocsPuede() && !isGhComunicaciones();
+// Subir, cambiar o quitar la foto y la papelería: también GH y Comunicaciones desde el 17/12 (sql/250: "sí, dáselo,
+// lo deben de tener"); antes solo la veía y la descargaba (sql/244).
+const pfDocsEdita = () => pfDocsPuede();
+// La ⚙️ lista de chequeo (qué documento se pide a cada quien) sigue siendo de Gestión Humana y administración.
+const pfDocsLista = () => pfDocsPuede() && !isGhComunicaciones();
 // [tipo, icono, ejemplo de nombre]
 const PF_DOC_TIPOS = [
   ['Cédula', '🪪', 'Cédula (ambas caras)'],
@@ -24601,6 +24616,9 @@ function pfDocsPintar(row) {
 async function pfDocsRefrescar(row) {
   if (_pfCarpeta) await pfCarpetaLeer(row);
   pfDocsPintar(row);
+  // 📎 (sql/250): la lista de pendientes, si está abierta debajo, y el número del menú quedan al día
+  const dp = $('dp-modal');
+  if (dp && !dp.hidden) dpCargar(true); else refrescarDocsPend();
 }
 function pfDocsWire(row) {
   const s = document.querySelector('#pf-modal [data-pfdocs]');
@@ -24611,6 +24629,7 @@ function pfDocsWire(row) {
     const doc = (id) => _pfDocs.find((x) => String(x.id) === String(id));
     const it = (k) => ((_pfCarpeta && _pfCarpeta.items) || []).find((x) => x.k === k);
     if (!pfDocsEdita() && b.matches('[data-docnuevo],[data-cafalta],[data-careq],[data-doceditar],[data-docquitar]')) return;
+    if (!pfDocsLista() && b.matches('[data-careq]')) return;
     if (b.matches('[data-docnuevo]')) pfDocForm(row, null);
     else if (b.dataset.cafalta) pfDocForm(row, null, b.dataset.cafalta);
     else if (b.dataset.caver) pfCaAbrir(it(b.dataset.caver), false);
@@ -24896,7 +24915,7 @@ function pfCarpetaHtml() {
       <div class="pf-ca-chk-tit">✅ Lista de chequeo · ${esc(pfCaIngresoTxt(actual.ing))}
         <b>${faltan ? `faltan ${faltan} de ${chk.length}` : 'completa'}</b></div>
       ${pfCaChkHtml(ca, actual.id, pfDocsEdita())}</div>`
-      : `<div class="pf-aviso gris">No hay lista de chequeo para «${esc(actual.ing.tipo || 'sin tipo')}»${pfDocsEdita() ? ': ármala con ⚙️' : ''}.</div>`;
+      : `<div class="pf-aviso gris">No hay lista de chequeo para «${esc(actual.ing.tipo || 'sin tipo')}»${pfDocsLista() ? ': ármala con ⚙️' : ''}.</div>`;
   } else {
     chkTop = '<div class="pf-aviso gris">La persona no tiene ingresos registrados: la lista de chequeo sale cuando tenga uno.</div>';
   }
@@ -24904,7 +24923,7 @@ function pfCarpetaHtml() {
     <h4>🗂️ Carpeta de documentos <span class="pf-docs-n">${archivos.length}</span><span class="spacer"></span>
       ${pfDocsEdita() ? '<button type="button" class="btn btn-sm btn-primary" data-docnuevo>📎 Subir documento</button>' : ''}
       <button type="button" class="btn btn-sm" data-cazip title="Todos los archivos en un .zip, por ingreso y con su nombre"${archivos.length ? '' : ' disabled'}>⬇️ Bajar todo (.zip)</button>
-      ${pfDocsEdita() ? '<button type="button" class="btn btn-sm" data-careq title="Qué documentos debe tener cada persona">⚙️ Lista</button>' : ''}</h4>
+      ${pfDocsLista() ? '<button type="button" class="btn btn-sm" data-careq title="Qué documentos debe tener cada persona">⚙️ Lista</button>' : ''}</h4>
     ${_pfDocsQuitados
       ? `<ul class="pf-docs-lista">${quitados.map(fila).join('')}</ul>`
       : `${chkTop}${grupos.map(grupoHtml).join('')}`}
@@ -25120,6 +25139,234 @@ async function pfCaReqAbrir(row) {
 }
 // actualizado_por guarda el correo: en pantalla, solo lo de antes de la @ (como la papelería).
 const _carpetaQuienTxt = (p) => (/^sql\//.test(String(p || '')) ? 'valores iniciales' : String(p || '—').split('@')[0]);
+
+// ---------- 📎 Documentos escaneados pendientes de los ingresos (sql/250, 17/12/2026) ----------
+// Pedido: "cuando vayan a crear un empleado, que le dé un recordatorio de que tiene que montar los documentos
+// escaneados (de los que ya tenemos el conocimiento de qué son). Eso es súper importante."
+//  · Al crear a alguien (➕ Nuevo en el Perfil, 🔁 reingreso o ✅ Contratar del aspirante) sale lo que le falta de
+//    la lista de chequeo de su ingreso, con «📎 Subir ahora» (abre su carpeta) o «Después».
+//  · 📎 Documentos pendientes (Talento humano): quién entró desde el 01/11/2026 y qué le falta. A Gestión Humana
+//    (y a GH y Comunicaciones) le sale sola una vez al día al entrar mientras haya alguien; el número va en el menú.
+//  · Todo sale de la misma carpeta de la ficha (perfil_carpeta): lo que diga la ficha dice el recordatorio.
+//    Sin sql/250 en la base, no sale nada (ni número ni aviso) y lo demás sigue igual.
+const DOCS_PEND_DESDE = '2026-11-01';
+let DOCS_PEND = 0, _dpDatos = null, _dpDesde = DOCS_PEND_DESDE, _dpBuscar = '', _dpAviso = false, _dpPedido = 0;
+async function refrescarDocsPend(rebuild = true) {
+  if (!isTalentoHumano()) { DOCS_PEND = 0; return; }
+  try {
+    const { data, error } = await sb.rpc('perfil_docs_pendientes', { p_desde: DOCS_PEND_DESDE });
+    DOCS_PEND = error ? 0 : ((data && data.personas) || []).length;
+  } catch { DOCS_PEND = 0; }
+  if (rebuild) buildSidebar();
+}
+const dpIcono = (t) => (pfDocTipo(t) || [])[1] || '📄';
+function dpDiasDesde(f) {
+  const a = Date.parse(String(f || '').slice(0, 10)), b = Date.parse(hoyServidor());
+  return isNaN(a) || isNaN(b) ? null : Math.round((b - a) / 864e5);
+}
+const dpHaceTxt = (n) => (n == null ? '' : n <= 0 ? 'hoy' : n === 1 ? 'hace 1 día' : `hace ${n} días`);
+
+// Abre la ficha de la persona encima de lo que esté abierto, en la 🗂️ carpeta.
+async function dpAbrirCarpeta(cedula, filaYa) {
+  let row = filaYa || null;
+  if (!row) {
+    showBusy('Abriendo la ficha…');
+    try {
+      const { data, error } = await sb.from('perfilsociodemografico').select('*').eq('cedula', cedula).maybeSingle();
+      if (error) throw error;
+      row = data;
+    } catch (e) {
+      toast('No se pudo abrir la ficha: ' + (e.message || e), 'err');
+      return;
+    } finally { hideBusy(); }
+  }
+  if (!row) { toast('La persona no está en el perfil sociodemográfico.', 'err'); return; }
+  document.body.appendChild(pfModal());          // encima de la lista o del aspirante
+  await openPerfilFicha(row);
+  const s = document.querySelector('#pf-modal [data-pfdocs]');
+  if (s) s.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
+// ➕ Recién creado: qué le falta de la lista de chequeo de su ingreso. Si no le falta nada (o la lista no
+// existe para su tipo), no se interrumpe.
+async function pfRecordarDocs(cedula) {
+  const ced = String(cedula || '').trim();
+  if (!pfDocsPuede() || !ced) return;
+  let ca, row;
+  try {
+    const [c, p] = await Promise.all([
+      sb.rpc('perfil_carpeta', { p_cedula: ced }),
+      sb.from('perfilsociodemografico').select('*').eq('cedula', ced).maybeSingle(),
+    ]);
+    if (c.error || !c.data || p.error || !p.data) return;
+    ca = c.data; row = p.data;
+  } catch { return; }
+  const act = (ca.ingresos || []).find((g) => g.actual);
+  if (!act) return;
+  const chk = (ca.checklist || []).filter((c) => c.grupo === 'V' + act.id);
+  const faltan = chk.filter((c) => !(Number(c.n) > 0)), tiene = chk.filter((c) => Number(c.n) > 0);
+  if (!faltan.length) return;
+  refrescarDocsPend();                           // el número del menú ya cuenta a esta persona
+  const m = perfilModal('pf-recdoc-modal', '📎 Faltan los documentos escaneados', 'pf-recdoc-card');
+  document.body.appendChild(m);                  // encima de lo que esté abierto
+  m.querySelector('.pact-body').innerHTML = `
+    <p class="dp-lead"><b>${esc(row.nombre || ced)}</b> quedó registrado${act.fecha_ingreso ? ` con ingreso el <b>${esc(fechaLegible(act.fecha_ingreso))}</b>` : ''}.
+      Para que su carpeta quede completa, sube <b>escaneados</b> estos documentos:</p>
+    <div class="pf-ca-chk"><div class="pf-ca-chk-tit">✅ Lista de chequeo · ${esc(String(act.tipo || row.tipo || '').toLowerCase())}
+      <b>faltan ${faltan.length} de ${chk.length}</b></div>
+      <ul class="dp-faltan">${faltan.map((c) => `<li><span aria-hidden="true">${dpIcono(c.doc_tipo)}</span> ${esc(c.doc_tipo)}</li>`).join('')}</ul>
+      ${tiene.length ? `<div class="pf-ca-chips">${tiene.map((c) => `<span class="pf-ca-ok">✔ ${esc(c.doc_tipo)}</span>`).join('')}</div>` : ''}</div>
+    <div class="pf-aviso gris">Cada documento se sube con un nombre que diga qué es. Si lo dejas para después, queda en
+      <b>👥 Talento humano → 📎 Documentos pendientes</b> y te lo recuerdo al entrar hasta que la carpeta esté completa.</div>`;
+  m.querySelector('.modal-foot').innerHTML = `<span class="spacer"></span>
+    <button type="button" class="btn" data-x>Después</button>
+    <button type="button" class="btn btn-primary" data-recsubir>📎 Subir ahora</button>`;
+  m.querySelector('[data-recsubir]').onclick = () => { m.hidden = true; dpAbrirCarpeta(ced, row); };
+  m.hidden = false;
+}
+
+// 📎 La lista: una persona por fila, lo que le falta en rojo y lo que ya está en verde.
+function dpModal() {
+  const nuevo = !$('dp-modal');
+  const m = perfilModal('dp-modal', '📎 Documentos pendientes de los ingresos', 'rst-card dp-card');
+  if (nuevo) {
+    m.querySelector('.modal-foot').innerHTML = `<span class="spacer"></span>
+      <button type="button" class="btn" data-dpxls>⬇️ Excel</button>
+      <button type="button" class="btn" data-x>Cerrar</button>`;
+    m.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (b && b.dataset.dpced) { dpAbrirCarpeta(b.dataset.dpced); return; }
+      if (b && b.matches('[data-dprefrescar]')) { dpCargar(); return; }
+      if (b && b.matches('[data-dpxls]')) { dpExcel(); return; }
+      // al cerrar el recordatorio del día sigue lo que venía después (✨ Novedades)
+      if ((e.target === m || e.target.closest('[data-x]')) && m._alCerrar) {
+        const f = m._alCerrar; m._alCerrar = null;
+        setTimeout(f, 0);
+      }
+    });
+    m.addEventListener('change', (e) => {
+      if (e.target.matches('[data-dpdesde]')) { _dpDesde = e.target.value || DOCS_PEND_DESDE; dpCargar(); }
+      else if (e.target.matches('[data-dptodos]')) { _dpDesde = e.target.checked ? '' : DOCS_PEND_DESDE; dpCargar(); }
+    });
+    m.addEventListener('input', (e) => {
+      if (e.target.matches('[data-dpbuscar]')) { _dpBuscar = e.target.value; dpPintarLista(); }
+    });
+  }
+  return m;
+}
+async function openDocsPendientes(aviso = false, alCerrar = null) {
+  if (!isTalentoHumano()) return;
+  _dpAviso = !!aviso;
+  const m = dpModal();
+  m._alCerrar = alCerrar;
+  document.body.appendChild(m);
+  closeMenu();
+  m.hidden = false;
+  await dpCargar();
+}
+async function dpCargar(callado = false) {
+  const m = $('dp-modal');
+  if (!m) return;
+  const pedido = ++_dpPedido;
+  if (!callado) {
+    _dpDatos = null;
+    dpPintar();
+  }
+  try {
+    const { data, error } = await sb.rpc('perfil_docs_pendientes', { p_desde: _dpDesde || null });
+    if (error) throw error;
+    if (pedido !== _dpPedido) return;            // llegó una consulta más nueva
+    _dpDatos = (data && data.personas) || [];
+    if (_dpDesde === DOCS_PEND_DESDE && DOCS_PEND !== _dpDatos.length) { DOCS_PEND = _dpDatos.length; buildSidebar(); }
+  } catch (e) {
+    if (pedido !== _dpPedido) return;
+    _dpDatos = { error: /perfil_docs_pendientes/.test(String(e.message || e))
+      ? 'Falta aplicar sql/250 en la base.' : String(e.message || e) };
+  }
+  dpPintar();
+}
+function dpFiltrados() {
+  const q = String(_dpBuscar || '').trim().toLowerCase();
+  const lista = Array.isArray(_dpDatos) ? _dpDatos.slice() : [];
+  lista.sort((a, b) => String(b.fecha_ingreso || '').localeCompare(String(a.fecha_ingreso || ''))
+    || String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es'));
+  if (!q) return lista;
+  return lista.filter((p) => [p.nombre, p.cedula, p.cargo, p.area, p.tipo].some((x) => String(x || '').toLowerCase().includes(q)));
+}
+function dpPintar() {
+  const m = $('dp-modal');
+  if (!m) return;
+  const desdeTxt = _dpDesde ? `desde el ${fechaLegible(_dpDesde)}` : 'de todo el personal activo';
+  m.querySelector('.pact-body').innerHTML = `
+    ${_dpAviso ? `<div class="pf-aviso ambar dp-aviso"><b>📎 Recordatorio del día:</b> estas personas ya entraron y su carpeta
+      no está completa. Abre a cada una y sube sus documentos escaneados.</div>` : ''}
+    <p class="muted dp-intro">Lo que falta de la <b>lista de chequeo</b> del ingreso de cada persona, ${esc(desdeTxt)}: es la misma
+      de <b>🗂️ Carpeta de documentos</b> en su ficha. Toca a la persona para abrir su carpeta y subir lo que falta.</p>
+    <div class="dp-filtros">
+      <label>Ingresos desde <input type="date" data-dpdesde value="${esc(_dpDesde || '')}"${_dpDesde ? '' : ' disabled'}></label>
+      <label class="dp-todos"><input type="checkbox" data-dptodos${_dpDesde ? '' : ' checked'}> Todo el personal activo</label>
+      <input type="search" data-dpbuscar placeholder="Buscar nombre, cédula o cargo" value="${esc(_dpBuscar)}" aria-label="Buscar">
+      <button type="button" class="btn btn-sm" data-dprefrescar title="Volver a revisar">🔄</button>
+    </div>
+    <div data-dplista></div>`;
+  dpPintarLista();
+}
+function dpPintarLista() {
+  const cont = document.querySelector('#dp-modal [data-dplista]');
+  if (!cont) return;
+  if (_dpDatos == null) { cont.innerHTML = '<div class="loading">Revisando las carpetas…</div>'; return; }
+  if (!Array.isArray(_dpDatos)) { cont.innerHTML = `<div class="pf-aviso rojo">No se pudo revisar: ${esc(_dpDatos.error)}</div>`; return; }
+  if (!_dpDatos.length) {
+    cont.innerHTML = '<div class="pf-aviso verde">✔ Nadie tiene documentos pendientes: todas las carpetas de estos ingresos están completas.</div>';
+    return;
+  }
+  const lista = dpFiltrados();
+  const total = _dpDatos.reduce((s, p) => s + (p.faltan || []).length, 0);
+  cont.innerHTML = `<div class="dp-resumen"><b>${_dpDatos.length}</b> persona${_dpDatos.length === 1 ? '' : 's'} con documentos pendientes
+      · faltan <b>${total}</b> documento${total === 1 ? '' : 's'} en total${lista.length !== _dpDatos.length ? ` · se ven ${lista.length}` : ''}</div>
+    ${lista.length ? `<ul class="dp-personas">${lista.map((p) => {
+      const n = dpDiasDesde(p.fecha_ingreso);
+      const tipo = String(p.tipo || '').toLowerCase();
+      const cargo = String(p.cargo || '').toLowerCase() === tipo ? '' : p.cargo;   // «conductor · CONDUCTOR» no
+      const det = [tipo, cargo, p.fecha_ingreso ? `ingresó el ${fechaLegible(p.fecha_ingreso)} (${dpHaceTxt(n)})` : '',
+        p.estado && p.estado !== 'ACTIVO' ? 'reingreso aún inactivo' : ''].filter(Boolean).map(esc).join(' · ');
+      return `<li class="dp-persona">
+        <button type="button" class="dp-per" data-dpced="${esc(p.cedula)}" title="Abrir su carpeta de documentos">
+          <span class="dp-per-txt"><b>${esc(p.nombre || p.cedula)}</b><span class="muted">${det}</span></span>
+          <span class="pf-ca-falt mal">faltan ${(p.faltan || []).length} de ${p.total}</span>
+          <span class="dp-per-ir" aria-hidden="true">🗂️ Abrir</span>
+        </button>
+        <div class="pf-ca-chips">${(p.faltan || []).map((t) => `<span class="pf-ca-falta">✘ ${esc(t)}</span>`).join('')}
+          ${(p.tiene || []).map((t) => `<span class="pf-ca-ok">✔ ${esc(t)}</span>`).join('')}</div>
+      </li>`;
+    }).join('')}</ul>` : '<div class="muted dp-vacio">Nadie coincide con la búsqueda.</div>'}`;
+}
+async function dpExcel() {
+  if (!Array.isArray(_dpDatos) || !_dpDatos.length) { toast('No hay pendientes para bajar.', 'err'); return; }
+  const lista = dpFiltrados();
+  const aoa = [['Nombre', 'Cédula', 'Tipo', 'Cargo', 'Área', 'Estado', 'Fecha de ingreso', 'Días desde el ingreso',
+    'Faltan', 'De', 'Documentos que faltan', 'Documentos que ya están']];
+  lista.forEach((p) => aoa.push([p.nombre || '', p.cedula || '', p.tipo || '', p.cargo || '', p.area || '', p.estado || '',
+    celdaFechaXlsx(p.fecha_ingreso) || p.fecha_ingreso || '', dpDiasDesde(p.fecha_ingreso), (p.faltan || []).length, p.total,
+    (p.faltan || []).join(', '), (p.tiene || []).join(', ')]));
+  try {
+    await _xlsxDescargar([{ name: 'Documentos pendientes', aoa, filtro: true }],
+      `documentos_pendientes_${_dpDesde ? 'desde_' + _dpDesde : 'todos'}_${hoyServidor()}.xlsx`);
+  } catch (e) { toast('No se pudo armar el Excel: ' + (e.message || e), 'err'); }
+}
+// Al entrar: a Gestión Humana (y GH y Comunicaciones), una vez al día y solo si hay alguien pendiente.
+// Devuelve true si abrió la lista (lo que sigue, alCerrar, sale al cerrarla).
+function avisarDocsPendientes(alCerrar) {
+  if (!isGestionHumana() || !DOCS_PEND) return false;
+  const hoy = hoyServidor();
+  try {
+    if (localStorage.getItem('docs_pend_aviso') === hoy) return false;
+    localStorage.setItem('docs_pend_aviso', hoy);
+  } catch (e) { /* sin memoria: se avisa igual */ }
+  _dpDesde = DOCS_PEND_DESDE;
+  openDocsPendientes(true, alCerrar);
+  return true;
+}
 
 // ---- 📷 Foto de carnet ----
 // Recorta al centro a 3×4 (un poco más arriba en fotos altas, para no cortar la cabeza) y sale en JPEG
@@ -29808,7 +30055,7 @@ function renderAspirante(a, hist) {
     body.querySelectorAll('[data-campo]').forEach((i) => { if (i.value.trim()) campos[i.dataset.campo] = i.value.trim(); });
     return { checks, campos, observacion: body.querySelector('[data-obs]')?.value.trim() || '' };
   };
-  const ejecutar = async (fn, args, okMsg) => {
+  const ejecutar = async (fn, args, okMsg, despues) => {
     showBusy('Guardando…');
     try {
       const { error } = await sb.rpc(fn, args);
@@ -29816,6 +30063,7 @@ function renderAspirante(a, hist) {
       toast(okMsg, 'ok');
       await Promise.all([cargarAspirantes(), refrescarAspNuevos()]);
       await openAspirante(a.id);
+      if (despues) despues();
     } catch (e) {
       toast(e.message || String(e), 'err');
     } finally { hideBusy(); }
@@ -29860,7 +30108,7 @@ function renderAspirante(a, hist) {
     ejecutar('aspirante_contratar', {
       p_id: a.id, p_fecha_ingreso: v('fecha'), p_cargo: v('cargo'), p_tipo_contrato: v('contrato') || null,
       p_salario: v('salario') ? Number(v('salario')) : null, p_area: v('area') || null, p_codigo: v('codigo') || null,
-    }, '✅ Contratado: ya está en el Perfil sociodemográfico');
+    }, '✅ Contratado: ya está en el Perfil sociodemográfico', () => pfRecordarDocs(a.cedula));   // 📎 sus documentos (sql/250)
   });
   body.querySelector('[data-ir-perfil]')?.addEventListener('click', () => {
     $('aspdet-modal').hidden = true; aspVista().hidden = true;

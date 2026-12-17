@@ -4698,6 +4698,34 @@ button.pf-ca-falta b { font-weight: 700; color: var(--primary); }
 .pf-ca-marca.gris { padding: 0 6px; border-radius: 999px; background: #f3f4f6; color: var(--muted); font-size: 11px; }
 .pf-ca-fmt-tit { font-size: 12.5px; font-weight: 700; margin: 8px 0 0; padding-top: 6px; border-top: 1px dashed var(--border); }
 .pf-docs-lista li.formato .pf-doc-txt b { font-weight: 600; }
+/* ===== 📎 Documentos escaneados pendientes de los ingresos (sql/250) ===== */
+.pf-recdoc-card { max-width: 560px; width: 96vw; }
+.dp-lead { margin: 0 0 10px; font-size: 14px; line-height: 1.5; }
+.dp-faltan { margin: 8px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 4px 12px; }
+.dp-faltan li { font-size: 13.5px; color: #991b1b; padding: 3px 0; }
+.dp-card .pact-body { padding-top: 10px; }
+.dp-aviso { margin: 0 0 8px; }
+.dp-intro { margin: 0 0 10px; }
+.dp-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 10px; font-size: 13px; }
+.dp-filtros label { display: inline-flex; align-items: center; gap: 6px; }
+.dp-filtros input[type="date"], .dp-filtros input[type="search"] {
+  font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface, #fff); color: var(--text);
+}
+.dp-filtros input[type="search"] { flex: 1 1 200px; min-width: 0; }
+.dp-resumen { font-size: 13px; margin: 0 0 8px; color: var(--muted); }
+.dp-resumen b { color: var(--text); }
+.dp-personas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.dp-persona { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px 10px; background: var(--surface, #fff); }
+.dp-per {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; width: 100%; padding: 2px 0; border: 0; background: none;
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.dp-per-txt { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; }
+.dp-per-txt .muted { font-size: 12px; }
+.dp-per-ir { font-size: 12.5px; font-weight: 600; color: var(--primary); }
+.dp-per:hover .dp-per-txt b, .dp-per:focus-visible .dp-per-txt b { text-decoration: underline; }
+.dp-persona .pf-ca-chips { margin-top: 6px; }
+.dp-vacio { padding: 12px 0; }
 .pf-careq-card { max-width: 720px; width: 96vw; }
 .pf-careq-body { padding: 12px 20px; overflow: auto; font-size: 13px; }
 .pf-careq-body > p { margin: 0 0 10px; }
