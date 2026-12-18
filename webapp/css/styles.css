@@ -2041,6 +2041,23 @@ tr.tr-flash > td { animation: trflash 1.1s ease; }
 .usr-afil-v { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
 .usr-afil-edit { padding: 5px 12px; font-size: 12.5px; }
 .usr-afil-del { padding: 5px 12px; font-size: 12.5px; }
+/* 🔐 Permisos por usuario (sql/260): botón en la fila y la ventana con Ver / Descargar Excel por tabla */
+.usr-afil-perm { padding: 5px 12px; font-size: 12.5px; }
+.usr-afil-perm.con { border-color: #93c5fd; background: #eff6ff; color: #1e3a8a; font-weight: 700; }
+.ptab-card { max-width: 560px; }
+.ptab-barra { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 8px; }
+.ptab-barra .btn { padding: 5px 12px; font-size: 12.5px; }
+.ptab-copiar { display: flex; align-items: center; gap: 6px; font-size: 12.5px; margin-left: auto; white-space: nowrap; }
+.ptab-copiar select { max-width: 220px; }
+.ptab-scroll { max-height: 52vh; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
+.ptab-tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ptab-tabla th { position: sticky; top: 0; background: var(--surface, #fff); text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+.ptab-tabla td { padding: 7px 10px; border-bottom: 1px solid var(--border); }
+.ptab-tabla tr:last-child td { border-bottom: 0; }
+.ptab-tabla .ptab-c { text-align: center; width: 120px; }
+.ptab-tabla .ptab-c input { width: 18px; height: 18px; cursor: pointer; }
+.ptab-tabla .ptab-grupo td { background: #f1f5f9; font-weight: 700; font-size: 12px; color: #334155; padding: 6px 10px; }
+.ptab-pie { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
 .usr-req { color: var(--primary); font-weight: 800; }
 
 /* 🏆 Top de movilización */

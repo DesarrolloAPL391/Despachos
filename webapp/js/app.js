@@ -137,8 +137,47 @@ function afiliadoSoloLectura() { return isAfiliado() || (PREVIEW && PREVIEW.rol 
 // Sin columna de acciones: el afiliado en todas sus tablas; el coordinador en todas menos Restricciones (👁️ y 🔓)
 // y Horarios (🕒 solo las horas), sql/233.
 function soloLecturaTabla(name = current) {
-  return afiliadoSoloLectura() || (isCoordinador() && name !== 'restricciones_rutas' && name !== 'horarios');
+  return afiliadoSoloLectura() || (isCoordinador() && name !== 'restricciones_rutas' && name !== 'horarios')
+    || tablaSoloPrestada(name);   // 🔐 la ve por un permiso y no tiene nada suyo en ella (sql/260)
 }
+// 🔐 PERMISOS POR USUARIO (sql/260, 18/12/2026): el administrador le presta a una cuenta, tabla por tabla, VER y si
+// quiere DESCARGAR EN EXCEL Despachos, Auditoría SONAR, Resumen y las tablas de las rutas. Lo prestado es SOLO PARA
+// MIRAR: no despacha, no edita, no crea. La base lo cumple igual (perm_ver solo abre la LECTURA; editar sigue yendo por
+// la ruta o el puesto de cada quien); aquí es lo que se ve. Se carga al entrar: un cambio se ve al recargar.
+let PERMISOS = {};   // { tabla: { ver, descargar } }
+function permisoTabla(t, accion) {
+  if (PREVIEW || isAdmin()) return false;   // el administrador ya ve todo; en «Ver como…» manda el usuario simulado
+  const p = PERMISOS[t];
+  if (!p || !p.ver) return false;
+  return accion === 'descargar' ? !!p.descargar : true;
+}
+async function cargarPermisosTablas() {
+  PERMISOS = {};
+  if (!CTX || isAdmin() || isAfiliado() || isVigilante() || isLiquidaciones()) return;
+  try {
+    const { data, error } = await sb.from('perfil_permisos').select('tabla, ver, descargar');   // la RLS deja solo los suyos
+    if (error) return;
+    for (const r of (data || [])) if (r.ver) PERMISOS[r.tabla] = { ver: true, descargar: !!r.descargar };
+  } catch { /* sin la tabla (base vieja): sin permisos */ }
+}
+// Tablas que la cuenta tiene por su ROL (sin lo prestado)
+function tablaDelRol(t) { return visibleTablesBase().includes(t); }
+// ¿Tiene algo SUYO para operar en la tabla? Su tabla de puesto, o rutas asignadas.
+function tablaConTrabajo(t) {
+  if ((CTX?.tablas || []).some((x) => x.tabla === t)) return true;
+  return (CTX?.ids || []).length > 0;
+}
+// Toda la tabla es solo para mirar: la ve por el permiso y no es de su rol, o es de su rol pero no tiene rutas ni
+// puesto en ella (p. ej. operaciones en Despachos). Sin columna de acciones.
+function tablaSoloPrestada(t = current) { return permisoTabla(t) && (!tablaDelRol(t) || !tablaConTrabajo(t)); }
+// Fila prestada dentro de una tabla suya: la ve por el permiso, pero no es de sus rutas → 🔒
+function filaPrestada(row, t = current) {
+  if (!row || !permisoTabla(t) || tablaSoloPrestada(t)) return false;
+  if ((CTX?.tablas || []).some((x) => x.tabla === t)) return false;   // su tabla de puesto: todas son suyas
+  if (t === 'despachos_sonar') return !(isAuditor() && rutaEnAlcance(row.ruta));
+  return !(CTX?.ids || []).map(Number).includes(Number(row.ruta_id));
+}
+const HINT_PRESTADA = 'Solo para mirar: la ve por un permiso, no es de sus rutas';
 // Restricciones de rutas: SOLO el auditor (y admin) las crea/edita; despachador/afiliado las ven.
 function puedeGestionarRestricciones() { return isAdmin() || isAuditor() || (PREVIEW && PREVIEW.rol === 'auditor'); }
 // Móviles (números) del afiliado logueado (los trae mi_contexto en CTX.moviles)
@@ -146,6 +185,7 @@ function movilesAfiliado() { return new Set((CTX?.moviles || []).map((m) => Stri
 // Candado por fila (rowLocked): si la tabla marca `adminBypassLock`, NO aplica al admin
 // (p.ej. Resumen "Cerrado": el admin sí puede editar/borrar esas filas). Para el resto queda igual.
 function filaBloqueada(cfg, row) {
+  if (cfg && cfg === TABLES[current] && filaPrestada(row)) return true;   // 🔐 la ve por un permiso (sql/260)
   if (!cfg || !cfg.rowLocked || !cfg.rowLocked(row)) return false;
   return !(cfg.adminBypassLock && isAdmin());
 }
@@ -237,7 +277,15 @@ function conPqrsf(lista) {
   if (PREVIEW) return lista;   // simulando a otro usuario: el menu se queda como el suyo
   return puedeVerPqrsf() && TABLES.pqrsf && !lista.includes('pqrsf') ? [...lista, 'pqrsf'] : lista;
 }
-function visibleTables() { return conPqrsf(visibleTablesBase()); }
+function visibleTables() { return conPermisos(conPqrsf(visibleTablesBase())); }
+// 🔐 Las tablas prestadas (sql/260) se agregan a lo que ya ve, en el orden del menú: Despachos, las de las rutas,
+// Auditoría SONAR y Resumen. Las de las rutas tienen que estar activas (registerPuestoTables).
+function conPermisos(lista) {
+  if (PREVIEW || isAdmin()) return lista;
+  const orden = ['despachos', ...puestoTables, 'despachos_sonar', 'resumen'];
+  const extra = orden.filter((t) => permisoTabla(t) && TABLES[t] && !lista.includes(t));
+  return extra.length ? [...lista, ...extra] : lista;
+}
 function visibleTablesBase() {
   // Vista previa (admin simulando): el menú se reduce como el del usuario simulado
   if (PREVIEW) {
@@ -633,6 +681,7 @@ async function showApp(user) {
   if (CTX?.rol === 'despachador' && (CTX.tablas || []).length) {
     CTX.verDespachos = await calcVerDespachos(CTX.rutas, CTX.tablas, CTX.ids);
   }
+  await cargarPermisosTablas();   // 🔐 tablas que el administrador le prestó (sql/260); antes de armar el menú
   // Mostrar nombre + rol/puesto del usuario
   $('user-email').textContent = etiquetaUsuario(user);
   updateGpsStatus();
@@ -1341,7 +1390,9 @@ function selectTable(name, filtroInicial) {
   // Descargar Excel: admin y auditor pueden exportar la tabla que estén viendo
   // (Despachos, Auditoría SONAR, Resumen y sus tablas de puesto). La RLS limita las
   // filas a lo que le pertenece a cada quien y se respetan los filtros activos.
-  $('export-btn').hidden = !((isAdmin() || isAuditor() || isGestionHumana() || (isSeguridadVial() && TABLAS_VIAL.includes(name)))
+  // 🔐 También quien tenga el permiso de descargar esa tabla (sql/260): sale con los filtros que tenga puestos.
+  $('export-btn').hidden = !((isAdmin() || isAuditor() || isGestionHumana() || (isSeguridadVial() && TABLAS_VIAL.includes(name))
+      || permisoTabla(name, 'descargar'))
     && TABLES[name] && (TABLES[name].columns || []).length > 0);
   $('recon-btn').hidden = !(name === 'resumen' && (isAdmin() || isAuditor())); // Conciliar SONAR: auditor/admin en Resumen
   pqxPreparar(name);   // 🚍 Parque automotor: «📊 Ver como Excel» / «▤ Vista normal»
@@ -1360,6 +1411,7 @@ function selectTable(name, filtroInicial) {
   $('perfil-kick-btn').hidden = name !== 'perfiles' || !isAdmin(); // expulsar sesión: solo admin en Perfiles
   // sin "+ Nuevo" donde no aplica (el auditor no crea; tampoco en la vista previa "como auditor")
   $('new-btn').hidden = !!TABLES[name].readonly || afiliadoSoloLectura() || isCoordinador() || !!TABLES[name].noCreate
+    || (permisoTabla(name) && !tablaDelRol(name))   // 🔐 prestada (sql/260): solo para mirar
     // GH y Comunicaciones crea empleados (sql/250) y desde sql/258 también agrega vinculaciones al historial, como GH
     || (name === 'restricciones_rutas'
           ? !puedeGestionarRestricciones()                       // restricciones: solo auditor/admin crean
@@ -1509,7 +1561,7 @@ async function loadCheckOptions(source) {
       const { data } = await sb.from(current).select('ruta_id').not('ruta_id', 'is', null).limit(5000);
       const ids = new Set((data || []).map((x) => Number(x.ruta_id)));
       opts = opts.filter(([id]) => ids.has(Number(id)));
-    } else if (filtraComoDespachador()) {
+    } else if (filtraComoDespachador() && !permisoTabla(current)) {   // 🔐 con permiso de ver: todas las rutas (sql/260)
       // Despachos general: el despachador (o admin en vista previa) solo ve sus rutas permitidas
       const permIds = PREVIEW ? PREVIEW.ids : (CTX?.ids || []);
       const allow = new Set((permIds || []).map(Number));
@@ -1699,7 +1751,8 @@ function applyQueryFilters(qy, opts = {}) {
   // Despachador y auditor: solo despachos de SUS rutas (refuerzo en UI; RLS lo garantiza en BD).
   // El afiliado NO se filtra por ruta: se scopea por VEHÍCULO vía RLS (pp_sel_afil), sus rutas son [].
   // El coordinador tampoco: ve TODAS las rutas (solo lectura, sql/233); sus rutas también son [].
-  if (current === 'despachos' && !isAdmin() && !isAfiliado() && !isCoordinador()) {
+  // 🔐 Con el permiso de ver Despachos (sql/260) tampoco: la base le deja ver todas las rutas.
+  if (current === 'despachos' && !isAdmin() && !isAfiliado() && !isCoordinador() && !permisoTabla('despachos')) {
     const ids = CTX?.ids || [];
     qy = qy.in('ruta_id', ids.length ? ids : [-1]);
   }
@@ -6695,7 +6748,7 @@ function renderTable(cfg, rows, count, diaSel = false) {
       const esFutura = !!(cfg.dispatchable && frow && frow > hoyServidor()) && !DEV_LOCAL;
       if (locked) {
         act.appendChild(Object.assign(document.createElement('span'), {
-          className: 'lock-badge', textContent: '🔒', title: cfg.lockedHint || 'Bloqueado',
+          className: 'lock-badge', textContent: '🔒', title: filaPrestada(row) ? HINT_PRESTADA : (cfg.lockedHint || 'Bloqueado'),
         }));
       } else {
         if (cfg.dispatchable && !efIsAuditor()) { // el auditor no despacha: audita y cancela (abajo)
@@ -8252,7 +8305,7 @@ async function openEditor(row, inicial = null) {
 }
 async function _openEditorInterno(row, inicial = null) {
   const cfg = TABLES[current];
-  if (row && filaBloqueada(cfg, row)) { toast(cfg.lockedHint || 'Registro bloqueado', 'err'); return; }
+  if (row && filaBloqueada(cfg, row)) { toast(filaPrestada(row) ? HINT_PRESTADA : (cfg.lockedHint || 'Registro bloqueado'), 'err'); return; }
   // La fecha es clave: solo se opera el día actual.
   if (row && cfg.dispatchable && row.fecha) {
     const f = String(row.fecha).slice(0, 10);
@@ -8832,7 +8885,7 @@ $('modal-save').addEventListener('click', async () => {
 async function deleteRow(row) {
   const cfg = TABLES[current];
   if (cfg.noDelete) { toast('Esta tabla no permite eliminar registros', 'err'); return; }
-  if (filaBloqueada(cfg, row)) { toast(cfg.lockedHint || 'Registro bloqueado', 'err'); return; }
+  if (filaBloqueada(cfg, row)) { toast(filaPrestada(row) ? HINT_PRESTADA : (cfg.lockedHint || 'Registro bloqueado'), 'err'); return; }
   // Si el viaje ya fue despachado a SONAR, borrar la fila aquí NO lo cancela allá: se avisa.
   const yaSonar = cfg.dispatchable && row.sonar_regid;
   const ok = await confirmAction({
@@ -33838,9 +33891,10 @@ async function crearUsuarioForm() {
 const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'], gh_comunicaciones: ['GH y Comunicaciones', 'ok'], vigilante: ['Vigilante', 'inc'], coordinador: ['Coordinador', 'ok'], liquidaciones: ['Liquidaciones', 'ok'] };
 async function cargarUsuarios() {
   const cont = $('usr-lista'); if (!cont) return;
-  const { data, error } = await sb.rpc('usuarios_listar');
+  const [{ data, error }] = await Promise.all([sb.rpc('usuarios_listar'), permCargar()]);   // 🔐 y los permisos (sql/260)
   if (error) { cont.innerHTML = `<div class="cump-empty">Error: ${esc(error.message)}</div>`; return; }
   const list = data || [];
+  _ptab.usuarios = list;
   if (!list.length) { cont.innerHTML = '<div class="integ-vacio">— aún no hay usuarios —</div>'; return; }
   const propio = (CTX?.email || '').toLowerCase();
   cont.innerHTML = list.map((u) => {
@@ -33853,11 +33907,113 @@ async function cargarUsuarios() {
       + `<span class="usr-afil-e">${esc(u.email)}</span>`
       + (esAfi ? `<span class="usr-afil-v">🚗 ${u.vehiculos || 0}</span>` : '<span class="usr-afil-v"></span>')
       + (esAfi ? `<button class="btn usr-afil-edit" data-email="${esc(u.email)}" data-nombre="${esc(u.nombre || '')}">Editar vehículos</button>` : '')
+      + (permPuede(u.rol) ? (() => { const n = permDe(u.email).length;
+          return `<button class="btn usr-afil-perm${n ? ' con' : ''}" data-email="${esc(u.email)}" data-nombre="${esc(u.nombre || '')}" data-activo="${u.activo === false ? '0' : '1'}"`
+            + ` title="Tablas de la operación que puede ver o descargar en Excel">🔐 Permisos${n ? ' · ' + n : ''}</button>`; })() : '')
       + ((esYo || !isAdmin()) ? '' : `<button class="btn danger usr-afil-del" data-email="${esc(u.email)}" data-nombre="${esc(u.nombre || u.email)}">Eliminar</button>`)
       + `</div>`;
   }).join('');
   cont.querySelectorAll('.usr-afil-edit').forEach((b) => b.addEventListener('click', () => abrirEdicionAfiliado(b.dataset.email, b.dataset.nombre)));
   cont.querySelectorAll('.usr-afil-del').forEach((b) => b.addEventListener('click', () => eliminarUsuario(b.dataset.email, b.dataset.nombre)));
+  cont.querySelectorAll('.usr-afil-perm').forEach((b) => b.addEventListener('click', () => permAbrir(b.dataset.email, b.dataset.nombre, b.dataset.activo === '1')));
+}
+
+// 🔐 PERMISOS POR USUARIO (sql/260, 18/12/2026): qué tablas de la operación le presta el administrador a una cuenta, para
+// VER y para DESCARGAR EN EXCEL: Despachos, Auditoría SONAR, Resumen y las tablas de las rutas. Solo administración.
+// Lo prestado es solo para mirar: la base abre la lectura y nada más. Los roles son los mismos que acepta permisos_guardar.
+const PERM_ROLES = ['despachador', 'auditor', 'coordinador', 'gestion_humana', 'gh_comunicaciones'];
+const PERM_GENERALES = ['despachos', 'despachos_sonar', 'resumen'];
+let _ptab = { tablas: [], permisos: [], usuarios: [] };
+async function permCargar() {
+  _ptab.tablas = []; _ptab.permisos = [];
+  if (!isAdmin()) return;
+  try {
+    const { data, error } = await sb.rpc('permisos_listar');
+    if (error || !data?.ok) return;   // base sin sql/260: sin el botón
+    _ptab.tablas = data.tablas || []; _ptab.permisos = data.permisos || [];
+  } catch { /* sin el botón */ }
+}
+function permPuede(rol) { return isAdmin() && _ptab.tablas.length > 0 && PERM_ROLES.includes(rol); }
+function permDe(email) { const e = String(email || '').toLowerCase(); return _ptab.permisos.filter((p) => p.email === e); }
+function permEtiqueta(t) {
+  const lbl = TABLES[t]?.label || t;
+  return PERM_GENERALES.includes(t) ? lbl : 'Tabla ' + lbl;
+}
+function permAbrir(email, nombre, activo) {
+  if (!isAdmin()) return;
+  const quien = nombre || email;
+  const m = dcModal('ptab-modal', '🔐 Permisos de ' + quien, 'ptab-card');
+  const body = m.querySelector('.iv-modal-body');
+  const err = m.querySelector('[data-err]'); err.hidden = true;
+  const ok = m.querySelector('[data-ok]'); ok.hidden = false; ok.disabled = false; ok.textContent = 'Guardar permisos';
+  const actuales = new Map(permDe(email).map((p) => [p.tabla, p]));
+  const gen = PERM_GENERALES.filter((t) => _ptab.tablas.includes(t));
+  const rut = _ptab.tablas.filter((t) => !gen.includes(t))
+    .sort((x, y) => permEtiqueta(x).localeCompare(permEtiqueta(y), 'es', { numeric: true }));
+  const fila = (t) => {
+    const p = actuales.get(t), et = esc(permEtiqueta(t));
+    return `<tr data-t="${esc(t)}"><td>${et}</td>`
+      + `<td class="ptab-c"><input type="checkbox" data-k="ver"${p ? ' checked' : ''} aria-label="Ver ${et}"></td>`
+      + `<td class="ptab-c"><input type="checkbox" data-k="descargar"${p && p.descargar ? ' checked' : ''} aria-label="Descargar ${et} en Excel"></td></tr>`;
+  };
+  // «Copiar permisos de…»: las cuentas que ya tienen alguno (menos esta)
+  const conPerm = new Set(_ptab.permisos.map((p) => p.email));
+  const otros = (_ptab.usuarios || []).filter((u) => conPerm.has(String(u.email || '').toLowerCase())
+    && String(u.email || '').toLowerCase() !== String(email || '').toLowerCase());
+  const ult = permDe(email).map((p) => p.otorgado_en).filter(Boolean).sort().pop();
+  body.innerHTML = `
+    <p class="pf-aviso gris">Lo que marque aquí es <b>solo para mirar</b>. Con <b>Ver</b>, la persona ve la tabla completa, de todas las rutas,
+      pero no despacha, no edita ni crea nada en ella (lo de sus propias rutas lo sigue manejando como siempre).
+      Con <b>Descargar Excel</b> además le sale el botón para bajarla con los filtros que tenga puestos.</p>
+    ${activo ? '' : '<p class="pf-aviso ambar">Esta cuenta está inactiva: los permisos quedan guardados para cuando se active.</p>'}
+    <div class="ptab-barra">
+      <button type="button" class="btn" data-todo="ver">Ver en todas</button>
+      <button type="button" class="btn" data-todo="nada">Quitar todo</button>
+      ${otros.length ? `<label class="ptab-copiar">Copiar permisos de <select data-copiar><option value="">— elegir —</option>`
+        + otros.map((u) => `<option value="${esc(String(u.email).toLowerCase())}">${esc(u.nombre || u.email)} · ${permDe(u.email).length}</option>`).join('')
+        + `</select></label>` : ''}
+    </div>
+    <div class="ptab-scroll"><table class="ptab-tabla">
+      <thead><tr><th>Tabla</th><th class="ptab-c">Ver</th><th class="ptab-c">Descargar Excel</th></tr></thead>
+      <tbody><tr class="ptab-grupo"><td colspan="3">Pantallas generales</td></tr>${gen.map(fila).join('')}
+        ${rut.length ? `<tr class="ptab-grupo"><td colspan="3">Tablas de las rutas</td></tr>${rut.map(fila).join('')}` : ''}</tbody>
+    </table></div>
+    <p class="ptab-pie">La persona ve los cambios la próxima vez que entre o recargue la app.${ult ? ' Última vez que se guardaron: ' + esc(fechaLegible(String(ult).slice(0, 10))) + '.' : ''}</p>`;
+  const tb = body.querySelector('tbody');
+  const casillas = (tr) => [tr.querySelector('[data-k="ver"]'), tr.querySelector('[data-k="descargar"]')];
+  tb.addEventListener('change', (e) => {
+    const c = e.target; if (!c.matches('input[type="checkbox"]')) return;
+    const [v, d] = casillas(c.closest('tr'));
+    if (c === d && d.checked) v.checked = true;      // descargar sin ver no tiene sentido
+    if (c === v && !v.checked) d.checked = false;
+  });
+  body.querySelectorAll('[data-todo]').forEach((b) => b.addEventListener('click', () => {
+    tb.querySelectorAll('tr[data-t]').forEach((tr) => { const [v, d] = casillas(tr);
+      if (b.dataset.todo === 'ver') v.checked = true; else { v.checked = false; d.checked = false; } });
+  }));
+  const sel = body.querySelector('[data-copiar]');
+  if (sel) sel.addEventListener('change', () => {
+    if (!sel.value) return;
+    const src = new Map(permDe(sel.value).map((p) => [p.tabla, p]));
+    tb.querySelectorAll('tr[data-t]').forEach((tr) => { const [v, d] = casillas(tr), p = src.get(tr.dataset.t);
+      v.checked = !!p; d.checked = !!(p && p.descargar); });
+    toast('Permisos copiados. Revíselos y oprima «Guardar permisos».', 'ok');
+  });
+  ok.onclick = async () => {
+    const filas = [...tb.querySelectorAll('tr[data-t]')].map((tr) => { const [v, d] = casillas(tr);
+      return { tabla: tr.dataset.t, ver: v.checked || d.checked, descargar: d.checked }; }).filter((f) => f.ver);
+    ok.disabled = true; err.hidden = true;
+    try {
+      const { data, error } = await sb.rpc('permisos_guardar', { p_email: email, p_filas: filas });
+      if (error) throw error;
+      if (!data?.ok) { err.textContent = data?.error || 'No se pudo guardar.'; err.hidden = false; return; }
+      m.hidden = true;
+      toast(data.guardados ? `✓ ${data.guardados} permiso(s) para ${quien}. Los ve al recargar la app.` : `✓ ${quien} quedó sin permisos prestados.`, 'ok');
+      await cargarUsuarios();
+    } catch (e) { err.textContent = 'Error: ' + (e.message || e); err.hidden = false; }
+    finally { ok.disabled = false; }
+  };
+  m.hidden = false;
 }
 async function eliminarUsuario(email, nombre) {
   const ok = await confirmAction({
