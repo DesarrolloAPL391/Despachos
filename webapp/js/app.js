@@ -1357,8 +1357,7 @@ function selectTable(name, filtroInicial) {
   $('perfil-kick-btn').hidden = name !== 'perfiles' || !isAdmin(); // expulsar sesión: solo admin en Perfiles
   // sin "+ Nuevo" donde no aplica (el auditor no crea; tampoco en la vista previa "como auditor")
   $('new-btn').hidden = !!TABLES[name].readonly || afiliadoSoloLectura() || isCoordinador() || !!TABLES[name].noCreate
-    // GH y Comunicaciones crea empleados desde el 17/12 (sql/250); el historial lo sigue llenando la base sola (sql/244)
-    || (isGhComunicaciones() && name === 'perfil_vinculaciones')
+    // GH y Comunicaciones crea empleados (sql/250) y desde sql/258 también agrega vinculaciones al historial, como GH
     || (name === 'restricciones_rutas'
           ? !puedeGestionarRestricciones()                       // restricciones: solo auditor/admin crean
           : (isAuditor() || (PREVIEW && PREVIEW.rol === 'auditor'))); // resto: el auditor no crea
@@ -6792,9 +6791,8 @@ function renderTable(cfg, rows, count, diaSel = false) {
         // Gestión Humana edita la ficha de las personas (su RLS solo le deja Talento humano)
         if ((current !== 'restricciones_rutas' || puedeGestionarRestricciones())  // el ojito es de todos; el lapiz no
             && (efIsAdmin() || efIsAuditor() || filtraComoDespachador()
-            || (isGestionHumana() && (current === 'perfilsociodemografico' || current === 'perfil_vinculaciones')))
-            // GH y Comunicaciones VE el Perfil completo pero no lo edita (sql/244); filtraComoDespachador() le daría el lápiz
-            && !(isGhComunicaciones() && (current === 'perfilsociodemografico' || current === 'perfil_vinculaciones'))) {
+            // GH y Comunicaciones también edita el Perfil y el historial desde el 17/12 (sql/258: «tiene que editar»)
+            || (isGestionHumana() && (current === 'perfilsociodemografico' || current === 'perfil_vinculaciones')))) {
           const ed = Object.assign(document.createElement('button'), { className: 'act act-edit', innerHTML: ICON.edit });
           // No se edita una fecha adelantada (futura). El auditor sí audita días anteriores.
           if (esFutura) {
@@ -22166,7 +22164,7 @@ function pfRender(row, hist, sin) {
 
   m.querySelector('h3').textContent = '🪪 Ficha de la persona';
   // Editar abre el formulario de la tabla; solo tiene sentido estando en ella
-  m.querySelector('[data-editar]').hidden = !isTalentoHumano() || isGhComunicaciones() || current !== 'perfilsociodemografico';
+  m.querySelector('[data-editar]').hidden = !isTalentoHumano() || current !== 'perfilsociodemografico';   // GHC también (sql/258)
   m.querySelector('[data-cert]').hidden = !isTalentoHumano();
   m.querySelector('[data-hvdoc]').hidden = !isTalentoHumano();
   m.querySelector('[data-cedver]').hidden = !isTalentoHumano() || !_pfCedula;
@@ -24597,8 +24595,8 @@ const pfDocsPuede = () => isTalentoHumano();
 // Subir, cambiar o quitar la foto y la papelería: también GH y Comunicaciones desde el 17/12 (sql/250: "sí, dáselo,
 // lo deben de tener"); antes solo la veía y la descargaba (sql/244).
 const pfDocsEdita = () => pfDocsPuede();
-// La ⚙️ lista de chequeo (qué documento se pide a cada quien) sigue siendo de Gestión Humana y administración.
-const pfDocsLista = () => pfDocsPuede() && !isGhComunicaciones();
+// La ⚙️ lista de chequeo (qué documento se pide a cada quien): Talento humano completo, también GH y Comunicaciones (sql/258).
+const pfDocsLista = () => pfDocsPuede();
 // [tipo, icono, ejemplo de nombre]
 const PF_DOC_TIPOS = [
   ['Cédula', '🪪', 'Cédula (ambas caras)'],
