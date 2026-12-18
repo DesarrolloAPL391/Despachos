@@ -2931,6 +2931,10 @@ async function ofrecerReingreso(payload) {
     body.innerHTML = '<div class="cump-empty">No se encontró esa cédula. Intenta guardar de nuevo.</div>';
     return;
   }
+  // 🚌 (sql/257): un conductor que vuelve también dice qué vehículo va a manejar
+  const condRg = d.tipo === 'CONDUCTOR' && d.puede_reingresar;
+  if (condRg) await pfVehiculos();
+  const vehRg = condRg ? (pfVehDe(payload.__movil) || pfVehPorPlaca(payload.placa)) : null;
 
   const h = d.historial || [];
   body.innerHTML = `
@@ -2956,6 +2960,9 @@ async function ofrecerReingreso(payload) {
             <input type="date" id="rg-fecha" value="${esc(payload.fecha_ingreso || '')}"></label>
           <label>Cargo <input type="text" id="rg-cargo" value="${esc(payload.cargo || d.cargo || '')}"></label>
           <label>Área <input type="text" id="rg-area" value="${esc(payload.area || d.area || '')}"></label>
+          ${condRg ? `<label>🚌 Vehículo que va a manejar *
+            <select id="rg-veh">${pfVehOpciones(vehRg && vehRg.activo ? vehRg.ni : '')}</select></label>
+          <div class="gs-nota" id="rg-veh-info"></div>` : ''}
           <div class="err" id="rg-err" hidden></div>
           <div class="gs-acciones">
             <button type="button" class="btn" id="rg-ok">🔁 Registrar el reingreso</button>
@@ -2968,12 +2975,25 @@ async function ofrecerReingreso(payload) {
 
   const b = body.querySelector('#rg-ok');
   if (b) b.addEventListener('click', () => registrarReingreso(d.cedula));
+  const selRg = body.querySelector('#rg-veh');
+  if (selRg) {
+    const pintar = () => {
+      const v = pfVehDe(selRg.value);
+      $('rg-veh-info').innerHTML = v ? '✅ Del parque automotor: ' + pfVehResumen(v)
+        : 'Al elegirlo se traen del parque automotor la placa, el centro de costos y el propietario.';
+    };
+    selRg.addEventListener('change', pintar);
+    enhanceSelect(selRg);
+    pintar();
+  }
 }
 
 async function registrarReingreso(cedula) {
   const e = $('rg-err'), b = $('rg-ok');
   const fecha = ($('rg-fecha') || {}).value || '';
   if (!fecha) { e.textContent = 'Indica la fecha de ingreso.'; e.hidden = false; return; }
+  const veh = $('rg-veh');   // 🚌 solo sale si es conductor (sql/257)
+  if (veh && !veh.value) { e.textContent = 'Elige el vehículo que va a manejar.'; e.hidden = false; return; }
   e.hidden = true;
   b.disabled = true; b.textContent = 'Registrando…';
   try {
@@ -2982,6 +3002,7 @@ async function registrarReingreso(cedula) {
       p_cargo: ($('rg-cargo') || {}).value || null,
       p_area: ($('rg-area') || {}).value || null,
       p_activar: false,
+      p_movil: veh ? veh.value : null,
     });
     if (error) throw error;
     if (!data || !data.ok) { e.textContent = (data && data.error) || 'No se pudo registrar.'; e.hidden = false; return; }
@@ -8462,6 +8483,8 @@ async function _openEditorInterno(row, inicial = null) {
   if (cfg.vehByRoute) await setupVehByRoute(form, cfg.vehByRoute);
   if (cfg.routeByPuesto && cfg.puesto) await setupRouteByPuesto(form, cfg.routeByPuesto, cfg.puesto);
   if (cfg.vehByGroup) await setupVehByGroup(form, cfg.vehByGroup);
+  // 🚌 Perfil (sql/257): el vehículo del conductor trae placa, centro de costos y propietario del parque
+  if (current === 'perfilsociodemografico') await setupPerfilVehiculo(form);
 
   // Buscadores en las listas largas (conductor, vehículo, ruta, etc.)
   form.querySelectorAll('select[data-type="fk"]:not(:disabled), select[data-type="sonardrv"]:not(:disabled), select[data-type="textsel"]:not(:disabled)').forEach(enhanceSelect);
@@ -8499,6 +8522,100 @@ async function setupRestriccionAutofill(form) {
       toast('Datos del propietario traídos del parque', 'ok');
     } catch (e) { /* informativo: si falla, el auditor los llena a mano */ }
   });
+}
+
+// ---------- 🚌 Vehículo del conductor en el Perfil sociodemográfico (sql/257) ----------
+// «Cuando es un conductor que va a trabajar con la empresa, se debe pedir el vehículo que va a manejar»:
+// al elegirlo se traen del parque automotor la placa, el centro de costos y el propietario (afiliado).
+// Va en «Nuevo» del Perfil, en el reingreso y en Contratar de Aspirantes; en los dos últimos la base
+// (_perfil_vehiculo) vuelve a buscar el bus en el parque, no se fía de lo que mande la pantalla.
+let _pfVeh = null;   // { lista: [{ ni, placa, cc, prop, activo }], en: ms }
+const pfPlacaNorm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+async function pfVehiculos(forzar = false) {
+  if (!forzar && _pfVeh && Date.now() - _pfVeh.en < 10 * 60 * 1000) return _pfVeh.lista;
+  try {
+    const { data, error } = await sb.from('parque_automotor')
+      .select('numero_interno,placa,centro_costos,propietario,estado').order('numero_interno').range(0, 999);
+    if (error) throw error;
+    const lista = (data || []).filter((v) => String(v.numero_interno || '').trim()).map((v) => ({
+      ni: String(v.numero_interno).trim(), placa: v.placa || '', cc: v.centro_costos || '', prop: v.propietario || '',
+      activo: !/desvinculado/i.test(v.estado || ''),
+    }));
+    _pfVeh = { lista, en: Date.now() };
+    return lista;
+  } catch (e) { return (_pfVeh && _pfVeh.lista) || []; }
+}
+const pfVehDe = (ni) => {
+  const k = String(ni || '').trim().toUpperCase();
+  return k ? (((_pfVeh && _pfVeh.lista) || []).find((v) => v.ni.toUpperCase() === k) || null) : null;
+};
+const pfVehPorPlaca = (placa) => {
+  const p = pfPlacaNorm(placa);
+  return p ? (((_pfVeh && _pfVeh.lista) || []).find((v) => pfPlacaNorm(v.placa) === p) || null) : null;
+};
+// Opciones: los vehículos activos del parque; uno desvinculado solo si es el que ya tenía la persona.
+function pfVehOpciones(sel = '') {
+  const lista = (_pfVeh && _pfVeh.lista) || [];
+  return '<option value="">— Escriba el móvil o la placa —</option>' + lista
+    .filter((v) => v.activo || v.ni === sel)
+    .map((v) => `<option value="${esc(v.ni)}"${v.ni === sel ? ' selected' : ''}>${esc(v.ni)} · ${esc(v.placa || 'sin placa')}${v.activo ? '' : ' (desvinculado)'}</option>`)
+    .join('');
+}
+const pfVehResumen = (v) => (v
+  ? `Placa <b>${esc(v.placa || '—')}</b> · Centro de costos <b>${esc(v.cc || '—')}</b> · Propietario <b>${esc(v.prop || '—')}</b>`
+  : '');
+
+// En el formulario del Perfil: el campo «🚌 Vehículo que va a manejar» (solo conductores) va antes del
+// centro de costos. NO se guarda (no tiene data-key): llena placa, centro de costos y propietario, que
+// quedan de solo lectura mientras el vehículo esté elegido. Al abrir una ficha no se pisa nada: solo se
+// llenan cuando alguien elige el vehículo (un retirado conserva los datos del bus que manejó entonces).
+async function setupPerfilVehiculo(form) {
+  const tipo = form.querySelector('[data-key="tipo"]');
+  const ccWrap = form.querySelector('[data-field-key="centro_costos"]');
+  if (!tipo || !ccWrap) return;
+  await pfVehiculos();
+  const campos = ['placa', 'centro_costos', 'nombre_propietario'].map((k) => form.querySelector(`[data-key="${k}"]`));
+  const actual = editing ? pfVehPorPlaca(editing.placa) : null;
+  const wrap = document.createElement('label');
+  wrap.className = 'field'; wrap.dataset.fieldKey = 'pf_vehiculo';
+  wrap.innerHTML = `<span>🚌 Vehículo que va a manejar${editing ? '' : ' *'}</span>
+    <select id="pf-veh">${pfVehOpciones(actual ? actual.ni : '')}</select>
+    <span class="field-hint" id="pf-veh-info"></span>`;
+  ccWrap.parentNode.insertBefore(wrap, ccWrap);
+  const sel = wrap.querySelector('#pf-veh'), info = wrap.querySelector('#pf-veh-info');
+  let elegido = false;
+  const aplicar = () => {
+    const cond = tipo.value === 'CONDUCTOR';
+    wrap.style.display = cond ? '' : 'none';
+    const v = cond ? pfVehDe(sel.value) : null;
+    const fijo = !!(v && elegido);
+    const vals = v ? [v.placa, v.cc, v.prop] : [];
+    if (fijo) campos.forEach((el, i) => { if (el && !el.disabled) el.value = vals[i] || ''; });
+    campos.forEach((el) => { if (el && !el.disabled) el.readOnly = fijo; });
+    let txt = '';
+    if (v) {
+      const igual = campos.every((el, i) => !el || String(el.value || '').trim().toUpperCase() === String(vals[i] || '').trim().toUpperCase());
+      txt = (fijo ? '✅ Traído del parque automotor: ' : '🚌 En el parque automotor: ') + pfVehResumen(v)
+        + (!fijo && !igual ? '<br>⚠️ La ficha tiene otros datos. Si este es el vehículo que maneja ahora, elíjalo otra vez para actualizarlos.' : '');
+    } else if (cond) {
+      txt = editing && editing.placa && !actual
+        ? `⚠️ La placa de la ficha (${esc(editing.placa)}) no está en el parque automotor. Elija el vehículo que maneja para traer sus datos.`
+        : 'Al elegirlo se traen del parque automotor la placa, el centro de costos y el propietario.';
+    }
+    info.innerHTML = txt;
+  };
+  sel.addEventListener('change', () => { elegido = !!sel.value; aplicar(); });
+  tipo.addEventListener('change', aplicar);
+  enhanceSelect(sel);
+  aplicar();
+}
+
+// Al guardar: si se está vinculando a un conductor (nuevo, reactivado o que pasa a conductor), el vehículo es obligatorio.
+function pfVehiculoFalta(payload) {
+  const sel = $('pf-veh');
+  if (!sel || payload.tipo !== 'CONDUCTOR' || sel.value) return '';
+  const vincula = !editing || editing.tipo !== 'CONDUCTOR' || (editing.estado !== 'ACTIVO' && payload.estado === 'ACTIVO');
+  return vincula ? 'Elija el vehículo que va a manejar el conductor (🚌 en la sección Laboral): de ahí salen la placa, el centro de costos y el propietario.' : '';
 }
 
 function closeModal() { $('modal').hidden = true; editing = null; }
@@ -8565,6 +8682,12 @@ $('modal-save').addEventListener('click', async () => {
   // contexto) respeta lo que elija el formulario.
   if (current === 'resumen' && !editing && !isAdmin() && CTX?.despachador_id != null) {
     payload.despachador_id = CTX.despachador_id;
+  }
+
+  // 🚌 (sql/257): al vincular a un conductor se pide el vehículo que va a manejar
+  if (current === 'perfilsociodemografico') {
+    const falta = pfVehiculoFalta(payload);
+    if (falta) { expandarTodasSecciones($('edit-form')); err.textContent = falta; err.hidden = false; $('pf-veh')?.closest('.field')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   }
 
   // Validar requeridos y mínimos (omitiendo los campos bloqueados/ocultos)
@@ -8666,8 +8789,9 @@ $('modal-save').addEventListener('click', async () => {
     // REINGRESO. En vez del mensaje de clave duplicada, se muestra su historial y se ofrece
     // registrarlo (sql/143).
     if (!editing && current === 'perfilsociodemografico' && esErrorDuplicado(res.error)) {
+      const movilElegido = ($('pf-veh') || {}).value || '';   // 🚌 sql/257: pasa al reingreso
       closeModal();
-      await ofrecerReingreso(payload);
+      await ofrecerReingreso({ ...payload, __movil: movilElegido });
       return;
     }
     err.textContent = res.error.message; err.hidden = false; return;
@@ -19591,7 +19715,10 @@ async function sincronizarLiq() {
       const d = q.data || {};
       if (d.esperando) continue;
       if (!d.ok) { toast(d.error || 'No se pudo procesar.', 'err'); return; }
-      toast(`Listo: ${d.nuevas || 0} nueva(s), ${d.actualizadas || 0} actualizada(s).`, 'ok');
+      // sql/256: lo que se borró de la hoja también sale de la base (con freno si la descarga viene a medias).
+      toast(`Listo: ${d.nuevas || 0} nueva(s), ${d.actualizadas || 0} actualizada(s)` +
+        (d.borradas ? `, ${d.borradas} quitada(s) porque ya no están en la hoja` : '') + '.', 'ok');
+      if (d.nota_borrado) toast(d.nota_borrado, 'err');
       _liqCat = null;
       _liqCarCache.clear();
       // Se queda en la pantalla donde estaba (la lista, o lo que hay que corregir: así se ve que
@@ -19599,7 +19726,7 @@ async function sincronizarLiq() {
       if (currentView === 'liquidaciones') await (_liq.vista === 'revisar' ? liqVerRevisar() : openLiquidaciones({ mantener: true }));
       return;
     }
-    toast('La hoja está tardando más de lo normal. Se intentará sola mañana a las 5:40 a.m.', 'err');
+    toast('La hoja está tardando más de lo normal. Se intentará sola en la próxima descarga automática (cada 30 min de 9:00 a 15:00, y a las 5:40 a.m.).', 'err');
   } catch (e) { toast('No se pudo actualizar: ' + (e.message || e), 'err'); }
   finally { if ($('liq-sync')) { $('liq-sync').disabled = false; $('liq-sync').textContent = '🔄 Traer lo nuevo de la hoja'; } }
 }
@@ -29856,6 +29983,8 @@ async function openAspirante(id) {
       aspPintar();
       refrescarAspNuevos();
     }
+    // 🚌 sql/257: la lista del parque para elegir el vehículo al Contratar a un conductor
+    if (a.etapa === 'POR_CONTRATAR' && (a.tipo || 'CONDUCTOR') === 'CONDUCTOR') await pfVehiculos();
     renderAspirante(a, hist || []);
   } catch (e) {
     body.innerHTML = `<div class="rst-empty">Error: ${esc(e.message || e)}</div>`;
@@ -29919,6 +30048,8 @@ function aspContratarHtml(a) {
       <label class="aspd-f"><span>Salario</span><input type="number" data-c="salario" min="0" step="1000" value="${PST_SMMLV}"></label>
       <label class="aspd-f"><span>Área</span><select data-c="area"><option value=""></option>${opts(areas, area)}</select></label>
       <label class="aspd-f"><span>Código</span><input type="text" data-c="codigo" maxlength="20" placeholder="Opcional"></label>
+      ${cond ? `<label class="aspd-f"><span>🚌 Vehículo que va a manejar *</span><select data-c="movil">${pfVehOpciones('')}</select></label>
+      <p class="muted aspd-ancho" data-veh-info></p>` : ''}
     </div>
     ${aspDescarteHtml()}
     <div class="aspd-acc"><span class="spacer"></span>
@@ -30096,18 +30227,35 @@ function renderAspirante(a, hist) {
     const ok = await confirmAction({ title: '¿Reabrir aspirante?', lead: `${a.nombre} vuelve a ${ASP_ETAPA_LBL[a.etapa_descarte] || '📄 Documentos'}.`, okLabel: 'Reabrir' });
     if (ok) ejecutar('aspirante_reabrir', { p_id: a.id }, 'Aspirante reabierto');
   });
+  // 🚌 (sql/257): el vehículo que va a manejar; debajo, lo que se traerá del parque
+  const selVeh = body.querySelector('[data-c="movil"]');
+  if (selVeh) {
+    const inf = body.querySelector('[data-veh-info]');
+    const pintar = () => {
+      const v = pfVehDe(selVeh.value);
+      inf.innerHTML = v ? '✅ Del parque automotor: ' + pfVehResumen(v)
+        : 'Al elegirlo se traen del parque automotor la placa, el centro de costos y el propietario.';
+    };
+    selVeh.addEventListener('change', pintar);
+    enhanceSelect(selVeh);
+    pintar();
+  }
   body.querySelector('[data-contratar]')?.addEventListener('click', async () => {
     const v = (k) => body.querySelector(`[data-c="${k}"]`).value.trim();
     if (!v('fecha')) { toast('Indica la fecha de ingreso.', 'err'); return; }
+    const veh = selVeh ? pfVehDe(selVeh.value) : null;
+    if (selVeh && !veh) { toast('Elige el vehículo que va a manejar.', 'err'); return; }
     const ok = await confirmAction({
       title: '¿Contratar?',
-      lead: `${a.nombre} quedará como ${cond ? 'CONDUCTOR' : 'ADMINISTRATIVO'} ACTIVO (${v('cargo') || a.cargo || 'CONDUCTOR'}) en el Perfil sociodemográfico${per ? ' (REINGRESO)' : ''}, con ingreso el ${fechaLegible(v('fecha'))}.`,
+      lead: `${a.nombre} quedará como ${cond ? 'CONDUCTOR' : 'ADMINISTRATIVO'} ACTIVO (${v('cargo') || a.cargo || 'CONDUCTOR'}) en el Perfil sociodemográfico${per ? ' (REINGRESO)' : ''}, con ingreso el ${fechaLegible(v('fecha'))}.`
+        + (veh ? ` Manejará el ${veh.ni} (placa ${veh.placa || '—'}, centro de costos ${veh.cc || '—'}).` : ''),
       okLabel: 'Contratar',
     });
     if (!ok) return;
     ejecutar('aspirante_contratar', {
       p_id: a.id, p_fecha_ingreso: v('fecha'), p_cargo: v('cargo'), p_tipo_contrato: v('contrato') || null,
       p_salario: v('salario') ? Number(v('salario')) : null, p_area: v('area') || null, p_codigo: v('codigo') || null,
+      p_movil: veh ? veh.ni : null,
     }, '✅ Contratado: ya está en el Perfil sociodemográfico', () => pfRecordarDocs(a.cedula));   // 📎 sus documentos (sql/250)
   });
   body.querySelector('[data-ir-perfil]')?.addEventListener('click', () => {
