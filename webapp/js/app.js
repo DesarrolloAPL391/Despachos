@@ -896,6 +896,8 @@ function buildSidebar() {
   if (vis.includes('pqrsf')) {
     const gPq = addNavGroup(nav, '📣', 'PQRSF', 'pqrsf');
     addTableBtn(gPq, 'pqrsf');
+    // ➕ Registrar: solo administración y Gestión Humana y Comunicaciones (sql/259)
+    if (puedeRegistrarPqrsf()) addNavAction(gPq, '➕', 'Registrar PQRSF', () => openPqrRegistrar(), 'nav-pqr-nueva');
     const gPs = addNavGroup(gPq, '📊', 'Estadísticas', 'pqrstats');
     PQS_BLOQUES.forEach((b) => {
       const n = PQR_VENC || PQR_SIN; // vencidas si las hay; si no, lo que falta por responder
@@ -1349,6 +1351,7 @@ function selectTable(name, filtroInicial) {
   const bSin = $('sin-sync-btn'); if (bSin) bSin.hidden = name !== 'siniestros' || !puedeVerVial();
   const bInf = $('inf-imp-btn'); if (bInf) bInf.hidden = !['infracciones_transito', 'accidentes_transito'].includes(name) || !puedeVerInfracciones();
   const bPqr = $('pqr-sync-btn'); if (bPqr) bPqr.hidden = name !== 'pqrsf' || !puedeTraerPqrsf();
+  const bPqn = $('pqr-nueva-btn'); if (bPqn) bPqn.hidden = name !== 'pqrsf' || !puedeRegistrarPqrsf();
   // Al abrir PQRSF, si la hoja lleva rato sin traerse, se trae sola. Sin await: la pantalla
   // se pinta ya y la sincronización va por detrás.
   if (name === 'pqrsf') pqrsfAutoSync();
@@ -18192,6 +18195,7 @@ function openPqrsf(row) {
     row.estado_app ? `<span class="chip chip-blue">${esc(row.estado_app)}</span>` : '',
     row.urgencia ? `<span class="chip chip-amber">${esc(row.urgencia)}</span>` : '',
     row.origen === 'WEB' ? '<span class="chip chip-green">🌐 La radicó el usuario</span>' : '',
+    row.origen === 'ERP' ? '<span class="chip chip-blue">🏢 Registrada en el ERP</span>' : '',
     row.anonima ? '<span class="chip chip-gray">ANÓNIMA</span>' : '',
   ].filter(Boolean).join(' ');
   const wa = (tel) => {
@@ -18298,17 +18302,18 @@ async function openPqrRuteo() {
   }
 }
 
+const PQR_GRUPOS_TXT = {
+  'EL SERVICIO': 'Con el servicio y el recorrido',
+  'COMO MANEJA': 'Con la forma de manejar',
+  'ALGO GRAVE': 'Algo grave: seguridad, agresión, accidente',
+  'EL BUS': 'Con el estado del bus',
+  'TRAMITES': 'Trámites, reclamos y felicitaciones',
+};
 function renderPqrRuteo() {
   const d = _pqrRut.d || {}; const w = d.web || {}; const body = $('pst-body');
   const mots = d.motivos || []; const dest = d.destinos || [];
   const link = pqrLinkPublico();
-  const GT = {
-    'EL SERVICIO': 'Con el servicio y el recorrido',
-    'COMO MANEJA': 'Con la forma de manejar',
-    'ALGO GRAVE': 'Algo grave: seguridad, agresión, accidente',
-    'EL BUS': 'Con el estado del bus',
-    'TRAMITES': 'Trámites, reclamos y felicitaciones',
-  };
+  const GT = PQR_GRUPOS_TXT;
   let h = '';
 
   // El link, que es lo primero que alguien va a venir a buscar acá
@@ -18406,6 +18411,246 @@ async function guardarPqrRuteo() {
   } finally {
     b.disabled = false; b.textContent = '💾 Guardar el reparto';
   }
+}
+
+// ---- ➕ Registrar una PQRSF dentro del ERP (sql/259) ----
+// Para la que llega por teléfono, WhatsApp, correo, en persona o por la página web. Solo
+// administración y Gestión Humana y Comunicaciones (pedido del 17/12/2026); la base lo vuelve a
+// comprobar. Queda con radicado PQR-AAAA-NNNN (el mismo consecutivo del link) y asignada por
+// motivo, con el mismo reparto de 🌐 Radicación del usuario.
+function puedeRegistrarPqrsf() { return isAdmin() || isGhComunicaciones(); }
+const PQR_MEDIOS = [['TELEFONICO', '📞 Llamada'], ['WHATSAAP', '💬 WhatsApp'], ['CORREO', '✉️ Correo'],
+  ['PRESENCIAL', '🧍 En persona'], ['PAGINA WEB', '🌐 Página web']];
+let _pqrNueva = { cat: null, dest: {}, adj: [] };
+const pqrDiaMas = (ymd, n) => {
+  const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+// Igual que pqrsf_plazo() en la base: 3 días, y si cae en fin de semana, 6.
+const pqrPlazoDe = (ymd) => {
+  const dow = new Date(pqrDiaMas(ymd, 3) + 'T12:00:00Z').getUTCDay();
+  return pqrDiaMas(ymd, dow === 0 || dow === 6 ? 6 : 3);
+};
+function pqrLeerArchivo(file) {
+  return new Promise((res) => {
+    const fr = new FileReader();
+    fr.onerror = () => res(null);
+    if (!/^image\//.test(file.type)) {
+      fr.onload = () => res({ nombre: file.name, tipo_mime: file.type, archivo: fr.result });
+      fr.readAsDataURL(file);
+      return;
+    }
+    fr.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const f = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight));
+        const cv = document.createElement('canvas');
+        cv.width = Math.round(img.naturalWidth * f); cv.height = Math.round(img.naturalHeight * f);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        res({ nombre: file.name, tipo_mime: 'image/jpeg', archivo: cv.toDataURL('image/jpeg', 0.72) });
+      };
+      img.onerror = () => res(null);
+      img.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+
+async function openPqrRegistrar() {
+  if (!puedeRegistrarPqrsf()) return;
+  const m = dcModal('pqr-nueva-modal', '➕ Registrar PQRSF', 'perm-card');
+  const body = m.querySelector('.iv-modal-body');
+  const ok = m.querySelector('[data-ok]'); const err = m.querySelector('[data-err]');
+  ok.hidden = true; err.hidden = true;
+  body.innerHTML = '<div class="loading">Cargando los motivos…</div>';
+  m.hidden = false;
+  try {
+    if (!_pqrNueva.cat) {
+      const [c, r] = await Promise.all([sb.rpc('pqrsf_catalogo'), sb.rpc('pqrsf_ruteo_ver')]);
+      if (c.error) throw c.error;
+      if (!c.data || !c.data.ok) throw new Error('No llegaron los motivos.');
+      _pqrNueva.cat = c.data;
+      _pqrNueva.dest = {};
+      ((r.data && r.data.motivos) || []).forEach((x) => { _pqrNueva.dest[x.motivo] = x; });
+    }
+  } catch (e) {
+    body.innerHTML = `<div class="cump-empty">No se pudieron cargar los motivos.<br><small>${esc(e.message || e)}</small></div>`;
+    return;
+  }
+  pqrPintarRegistro(m);
+}
+
+function pqrPintarRegistro(m) {
+  const body = m.querySelector('.iv-modal-body');
+  const ok = m.querySelector('[data-ok]'); const err = m.querySelector('[data-err]');
+  const cat = _pqrNueva.cat || {}; const hoy = hoyServidor();
+  _pqrNueva.adj = [];
+  const grupos = [];
+  (cat.motivos || []).forEach((x) => {
+    let g = grupos.find((y) => y.g === x.grupo);
+    if (!g) { g = { g: x.grupo, l: [] }; grupos.push(g); }
+    g.l.push(x);
+  });
+  body.innerHTML = `
+    <div class="iv-form">
+      <label class="field"><span>¿Por dónde llegó? *</span><select id="pqn-medio"><option value="">Elija…</option>
+        ${PQR_MEDIOS.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('')}</select></label>
+      <label class="field"><span>Llegó el *</span><input type="date" id="pqn-frec" value="${hoy}" max="${hoy}" min="${pqrDiaMas(hoy, -30)}"></label>
+      <label class="field"><span>Hora en que llegó</span><input type="time" id="pqn-hrec"></label>
+      <label class="field full"><span>¿Qué pasó? (motivo) *</span><select id="pqn-mot"><option value="">Elija el motivo…</option>
+        ${grupos.map((g) => `<optgroup label="${esc(PQR_GRUPOS_TXT[g.g] || g.g || 'Otros')}">${
+          g.l.map((x) => `<option value="${esc(x.motivo)}">${esc(x.titulo)}</option>`).join('')}</optgroup>`).join('')}</select></label>
+      <div class="full pf-aviso" id="pqn-info" hidden></div>
+      <label class="field full"><span>Lo que contó el usuario *</span>
+        <textarea id="pqn-desc" rows="5" maxlength="4000" placeholder="Qué pasó, dónde, a qué hora, en qué bus. Lo más parecido a como lo contó el usuario."></textarea>
+        <small id="pqn-cuenta">0 / 4.000 (mínimo 20)</small></label>
+      <label class="field"><span>Día del suceso *</span><input type="date" id="pqn-fsuc" value="${hoy}" max="${hoy}"></label>
+      <label class="field"><span>Hora del suceso</span><input type="time" id="pqn-hsuc"></label>
+      <label class="field"><span>Ruta</span><select id="pqn-ruta"><option value="">—</option>
+        ${(cat.rutas || []).map((r) => `<option>${esc(r)}</option>`).join('')}</select></label>
+      <label class="field"><span>Número del bus <b id="pqn-mov-req" hidden>*</b></span>
+        <input id="pqn-mov" inputmode="numeric" maxlength="5" placeholder="Ej: 4 dígitos"></label>
+      <label class="full pqr-chk" id="pqn-sinmov-w" style="white-space:normal" hidden><input type="checkbox" id="pqn-sinmov"> El usuario no sabe el número del bus</label>
+      <label class="field full"><span>Lugar</span><input id="pqn-dir" maxlength="200" placeholder="Dirección, barrio, paradero o estación"></label>
+      <label class="full pqr-chk" style="white-space:normal"><input type="checkbox" id="pqn-anon"> Anónima: el usuario no quiso dar sus datos (no se le podrá responder)</label>
+      <div class="field full" id="pqn-datos"><div class="iv-form">
+        <label class="field"><span>Nombre del usuario *</span><input id="pqn-nom" maxlength="120"></label>
+        <label class="field"><span>Celular</span><input id="pqn-tel" inputmode="numeric" maxlength="15"></label>
+        <label class="field"><span>Correo</span><input type="email" id="pqn-cor" maxlength="120"></label>
+        <small class="field full">Al menos el celular o el correo: con eso se le responde y él consulta su PQRSF en el link.</small>
+      </div></div>
+      <label class="field full"><span>Soportes (hasta 3: fotos, PDF, pantallazos del chat o del correo)</span>
+        <input type="file" id="pqn-file" accept="image/*,application/pdf" multiple></label>
+      <div class="field full" id="pqn-adjs"></div>
+    </div>`;
+
+  const motDe = () => (cat.motivos || []).find((x) => x.motivo === $('pqn-mot').value);
+  const pintarInfo = () => {
+    const x = motDe(); const caja = $('pqn-info');
+    const pide = !!(x && x.pide_movil);
+    $('pqn-mov-req').hidden = !pide; $('pqn-sinmov-w').hidden = !pide;
+    if (!x) { caja.hidden = true; return; }
+    const d = _pqrNueva.dest[x.motivo] || {};
+    const frec = $('pqn-frec').value || hoy;
+    caja.hidden = false;
+    caja.innerHTML = `<span class="chip ${x.tipo === 'QUEJA' ? 'chip-red' : x.tipo === 'FELICITACIONES' ? 'chip-green' : 'chip-blue'}">${esc(x.tipo || '')}</span>
+      ${d.urgente ? '<span class="chip chip-amber">URGENTE</span>' : ''}
+      ${d.destino ? ` Le llega a <b>${esc(d.destino)}</b> ·` : ''} responder a más tardar el <b>${esc(fechaLegible(pqrPlazoDe(frec)))}</b>
+      ${x.ayuda ? `<br><small>${esc(x.ayuda)}</small>` : ''}`;
+  };
+  $('pqn-mot').addEventListener('change', pintarInfo);
+  $('pqn-frec').addEventListener('change', () => {
+    const f = $('pqn-frec').value; if (f) $('pqn-fsuc').max = f;
+    pintarInfo();
+  });
+  $('pqn-desc').addEventListener('input', () => {
+    const n = $('pqn-desc').value.trim().length;
+    $('pqn-cuenta').textContent = `${n.toLocaleString('es-CO')} / 4.000${n < 20 ? ' (mínimo 20)' : ''}`;
+  });
+  $('pqn-anon').addEventListener('change', () => { $('pqn-datos').hidden = $('pqn-anon').checked; });
+  const pintarAdjs = () => {
+    $('pqn-adjs').innerHTML = _pqrNueva.adj.map((a, i) => `<span class="chip chip-gray">📎 ${esc((a.nombre || 'soporte').slice(0, 30))}
+      <button type="button" class="icon-btn" data-quitar="${i}" aria-label="Quitar">✕</button></span>`).join(' ');
+  };
+  $('pqn-adjs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-quitar]'); if (!b) return;
+    _pqrNueva.adj.splice(Number(b.dataset.quitar), 1); pintarAdjs();
+  });
+  $('pqn-file').addEventListener('change', async (e) => {
+    const files = [...(e.target.files || [])];
+    e.target.value = '';
+    for (const f of files) {
+      if (_pqrNueva.adj.length >= 3) { toast('Máximo 3 soportes.', 'err'); break; }
+      const a = await pqrLeerArchivo(f);
+      if (!a) { toast(`No se pudo leer ${f.name}.`, 'err'); continue; }
+      if (a.archivo.length > 2000000) { toast(`${f.name} es muy pesado (máximo ~1,5 MB).`, 'err'); continue; }
+      _pqrNueva.adj.push(a);
+    }
+    pintarAdjs();
+  });
+
+  const datos = () => ({
+    medio: $('pqn-medio').value,
+    fecha_recibido: $('pqn-frec').value,
+    hora_recibido: $('pqn-hrec').value || null,
+    motivo: $('pqn-mot').value,
+    descripcion: $('pqn-desc').value.trim(),
+    fecha_suceso: $('pqn-fsuc').value,
+    hora_suceso: $('pqn-hsuc').value || null,
+    ruta: $('pqn-ruta').value,
+    movil: $('pqn-mov').value.trim(),
+    sin_movil: $('pqn-sinmov').checked,
+    direccion: $('pqn-dir').value.trim(),
+    anonima: $('pqn-anon').checked,
+    nombre: $('pqn-anon').checked ? '' : $('pqn-nom').value.trim(),
+    telefono: $('pqn-anon').checked ? '' : $('pqn-tel').value.trim(),
+    correo: $('pqn-anon').checked ? '' : $('pqn-cor').value.trim(),
+  });
+  const validar = (d) => {
+    if (!d.medio) return 'Elija por dónde llegó la PQRSF.';
+    if (!d.fecha_recibido) return 'Falta el día en que llegó.';
+    if (!d.motivo) return 'Elija el motivo.';
+    if (d.descripcion.length < 20) return 'Escriba lo que contó el usuario: al menos 20 letras.';
+    if (!d.fecha_suceso) return 'Falta el día del suceso.';
+    if (d.fecha_suceso > d.fecha_recibido) return 'El suceso no puede ser después del día en que llegó.';
+    const mov = d.movil.replace(/\D/g, '');
+    if (mov && (mov.length < 3 || mov.length > 5)) return 'El número del bus son de 3 a 5 dígitos.';
+    const x = motDe();
+    if (x && x.pide_movil && !mov && !d.sin_movil) return 'Para este motivo hace falta el número del bus (o marque que el usuario no lo sabe).';
+    if (!d.anonima) {
+      if (d.nombre.length < 3) return 'Falta el nombre del usuario.';
+      const tel = d.telefono.replace(/\D/g, '');
+      const corOk = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(d.correo);
+      if (!corOk && (tel.length < 7 || tel.length > 12)) return 'Falta un celular o un correo del usuario (o márquela como anónima).';
+    }
+    return null;
+  };
+
+  err.hidden = true;
+  ok.hidden = false; ok.className = 'btn btn-primary'; ok.textContent = '💾 Registrar';
+  ok.onclick = async () => {
+    const d = datos();
+    const malo = validar(d);
+    if (malo) { err.textContent = malo; err.hidden = false; return; }
+    err.hidden = true; ok.disabled = true; ok.textContent = 'Registrando…';
+    try {
+      const { data, error } = await sb.rpc('pqrsf_registrar', { p_datos: d, p_adjuntos: _pqrNueva.adj });
+      if (error) throw error;
+      if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo registrar.');
+      pqrRegistroListo(m, data, d);
+      if (current === 'pqrsf') loadData();
+      refrescarPqrsfAcceso();
+    } catch (e) {
+      err.textContent = e.message || 'No se pudo registrar.'; err.hidden = false;
+    } finally { ok.disabled = false; if (!ok.hidden) ok.textContent = '💾 Registrar'; }
+  };
+}
+
+function pqrRegistroListo(m, r, d) {
+  const body = m.querySelector('.iv-modal-body');
+  const ok = m.querySelector('[data-ok]');
+  ok.hidden = true;
+  const link = pqrLinkPublico();
+  body.innerHTML = `<div class="pf-aviso verde">✅ Quedó registrada con el radicado</div>
+    <div class="pqr-link"><code id="pqn-rad">${esc(r.radicado || '')}</code>
+      <button type="button" class="btn btn-sm" id="pqn-copiar">📋 Copiar</button></div>
+    <ul>
+      <li>Tipo: <b>${esc(r.tipo || '')}</b>${r.urgente ? ' · <b>URGENTE</b>' : ''}</li>
+      <li>Le llegó a: <b>${esc(r.area || 'sin área asignada')}</b></li>
+      <li>Responder a más tardar el <b>${esc(fechaLegible(r.fecha_limite))}</b></li>
+      ${r.adjuntos ? `<li>Soportes guardados: <b>${Number(r.adjuntos)}</b></li>` : ''}
+    </ul>
+    ${d.anonima
+    ? '<div class="pf-aviso ambar">Es anónima: queda registrada y se investiga, pero no se le puede responder ni la puede consultar.</div>'
+    : `<div class="tlh-nota">Dígale al usuario su número de radicado. Con él y el ${d.correo ? 'correo' : 'celular'} que dio,
+        consulta la respuesta en <b>${esc(link)}</b> (pestaña «Consultar la mía»).</div>`}
+    <div class="cump-toolbar"><button type="button" class="btn" id="pqn-otra">➕ Registrar otra</button></div>`;
+  $('pqn-copiar').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(r.radicado); toast('Radicado copiado.', 'ok'); }
+    catch { toast('Cópielo a mano: ' + r.radicado, 'info'); }
+  });
+  $('pqn-otra').addEventListener('click', () => pqrPintarRegistro(m));
+  toast(`PQRSF registrada: ${r.radicado}`, 'ok');
 }
 
 // Las pruebas que adjuntó el usuario en el formulario: viven en la base (sql/118), no en AppSheet
@@ -37199,6 +37444,7 @@ $('sin-sync-btn')?.addEventListener('click', sincronizarSiniestros);
 $('inf-imp-btn')?.addEventListener('click', openInfImport);
 // Sin pasar el evento: el primer argumento de sincronizarPqrsf son sus opciones.
 $('pqr-sync-btn')?.addEventListener('click', () => sincronizarPqrsf());
+$('pqr-nueva-btn')?.addEventListener('click', () => openPqrRegistrar());
 $('perfil-new-btn').addEventListener('click', async () => {
   const rolIn = (prompt('Rol del acceso (despachador / auditor / admin / gestion_humana / gh_comunicaciones / vigilante / coordinador / liquidaciones):', 'despachador') || '').trim().toLowerCase();
   if (!rolIn) return;
