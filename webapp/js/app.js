@@ -46988,12 +46988,12 @@ async function prvVisExcel() {
   finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
 }
 
-// ---------- 📒 BITÁCORA DE TALLER (sql/261, 21/12/2026, solo administración) ----------
+// ---------- 📒 BITÁCORA DE TALLER (sql/261 + sql/269, 21/12/2026, solo administración) ----------
 // La hoja de Google (AppSheet) donde el taller anota cada ingreso de un bus: llegada, lo que contó el conductor,
 // diagnóstico, repuestos con compras, entrega al jefe de mantenimiento y salida. La base la trae cada hora
-// (cron bit-pedir / bit-procesar) y aquí se ve ordenada por el proceso. Desde septiembre de 2026 la hoja solo
-// registra la llegada: el resto está en CloudFleet, por eso cada ingreso trae la orden de CloudFleet del mismo
-// bus (un día antes o después) y, si la hoja no tiene salida, la toma de ahí.
+// (cron bit-pedir / bit-procesar) y aquí se ve ordenada por el proceso. SOLO la hoja: la bitácora no tiene
+// nada que ver con CloudFleet (el usuario, 21/12), por eso se llama con p_cf = false (sql/269). Desde el
+// 09/09/2026 la hoja solo trae la llegada: esos ingresos quedan pendientes de revisión y sin salida, tal cual.
 const _bit = { d: null, f: null, tok: 0, alerta: '', trayendo: false };
 const BIT_ETAPA = {
   PENDIENTE: ['🕒', 'Pendiente de revisión'],
@@ -47004,11 +47004,9 @@ const BIT_ETAPA = {
 const BIT_TIPO = {
   PREVENTIVO: 'Preventivo', CORRECTIVO: 'Correctivo', COLISION: 'Colisión / siniestro', SIN_DETALLE: 'Mantenimiento (sin decir cuál)',
   OTRO: 'Otro diagnóstico', SIN_DATO: 'Sin diagnóstico en la hoja',
-  CF_PREVENTIVO: 'Preventivo (según CloudFleet)', CF_CORRECTIVO: 'Correctivo (según CloudFleet)', CF_PREDICTIVO: 'Predictivo (según CloudFleet)',
 };
 const BIT_ALERTA = {
-  SIN_SALIDA: ['⏰', 'Sin salida +7 días', 'Lleva más de 7 días sin salida registrada, ni en la hoja ni en CloudFleet'],
-  SIN_CLOUDFLEET: ['🔎', 'Sin orden en CloudFleet', 'La hoja lo deja pendiente de revisión y CloudFleet no tiene orden de ese bus un día antes o después'],
+  SIN_SALIDA: ['⏰', 'Sin salida +7 días', 'Lleva más de 7 días sin salida registrada en la hoja'],
   SIN_ORDEN: ['🧾', 'Repuestos sin orden TM', 'Dice que pidió repuestos y que compras lo gestionó, pero no tiene número de orden'],
   NO_CUADRA_PARQUE: ['🚌', 'Placa y móvil no cuadran', 'La placa y el número interno no son el mismo bus en el parque automotor'],
   REPETIDO: ['👯', 'Registro repetido', 'Mismo bus, mismo día y misma hora de ingreso en dos filas de la hoja'],
@@ -47034,7 +47032,7 @@ const bitSist = (s) => String(s || '').charAt(0) + String(s || '').slice(1).toLo
 function bitFalta(e) {
   const m = String((e && (e.message || e.details)) || e || '');
   return /bitacora_|Could not find the function|does not exist|PGRST202/i.test(m)
-    ? 'La base todavía no tiene la bitácora de taller: falta aplicar sql/261.' : `No se pudo consultar: ${m}`;
+    ? 'La base todavía no tiene la bitácora de taller al día: falta aplicar sql/261 y sql/269.' : `No se pudo consultar: ${m}`;
 }
 
 async function openBitacora(filtros) {
@@ -47050,7 +47048,7 @@ async function bitCargar() {
   const vivo = () => _bit.tok === tok && currentView === 'bitacora';
   body.innerHTML = '<div class="loading">Trayendo la bitácora del taller…</div>';
   try {
-    const { data, error } = await sb.rpc('bitacora_tablero', { p_desde: F.desde, p_hasta: F.hasta, p_movil: F.movil || null, p_etapa: F.etapa || null, p_tipo: F.tipo || null });
+    const { data, error } = await sb.rpc('bitacora_tablero', { p_desde: F.desde, p_hasta: F.hasta, p_movil: F.movil || null, p_etapa: F.etapa || null, p_tipo: F.tipo || null, p_cf: false });
     if (error) throw error;
     if (!data || !data.ok) throw new Error((data && data.error) || 'sin respuesta');
     _bit.d = data;
@@ -47082,7 +47080,9 @@ function bitPintar() {
     <div class="bit-paso-v">${pstNum(v || 0)}</div><div class="bit-paso-d">${n === 1 ? 'ingresos del periodo' : pct(v, ing) + ' de los ingresos'}${nota ? ` · ${nota}` : ''}</div></div>`;
   const tabla = (t, cab, filasH, vacio) => `<div class="rcu-box"><h4>${t}</h4><div class="rcu-wrap"><table class="pst-tabla"><thead><tr>${cab.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>
     ${filasH || `<tr><td colspan="${cab.length}" class="prv-vacio">${vacio || 'Sin datos'}</td></tr>`}</tbody></table></div></div>`;
-  const nuevoProceso = F.hasta >= '2026-09-01';
+  // Desde el 09/09/2026 la hoja solo trae la llegada (hasta el 08/09 todos los ingresos tenían diagnóstico).
+  const soloLlegada = F.hasta >= '2026-09-09';
+  const nSolo = (D.filas || []).filter((x) => x.fecha >= '2026-09-09' && x.etapa === 'PENDIENTE').length;
   body.innerHTML = `<div class="rcu prv bit">
     <div class="rcu-fil">
       <div class="rcu-per" role="group" aria-label="Periodo">${per('Hoy', h, h)}${per('7 días', fechaMasDias(h, -6), h)}${per('30 días', fechaMasDias(h, -29), h)}${per('Este mes', h.slice(0, 8) + '01', h)}${per('Este año', h.slice(0, 5) + '01-01', h)}${per('Todo', '2024-01-01', h)}</div>
@@ -47094,21 +47094,21 @@ function bitPintar() {
         ${['PREVENTIVO', 'CORRECTIVO', 'COLISION', 'SIN_DETALLE', 'OTRO', 'SIN_DATO'].map((k) => `<option value="${k}"${F.tipo === k ? ' selected' : ''}>${esc(BIT_TIPO[k])}</option>`).join('')}</select></label>
       <button type="button" class="btn btn-sm" data-b-traer>🔄 Traer de la hoja ahora</button>
     </div>
-    ${nuevoProceso ? `<div class="pf-aviso ambar bit-aviso">Desde <b>septiembre de 2026</b> la hoja solo registra la <b>llegada</b> del bus (fecha, hora, bus y conductor): quedan todos en
-      «pendiente de revisión». El diagnóstico y la orden de trabajo se hacen en <b>CloudFleet</b>, por eso cada ingreso muestra la orden de CloudFleet del mismo bus
-      (un día antes o después) y, si la hoja no tiene salida, se toma la de CloudFleet.</div>` : ''}
+    ${soloLlegada ? `<div class="pf-aviso ambar bit-aviso">Desde el <b>9 de septiembre de 2026</b> la hoja solo trae la <b>llegada</b> del bus (fecha, hora, bus, conductor y lo que contó):
+      el diagnóstico, los repuestos, las entregas y la salida ya no se anotan, por eso esos ingresos quedan en «pendiente de revisión» y sin salida${nSolo ? ` (${pstNum(nSolo)} en este periodo)` : ''}.
+      Hasta el 8 de septiembre todos los ingresos tenían su diagnóstico.</div>` : ''}
     <div class="prv-kpis">
       ${tile('🚌 Ingresos al taller', pstNum(R.ingresos), `${pstNum(R.buses)} buses distintos`)}
-      ${tile('🔧 Sin salida registrada', pstNum(R.en_taller), 'Ni en la hoja ni en CloudFleet')}
+      ${tile('🔧 Sin salida registrada', pstNum(R.en_taller), pct(R.en_taller, R.ingresos) + ' de los ingresos: la hoja no tiene la salida')}
       ${tile('⏱️ Tiempo en el taller', R.mediana_horas != null ? esc(bitTiempo(R.mediana_horas)) : '—', R.prom_horas != null ? `La mitad sale antes de eso · promedio ${esc(bitTiempo(R.prom_horas))}` : 'Sin salidas en el periodo')}
       ${tile('🧩 Con pedido de repuestos', pstNum(R.repuestos), pct(R.repuestos, R.ingresos) + ' de los ingresos')}
       ${tile('💲 Costo de repuestos', esc(bitPesos(R.costo)) || '$ 0', 'Lo que dice la hoja (columna PRECIO)')}
       ${tile('⚠️ Con alguna alerta', pstNum(R.con_alerta), pct(R.con_alerta, R.ingresos) + ' de los ingresos')}
     </div>
     <div class="rcu-box"><h4>El proceso del taller</h4><div class="rcu-nota">Cuántos ingresos del periodo llegaron a cada paso.</div>
-      <div class="bit-pasos">${paso(1, '➡️', 'Ingreso', E.ingreso)}${paso(2, '🔍', 'Revisión y diagnóstico', E.diagnostico, R.con_cf ? `${pstNum(R.con_cf)} con orden de CloudFleet` : '')}
+      <div class="bit-pasos">${paso(1, '➡️', 'Ingreso', E.ingreso)}${paso(2, '🔍', 'Revisión y diagnóstico', E.diagnostico)}
         ${paso(3, '🧩', 'Pedido de repuestos', E.repuestos)}${paso(4, '📦', 'Repuestos entregados por compras', E.compras)}
-        ${paso(5, '🧑‍🔧', 'Repuestos al jefe de mantenimiento', E.jefe)}${paso(6, '⬅️', 'Salida del vehículo', E.salida, R.salida_cf ? `${pstNum(R.salida_cf)} según CloudFleet` : '')}</div></div>
+        ${paso(5, '🧑‍🔧', 'Repuestos al jefe de mantenimiento', E.jefe)}${paso(6, '⬅️', 'Salida del vehículo', E.salida)}</div></div>
     <div class="rcu-g2">
       ${tabla('Por tipo de mantenimiento', ['Tipo', 'Ingresos'], (D.por_tipo || []).map((x) => `<tr><td>${esc(BIT_TIPO[x.tipo] || x.tipo)}</td><td>${pstNum(x.n)}</td></tr>`).join(''))}
       ${tabla('Por sistema del vehículo <span class="rcu-nota">(un ingreso puede tener varios)</span>', ['Sistema', 'Ingresos'], (D.por_sistema || []).map((x) => `<tr><td>${esc(bitSist(x.sistema))}</td><td>${pstNum(x.n)}</td></tr>`).join(''), 'La hoja no trae sistemas en este periodo')}
@@ -47121,7 +47121,7 @@ function bitPintar() {
         ${Object.keys(BIT_ALERTA).filter((k) => A[k] || _bit.alerta === k).map((k) => `<button type="button" class="rev-tab${_bit.alerta === k ? ' on' : ''}" data-b-alerta="${k}" title="${esc(BIT_ALERTA[k][2])}">${BIT_ALERTA[k][0]} ${esc(BIT_ALERTA[k][1])} <b>${pstNum(A[k] || 0)}</b></button>`).join('')}
       </div>
       ${D.cortado ? `<p class="rcu-nota">⚠️ Hay ${pstNum(D.total)} ingresos: se muestran los ${pstNum((D.filas || []).length)} más recientes (y las cuentas de arriba son de todos). Acorte el periodo para ver el resto.</p>` : ''}
-      <div class="rcu-wrap"><table class="pst-tabla prv-tabla bit-tabla"><thead><tr><th>Ingreso</th><th>Bus</th><th>Conductor</th><th>Lo que contó el conductor</th><th>Diagnóstico</th><th>Etapa</th><th>Repuestos</th><th>Salida</th><th>Tiempo</th><th>CloudFleet</th><th>Alertas</th></tr></thead><tbody>
+      <div class="rcu-wrap"><table class="pst-tabla prv-tabla bit-tabla"><thead><tr><th>Ingreso</th><th>Bus</th><th>Conductor</th><th>Lo que contó el conductor</th><th>Diagnóstico</th><th>Etapa</th><th>Repuestos</th><th>Salida</th><th>Tiempo</th><th>Alertas</th></tr></thead><tbody>
       ${filas.map((x) => `<tr class="pst-clic" data-b-key="${esc(x.key)}" tabindex="0" title="Ver todo el proceso de este ingreso">
         <td>${esc(bitDia(x.fecha))}<small>${esc(bitHora(x.hora))}</small></td>
         <td><b>${esc(x.movil || '—')}</b><small>${esc(x.placa || '')}</small></td>
@@ -47130,11 +47130,10 @@ function bitPintar() {
         <td>${x.tipo ? esc(BIT_TIPO[x.tipo] || x.tipo) : '<span class="muted">—</span>'}${(x.sistemas || []).length ? `<small>${esc(x.sistemas.map(bitSist).join(', '))}</small>` : ''}</td>
         <td>${bitEtapa(x.etapa)}</td>
         <td>${x.repuestos === true ? 'Sí' : x.repuestos === false ? 'No' : '—'}${x.proveedor ? `<small>${esc(x.proveedor)}</small>` : ''}${x.precio ? `<small>${esc(bitPesos(x.precio))}</small>` : ''}</td>
-        <td>${x.salida_en ? `${esc(prvDia(x.salida_en))}<small>${esc(prvHora(x.salida_en))}${x.salida_fuente === 'CLOUDFLEET' ? ' · según CloudFleet' : ''}</small>` : '<span class="muted">sin salida</span>'}</td>
+        <td>${x.salida_en ? `${esc(prvDia(x.salida_en))}<small>${esc(prvHora(x.salida_en))}</small>` : '<span class="muted">sin salida</span>'}</td>
         <td>${esc(bitTiempo(x.horas)) || '—'}</td>
-        <td>${x.cf_numero ? `#${esc(String(x.cf_numero))}<small>${esc(x.cf_tipo || '')}</small>` : '<span class="muted">—</span>'}</td>
         <td class="prv-al-td">${(x.alertas || []).map(bitChip).join(' ')}</td></tr>`).join('')
-        || `<tr><td colspan="11" class="prv-vacio">${(D.filas || []).length ? 'Ningún ingreso con esa alerta.' : 'No hay ingresos en el periodo.'}</td></tr>`}</tbody></table></div>
+        || `<tr><td colspan="10" class="prv-vacio">${(D.filas || []).length ? 'Ningún ingreso con esa alerta.' : 'No hay ingresos en el periodo.'}</td></tr>`}</tbody></table></div>
     </div>
   </div>`;
   const w = body.querySelector('.bit');
@@ -47233,13 +47232,8 @@ function bitFicha(key) {
       ${dato('Quién entregó', esc(x.entrego || ''))}</div>`)}
     ${paso('⬅️', '5. Salida del vehículo', !!(x.salida_en || x.estimada), `<div class="prv-datos">
       ${dato('Salida estimada', esc(bitDia(x.estimada)))}
-      ${dato('Salió', x.salida_en ? esc(prvFH(x.salida_en)) + (x.salida_fuente === 'CLOUDFLEET' ? ' <small>(según CloudFleet: la hoja no la tiene)</small>' : '') : '')}
+      ${dato('Salió', x.salida_en ? esc(prvFH(x.salida_en)) : '')}
       ${dato('Tiempo en el taller', esc(bitTiempo(x.horas)))}</div>`)}
-    ${paso('🛠️', 'Orden en CloudFleet', !!x.cf_numero, `<div class="prv-datos">
-      ${dato('Orden', x.cf_numero ? '#' + esc(String(x.cf_numero)) : '')}
-      ${dato('Tipo', esc(x.cf_tipo || ''))}
-      ${dato('Estado', esc({ opened: 'Abierta', onTechnicalCompletion: 'Cierre técnico (ya salió)', closed: 'Cerrada', voided: 'Anulada' }[x.cf_estado] || x.cf_estado || ''))}
-      ${dato('Motivo', esc(x.cf_motivo || ''))}</div>`)}
     ${adjL.length || vid ? `<p class="rcu-nota">📎 En AppSheet: ${esc(adjL.join(', '))}${vid ? `${adjL.length ? ' · ' : ''}<a href="${esc(vid)}" target="_blank" rel="noopener">video de salida</a>` : ''}. Las fotos y firmas siguen guardadas allá.</p>` : ''}
   </div>`;
   m.hidden = false;
@@ -47255,13 +47249,13 @@ async function bitExcel() {
       { name: 'Bitácora', filtro: true, aoa: [['Fecha de ingreso', 'Hora de ingreso', 'Móvil', 'Placa', 'Conductor', 'Kilometraje', 'Lo que contó el conductor', 'Etapa', 'Estado de revisión',
         'Diagnóstico', 'Tipo', 'Sistemas', 'Solución', '¿Requirió repuestos?', 'Descripción del pedido', 'Gestión de repuestos', 'Proveedor', 'NIT proveedor', 'Orden TM', 'Precio',
         'Compras: fecha', 'Compras: hora', 'Jefe de mantenimiento: fecha', 'Jefe de mantenimiento: hora', 'Quién entregó', 'Salida estimada', 'Salida: fecha', 'Salida: hora',
-        'Salida tomada de', 'Horas en taller', 'Orden CloudFleet', 'Tipo CloudFleet', 'Estado CloudFleet', 'Alertas'],
+        'Horas en taller', 'Alertas'],
         ...D.filas.map((x) => [bitDia(x.fecha), bitHora(x.hora), x.movil || '', x.placa || '', x.conductor || '', x.km == null ? '' : x.km, x.version || '',
           (BIT_ETAPA[x.etapa] || BIT_ETAPA.OTRO)[1], x.estado_revision || '', x.diagnostico || '', x.tipo ? (BIT_TIPO[x.tipo] || x.tipo) : '', (x.sistemas || []).map(bitSist).join(', '),
           x.solucion || '', x.repuestos === true ? 'Sí' : x.repuestos === false ? 'No' : '', x.pedido || '', x.gestion || '', x.proveedor || '', x.nit || '', x.orden_tm || '',
           x.precio == null ? '' : x.precio, bitDia(x.compras_fecha), bitHora(x.compras_hora), bitDia(x.jefe_fecha), bitHora(x.jefe_hora), x.entrego || '', bitDia(x.estimada),
-          x.salida_en ? prvDia(x.salida_en) : '', x.salida_en ? prvHora(x.salida_en) : '', x.salida_fuente === 'CLOUDFLEET' ? 'CloudFleet' : x.salida_fuente === 'HOJA' ? 'La hoja' : '',
-          x.horas == null ? '' : x.horas, x.cf_numero || '', x.cf_tipo || '', x.cf_estado || '', (x.alertas || []).map((k) => (BIT_ALERTA[k] || ['', k])[1]).join(', ')])] },
+          x.salida_en ? prvDia(x.salida_en) : '', x.salida_en ? prvHora(x.salida_en) : '',
+          x.horas == null ? '' : x.horas, (x.alertas || []).map((k) => (BIT_ALERTA[k] || ['', k])[1]).join(', ')])] },
       { name: 'Por tipo', aoa: [['Tipo', 'Ingresos'], ...(D.por_tipo || []).map((x) => [BIT_TIPO[x.tipo] || x.tipo, x.n])] },
       { name: 'Por sistema', aoa: [['Sistema', 'Ingresos'], ...(D.por_sistema || []).map((x) => [bitSist(x.sistema), x.n])] },
       { name: 'Por proveedor', aoa: [['Proveedor', 'Ingresos', 'Costo'], ...(D.por_proveedor || []).map((x) => [x.proveedor, x.n, x.costo == null ? '' : x.costo])] },
