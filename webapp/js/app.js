@@ -3024,7 +3024,8 @@ async function ofrecerReingreso(payload) {
             : `<label>Área <input type="text" id="rg-area" value="${esc(payload.area || d.area || '')}"></label>`}
           ${condRg ? `<label>🚌 Vehículo que va a manejar *
             <select id="rg-veh">${pfVehOpciones(vehRg && vehRg.activo ? vehRg.ni : '')}</select></label>
-          <div class="gs-nota" id="rg-veh-info"></div>` : ''}
+          <div class="gs-nota" id="rg-veh-info"></div>
+          <div class="gs-nota">🔢 Se le asigna un <b>código nuevo</b>: el siguiente consecutivo de los conductores.</div>` : ''}
           <div class="err" id="rg-err" hidden></div>
           <div class="gs-acciones">
             <button type="button" class="btn" id="rg-ok">🔁 Registrar el reingreso</button>
@@ -3076,6 +3077,7 @@ async function registrarReingreso(cedula) {
     toast(`Reingreso registrado. ${data.nota || ''}`, 'ok');
     if (current === 'perfilsociodemografico') load();
     pfRecordarDocs(cedula);   // 📎 (sql/250): los documentos de este nuevo ingreso
+    pfeAvisarCodigo(cedula, 'Reingreso registrado');   // 🔢 (sql/263) el código nuevo
   } catch (ex) {
     e.textContent = 'No se pudo registrar: ' + (ex.message || ex); e.hidden = false;
   } finally { b.disabled = false; b.textContent = '🔁 Registrar el reingreso'; }
@@ -8259,6 +8261,7 @@ function expandarTodasSecciones(form) {
     t.classList.remove('collapsed');
     _camposDeSeccion(t).forEach((el) => el.classList.remove('sec-hidden'));
   });
+  form.querySelectorAll('.fpe-sec.plegada').forEach((s) => s.classList.remove('plegada'));   // 👤 Perfil
 }
 
 // "Cambio (automático)" en vivo: al elegir un vehículo distinto al programado, muestra
@@ -8328,6 +8331,12 @@ async function _openEditorInterno(row, inicial = null) {
   $('modal-title').textContent = (row ? 'Editar' : 'Nuevo') + ' · ' + cfg.label;
   $('modal-error').hidden = true;
   const form = $('edit-form'); form.innerHTML = '';
+  // 👤 El Perfil usa su propia maqueta (pfeMaquetar); las demás tablas, la de siempre
+  const esPfe = current === 'perfilsociodemografico';
+  form.classList.remove('fpe-form');
+  $('modal').querySelector('.modal-card').classList.toggle('fpe-card', esPfe);
+  $('modal-save').textContent = esPfe ? (row ? '💾 Guardar cambios' : '✅ Crear empleado') : 'Guardar';
+  if (esPfe) $('modal-title').textContent = row ? `✏️ ${row.nombre || 'Editar'} · Perfil sociodemográfico` : '👤 Nuevo empleado · Perfil sociodemográfico';
 
   let lastSection = null;
   const controls = []; // campos con visibilidad condicional
@@ -8557,7 +8566,7 @@ async function _openEditorInterno(row, inicial = null) {
   form.querySelectorAll('select[data-type="fk"]:not(:disabled), select[data-type="sonardrv"]:not(:disabled), select[data-type="textsel"]:not(:disabled)').forEach(enhanceSelect);
 
   // Secciones plegables: al editar un despacho, solo General y Real quedan abiertas
-  setupCollapsibleSections(form, cfg);
+  if (esPfe) pfeMaquetar(form); else setupCollapsibleSections(form, cfg);
   // "Cambio" se recalcula solo al elegir un móvil distinto al programado
   setupCambioAuto(form, cfg);
   // Restricciones: al elegir el móvil, trae propietario/correo/celular del parque (base del admin)
@@ -8748,6 +8757,237 @@ function pfCentroFalta(payload) {
   return vincula ? 'Elija el centro de costos del administrativo (🏢 Centro de costos · área, en la sección Laboral): es el área donde va a trabajar.' : '';
 }
 
+// ---------- 👤 Formulario del Perfil sociodemográfico ordenado (fpe-, 21/12/2026) ----------
+// «El formulario se ve terrible y es súper importante este paso»: el Perfil usaba el formulario genérico (99 campos en
+// una ventana angosta). Aquí se reacomoda lo MISMO que armó openEditor (mismos campos y data-key, se guarda igual):
+// ventana ancha, menú de secciones con lo que falta, el tipo de empleado arriba con dos botones, primero lo indispensable
+// para vincular y la hoja de vida aparte (al crear va plegada: la persona la puede llenar por el link). Lo que no aplica se
+// esconde con display (no con hidden-field, que lo mandaría vacío al guardar y borraría lo que tenga una ficha vieja).
+const FPE_SECS = {
+  'Identificación': { ic: '🪪', g: 'base', sub: 'Quién es y cómo contactarla' },
+  'Laboral': { ic: '💼', g: 'base', t: 'Vinculación laboral', c: 'Vinculación', sub: 'Fecha de ingreso, cargo, área o vehículo, contrato y salario' },
+  'Seguridad social': { ic: '🏥', g: 'base', sub: 'EPS, pensión, cesantías y ARL' },
+  'Licencia y restricción': { ic: '🚦', g: 'base', t: 'Licencia de conducción', c: 'Licencia', sub: 'Categoría, vencimiento y restricciones' },
+  'Datos personales': { ic: '👤', g: 'hv', sub: 'Sexo, nacimiento, sangre, estado civil' },
+  'Vivienda': { ic: '🏠', g: 'hv', sub: 'Dirección, barrio, estrato' },
+  'Educación': { ic: '🎓', g: 'hv', sub: 'Escolaridad y estudios' },
+  'Núcleo familiar': { ic: '👨‍👩‍👧', g: 'hv', sub: 'Pareja, hijos y personas a cargo' },
+  'Contacto de emergencia': { ic: '🆘', g: 'hv', c: 'Emergencia', sub: 'A quién llamar' },
+  'Información laboral': { ic: '🧭', g: 'hv', sub: 'Recomendación y trayectoria' },
+  'Experiencia laboral': { ic: '📋', g: 'hv', sub: 'Empleos anteriores' },
+  'Referencia laboral': { ic: '☎️', g: 'hv', sub: 'Último jefe' },
+  'Declaración y autorización': { ic: '✍️', g: 'hv', c: 'Declaración', sub: 'Firma de la persona' },
+  'Control de datos': { ic: '⚙️', g: 'ctl', sub: 'Origen y última actualización' },
+};
+// Orden dentro de la tarjeta (los que no están quedan al final en su orden) y los que van a doble ancho
+const FPE_ORDEN = ['cedula', 'tipo_documento', 'codigo', 'nombre', 'estado', 'correo', 'celular', 'telefono',
+  'fecha_ingreso', 'tipo_contrato', 'tipo_ingreso', 'cargo', 'salario', 'pf_centro', 'pf_vehiculo', 'area', 'centro_costos',
+  'vinculacion_por', 'placa', 'nombre_propietario', 'fecha_retiro', 'novedad_retiro'];
+const FPE_DOBLE = new Set(['nombre', 'correo', 'cargo', 'pf_centro', 'pf_vehiculo', 'nombre_propietario', 'novedad_retiro', 'direccion']);
+const FPE_SOLO_CONDUCTOR = ['placa', 'nombre_propietario', 'vinculacion_por'];   // del bus: no aplican a un administrativo
+const FPE_NO_AL_CREAR = ['fecha_retiro', 'novedad_retiro'];
+
+function pfeValorDe(w) {
+  const el = w.querySelector('[data-key], #pf-veh, #pf-cc');
+  if (!el) return '';
+  if (el.dataset.type === 'lista') return el.querySelector('input, select, textarea') ? 'x' : '';
+  if (el.type === 'checkbox') return el.checked ? 'x' : '';
+  return String(el.value || '').trim();
+}
+const pfeVisible = (w) => w.style.display !== 'none' && !w.classList.contains('hidden-field');
+const pfeObligatorio = (w) => /\*\s*$/.test((w.querySelector(':scope > span') || {}).textContent || '')
+  || !!w.querySelector(':scope > span .fpe-req');
+
+function pfeMaquetar(form) {
+  const nuevo = !editing;
+  const tipoSel = form.querySelector('[data-key="tipo"]');
+  // 1) Agrupar lo que dejó openEditor: cada título de sección con sus campos
+  const secciones = []; let actual = null; const sueltos = [];
+  for (const el of [...form.children]) {
+    if (el.classList.contains('section-title')) {
+      actual = { nombre: el.dataset.section || '', campos: [] }; secciones.push(actual); el.remove();
+    } else if (actual) actual.campos.push(el);
+    else sueltos.push(el);
+  }
+  form.classList.add('fpe-form');
+  const nav = document.createElement('nav'); nav.className = 'fpe-nav';
+  const cuerpo = document.createElement('div'); cuerpo.className = 'fpe-cuerpo';
+  form.append(nav, cuerpo);
+  sueltos.forEach((el) => cuerpo.appendChild(el));
+
+  // 2) El tipo de empleado arriba, con dos botones (el select sigue en el formulario, escondido, y es el que se guarda)
+  const tipoBox = document.createElement('div'); tipoBox.className = 'fpe-tipo';
+  if (tipoSel) {
+    tipoSel.closest('.field').style.display = 'none';
+    const ICT = { CONDUCTOR: '🚌', ADMINISTRATIVO: '🏢' };
+    tipoBox.innerHTML = `<div><b>Tipo de empleado <i class="fpe-req">*</i></b>
+        <small>${nuevo ? 'Elija primero: el formulario pide lo que corresponde a cada uno.' : 'Si cambia, se piden los datos del nuevo tipo.'}</small></div>
+      <div class="fpe-tipo-bts">${[...tipoSel.options].filter((o) => o.value).map((o) => `<button type="button" class="fpe-tipo-bt" data-v="${esc(o.value)}">
+        <span>${ICT[o.value] || '👤'}</span>${esc(o.value.charAt(0) + o.value.slice(1).toLowerCase())}</button>`).join('')}</div>`;
+    tipoBox.querySelectorAll('.fpe-tipo-bt').forEach((b) => b.addEventListener('click', () => {
+      if (tipoSel.value === b.dataset.v) return;
+      tipoSel.value = b.dataset.v; tipoSel.dispatchEvent(new Event('change', { bubbles: true }));
+    }));
+  }
+  cuerpo.appendChild(tipoBox);
+  const dup = document.createElement('div'); dup.className = 'fpe-dup'; dup.hidden = true;
+  cuerpo.appendChild(dup);
+
+  // 3) Una tarjeta por sección, con su grilla; la hoja de vida en un grupo aparte
+  const navItems = [];
+  let grupoPuesto = false;
+  for (const s of secciones) {
+    const m = FPE_SECS[s.nombre] || { ic: '📄', g: 'hv' };
+    if (m.g === 'ctl' && nuevo) { s.campos.forEach((c) => { c.style.display = 'none'; cuerpo.appendChild(c); }); continue; }
+    if (m.g === 'hv' && s.nombre === 'Declaración y autorización' && nuevo) { s.campos.forEach((c) => { c.style.display = 'none'; cuerpo.appendChild(c); }); continue; }
+    if (m.g !== 'base' && !grupoPuesto) {
+      grupoPuesto = true;
+      cuerpo.insertAdjacentHTML('beforeend', `<div class="fpe-grupo"><span>📝</span><div><h3>Hoja de vida (FO-GH-03)</h3>
+        <p>${nuevo ? 'Opcional al crear: la persona la puede llenar por el link de actualización de datos. Si ya tiene la información, adelántela aquí.'
+          : 'Lo que la persona llenó por el link o lo que se haya registrado aquí.'}</p></div></div>`);
+      const t = document.createElement('div'); t.className = 'fpe-nav-tit'; t.textContent = 'Hoja de vida';
+      nav.appendChild(t);
+    }
+    if (m.g === 'base' && !navItems.length) {
+      const t = document.createElement('div'); t.className = 'fpe-nav-tit'; t.textContent = nuevo ? 'Para vincular' : 'Vinculación';
+      nav.appendChild(t);
+    }
+    const sec = document.createElement('section'); sec.className = 'fpe-sec'; sec.dataset.sec = s.nombre;
+    sec.innerHTML = `<header class="fpe-sec-cab"><span class="fpe-sec-ic">${m.ic}</span>
+        <div><h4>${esc(m.t || s.nombre)}</h4><small>${esc(m.sub || '')}</small></div>
+        <span class="fpe-est"></span><span class="fpe-caret">▾</span></header>
+      <div class="fpe-grid"></div>`;
+    const grid = sec.querySelector('.fpe-grid');
+    const orden = (c) => { const i = FPE_ORDEN.indexOf(c.dataset.fieldKey); return i < 0 ? 999 : i; };
+    s.campos.map((c, i) => [c, i]).sort((a, b) => (orden(a[0]) - orden(b[0])) || (a[1] - b[1])).forEach(([c]) => {
+      if (FPE_DOBLE.has(c.dataset.fieldKey)) c.classList.add('fpe-doble');
+      // el asterisco de obligatorio, en rojo
+      const sp = c.querySelector(':scope > span');
+      if (sp && /\s\*$/.test(sp.textContent)) sp.innerHTML = esc(sp.textContent.replace(/\s\*$/, '')) + ' <i class="fpe-req">*</i>';
+      grid.appendChild(c);
+    });
+    if (nuevo && m.g === 'hv') sec.classList.add('plegada');
+    sec.querySelector('.fpe-sec-cab').addEventListener('click', () => sec.classList.toggle('plegada'));
+    cuerpo.appendChild(sec);
+    const it = document.createElement('button'); it.type = 'button'; it.className = 'fpe-nav-item'; it.dataset.sec = s.nombre;
+    it.innerHTML = `<span>${m.ic}</span><span class="fpe-nav-nom">${esc(m.c || m.t || s.nombre)}</span><span class="fpe-est"></span>`;
+    it.title = m.t || s.nombre;
+    it.addEventListener('click', () => { sec.classList.remove('plegada'); cuerpo.scrollTo({ top: sec.offsetTop - 12, behavior: 'smooth' }); });
+    nav.appendChild(it); navItems.push({ it, sec, base: m.g === 'base', lic: s.nombre === 'Licencia y restricción' });
+  }
+  const avance = document.createElement('div'); avance.className = 'fpe-avance';
+  nav.prepend(avance);
+  // «— ninguno —» → «— Elija —» (se entiende mejor; el valor sigue vacío)
+  form.querySelectorAll('select option[value=""]').forEach((o) => { if (o.textContent === '— ninguno —') o.textContent = '— Elija —'; });
+  const ced = form.querySelector('[data-key="cedula"]');
+  if (ced) ced.inputMode = 'numeric';
+  if (nuevo) { const h = form.querySelector('[data-field-key="estado"] .field-hint'); if (h) h.style.display = 'none'; }
+
+  // 4) Lo que se ve según el tipo y si es nuevo
+  const campo = (k) => form.querySelector(`[data-field-key="${k}"]`);
+  const licSec = cuerpo.querySelector('.fpe-sec[data-sec="Licencia y restricción"]');
+  // 🔢 (sql/263) Al crear, el código no se escribe: la base le pone al conductor el siguiente consecutivo (y al
+  // administrativo «NO APLICA»). Aquí solo se muestra cuál le va a tocar.
+  const codIn = nuevo ? form.querySelector('[data-key="codigo"]') : null;
+  let codSig = null, codHint = null;
+  if (codIn) {
+    codIn.readOnly = true; codIn.value = '';
+    codHint = document.createElement('span'); codHint.className = 'field-hint';
+    codIn.closest('.field').appendChild(codHint);
+    Promise.resolve(sb.rpc('perfil_codigo_siguiente')).then((r) => { if (r && r.data) { codSig = r.data; porTipo(); } }).catch(() => {});
+  }
+  const porTipo = () => {
+    const adm = tipoSel && tipoSel.value === 'ADMINISTRATIVO';
+    if (codIn) {
+      codIn.placeholder = adm ? 'NO APLICA' : `Automático${codSig ? ': ' + codSig : ''}`;
+      codHint.textContent = adm ? 'Los administrativos no llevan código.' : 'Se asigna solo al crear: el siguiente consecutivo de los conductores.';
+    }
+    tipoBox.querySelectorAll('.fpe-tipo-bt').forEach((b) => b.classList.toggle('on', b.dataset.v === (tipoSel || {}).value));
+    FPE_SOLO_CONDUCTOR.forEach((k) => { const w = campo(k); if (w) w.style.display = adm ? 'none' : ''; });
+    if (licSec) {
+      licSec.querySelector('.fpe-sec-cab small').textContent = adm ? 'Solo si la persona conduce para la empresa' : 'Categoría, vencimiento y restricciones';
+      if (nuevo) licSec.classList.toggle('plegada', adm);
+    }
+    pfeEstado();
+  };
+  if (nuevo) FPE_NO_AL_CREAR.forEach((k) => { const w = campo(k); if (w) w.style.display = 'none'; });
+
+  // 5) Lo que falta: en cada sección, en el menú y en la barra de avance
+  function pfeEstado() {
+    let req = 0, reqOk = 0;
+    const adm = tipoSel && tipoSel.value === 'ADMINISTRATIVO';
+    for (const { it, sec, base, lic } of navItems) {
+      const ws = [...sec.querySelectorAll('.fpe-grid > .field')].filter(pfeVisible);
+      const llenos = ws.filter((w) => pfeValorDe(w)).length;
+      const obl = ws.filter(pfeObligatorio), faltan = obl.filter((w) => !pfeValorDe(w)).length;
+      if (base) { req += obl.length; reqOk += obl.length - faltan; }
+      const txt = !ws.length ? '' : faltan ? `falta${faltan > 1 ? 'n' : ''} ${faltan}` : (obl.length || llenos === ws.length) && llenos ? '✓'
+        : lic && adm && !llenos ? 'si aplica' : `${llenos}/${ws.length}`;
+      const cls = 'fpe-est' + (faltan ? ' falta' : txt === '✓' ? ' ok' : '');
+      [it.querySelector('.fpe-est'), sec.querySelector('.fpe-sec-cab .fpe-est')].forEach((e) => { e.className = cls; e.textContent = txt; });
+      it.hidden = !ws.length; sec.hidden = !ws.length;
+    }
+    const listo = req > 0 && reqOk === req;
+    avance.className = 'fpe-avance' + (listo ? ' listo' : '');
+    avance.innerHTML = `<b>${listo ? (nuevo ? '✅ Listo para crear' : '✅ Lo obligatorio está completo') : `Obligatorios: ${reqOk} de ${req}`}</b>
+      <div class="fpe-barra"><i style="width:${req ? Math.round(reqOk * 100 / req) : 0}%"></i></div>
+      <small>${listo ? 'La hoja de vida se puede completar después.' : 'Los campos con <i class="fpe-req">*</i> son obligatorios.'}</small>`;
+  }
+  let pend = false;
+  const refrescar = () => { if (pend) return; pend = true; setTimeout(() => { pend = false; pfeEstado(); }, 0); };
+  form.addEventListener('input', refrescar);
+  form.addEventListener('change', (e) => { if (e.target === tipoSel) porTipo(); else refrescar(); });
+  form.addEventListener('input', (e) => { const w = e.target.closest && e.target.closest('.fpe-falta'); if (w) w.classList.remove('fpe-falta'); });
+  // El menú marca la sección que se está viendo
+  cuerpo.addEventListener('scroll', () => {
+    const y = cuerpo.scrollTop + 60; let act = null;
+    for (const n of navItems) if (!n.sec.hidden && n.sec.offsetTop <= y) act = n;
+    navItems.forEach((n) => n.it.classList.toggle('activo', n === act));
+  }, { passive: true });
+
+  // 6) Al crear: si la cédula ya está en el Perfil se avisa enseguida (antes se sabía al final, al guardar)
+  if (nuevo && ced) {
+    ced.addEventListener('change', async () => {
+      const v = ced.value.replace(/\D/g, '');
+      dup.hidden = true;
+      if (v.length < 5) return;
+      try {
+        const { data } = await sb.rpc('perfil_buscar_cedula', { p_cedula: v });
+        if (ced.value.replace(/\D/g, '') !== v || !data || !data.ok || !data.existe) return;
+        dup.innerHTML = `<div>⚠️ <b>Esta cédula ya está en el Perfil:</b> ${esc(data.nombre || '')} · ${esc(data.tipo || '')} · ${esc(data.estado || '')}.
+          ${data.puede_reingresar ? 'No la cree otra vez: regístrele el <b>reingreso</b> (su historial se conserva).' : 'Está activa: no se puede crear de nuevo.'}</div>
+          <button type="button" class="btn btn-primary">🔁 ${data.puede_reingresar ? 'Ver su historial y registrar el reingreso' : 'Ver su ficha e historial'}</button>`;
+        dup.hidden = false;
+        dup.querySelector('button').addEventListener('click', () => {
+          const val = (k) => ((form.querySelector(`[data-key="${k}"]`) || {}).value || '').trim();
+          const p = { cedula: v, fecha_ingreso: val('fecha_ingreso'), cargo: val('cargo'), area: val('area'),
+            centro_costos: val('centro_costos'), placa: val('placa'), __movil: ($('pf-veh') || {}).value || '' };
+          closeModal();
+          ofrecerReingreso(p);
+        });
+      } catch (e) { /* si no se pudo consultar, al guardar se vuelve a revisar */ }
+    });
+  }
+  porTipo();
+  cuerpo.scrollTop = 0;
+}
+// 🔢 (sql/263) Después de crear, contratar o reingresar a un conductor: qué código le puso la base
+async function pfeAvisarCodigo(cedula, que = 'Empleado creado') {
+  try {
+    const ced = String(cedula || '').replace(/\D/g, '');
+    if (!ced) return;
+    const { data } = await sb.from('perfilsociodemografico').select('codigo,tipo').eq('cedula', ced).maybeSingle();
+    if (data && data.tipo === 'CONDUCTOR' && /^\d+$/.test(String(data.codigo || '').trim())) toast(`✅ ${que} · código del conductor: ${String(data.codigo).trim()}`, 'ok');
+  } catch (e) { /* informativo: el código igual quedó en la ficha */ }
+}
+// Al guardar con un obligatorio vacío: en el Perfil se marca el campo y se lleva a la vista
+function pfeMarcarFalta(el) {
+  const w = el && el.closest && el.closest('.fpe-form .field');
+  if (!w) return;
+  w.classList.add('fpe-falta');
+  w.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
 function closeModal() { $('modal').hidden = true; editing = null; }
 $('modal-close').addEventListener('click', closeModal);
 $('modal-cancel').addEventListener('click', closeModal);
@@ -8833,6 +9073,7 @@ $('modal-save').addEventListener('click', async () => {
       || (f.requiredWhen && f.requiredWhen.in.includes(payload[f.requiredWhen.field]));
     if (obligatorio && (payload[f.key] === null || payload[f.key] === undefined || payload[f.key] === '')) {
       expandarTodasSecciones($('edit-form')); // que no quede oculto en una sección plegada
+      pfeMarcarFalta(el);
       const motivo = f.requiredWhen ? ` (obligatoria porque el viaje no se realizó)` : '';
       err.textContent = `El campo "${f.label}" es obligatorio${motivo}.`; err.hidden = false; return;
     }
@@ -8940,7 +9181,7 @@ $('modal-save').addEventListener('click', async () => {
   closeModal();
   toast(cerrado ? 'Registro completo: cerrado y bloqueado' : (editing ? 'Registro actualizado' : 'Registro creado'), 'ok');
   // 📎 (sql/250): al crear un empleado, lo que le falta de los documentos escaneados de su ingreso
-  if (eraNuevo && current === 'perfilsociodemografico' && payload.cedula) pfRecordarDocs(payload.cedula);
+  if (eraNuevo && current === 'perfilsociodemografico' && payload.cedula) { pfRecordarDocs(payload.cedula); pfeAvisarCodigo(payload.cedula); }
   // Si se editó el catálogo de tablas de despacho (encender/apagar una tabla en el menú),
   // re-descubrir las tablas de puesto y reconstruir el menú al instante (sin esperar el timer de 12s).
   if (current === 'tablas_despacho') {
@@ -30423,7 +30664,8 @@ function aspContratarHtml(a) {
       <label class="aspd-f"><span>Salario</span><input type="number" data-c="salario" min="0" step="1000" value="${PST_SMMLV}"></label>
       ${cond ? `<label class="aspd-f"><span>Área</span><select data-c="area"><option value=""></option>${opts(areas, area)}</select></label>`
         : `<label class="aspd-f"><span>🏢 Centro de costos · área *</span><select data-c="area">${ccOpciones((ccPorArea(area) || {}).a || '', 'a')}</select></label>`}
-      <label class="aspd-f"><span>Código</span><input type="text" data-c="codigo" maxlength="20" placeholder="Opcional"></label>
+      <label class="aspd-f"><span>Código</span><input type="text" data-c="codigo" maxlength="20" readonly
+        placeholder="${cond ? 'Automático: el siguiente' : 'NO APLICA'}" title="${cond ? 'La base le pone el siguiente consecutivo de los conductores (sql/263)' : 'Los administrativos no llevan código'}"></label>
       ${cond ? `<label class="aspd-f"><span>🚌 Vehículo que va a manejar *</span><select data-c="movil">${pfVehOpciones('')}</select></label>
       <p class="muted aspd-ancho" data-veh-info></p>` : ''}
     </div>
@@ -30635,7 +30877,7 @@ function renderAspirante(a, hist) {
       p_id: a.id, p_fecha_ingreso: v('fecha'), p_cargo: v('cargo'), p_tipo_contrato: v('contrato') || null,
       p_salario: v('salario') ? Number(v('salario')) : null, p_area: v('area') || null, p_codigo: v('codigo') || null,
       p_movil: veh ? veh.ni : null,
-    }, '✅ Contratado: ya está en el Perfil sociodemográfico', () => pfRecordarDocs(a.cedula));   // 📎 sus documentos (sql/250)
+    }, '✅ Contratado: ya está en el Perfil sociodemográfico', () => { pfRecordarDocs(a.cedula); pfeAvisarCodigo(a.cedula, 'Contratado'); });   // 📎 sus documentos (sql/250) y 🔢 su código (sql/263)
   });
   body.querySelector('[data-ir-perfil]')?.addEventListener('click', () => {
     $('aspdet-modal').hidden = true; aspVista().hidden = true;
