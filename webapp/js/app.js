@@ -95,6 +95,13 @@ function isCoordinador() { return CTX?.rol === 'coordinador'; }
 // Lo mismo lo cierra la base (sql/243): fuera de su módulo no lee ninguna tabla, como la portería.
 function isLiquidaciones() { return CTX?.rol === 'liquidaciones'; }
 function puedeVerLiq() { return isAdmin() || isLiquidaciones(); }
+// NÓMINA (sql/266, 21/12/2026): la persona que lleva la nómina. Ve 🏖️ Vacaciones (marca «recibido en nómina»), el Perfil
+// sociodemográfico y el historial de vinculaciones en SOLO LECTURA, con la ficha y su carpeta de documentos (verlos y
+// descargarlos), y le llega la alerta 🧾 de cada ingreso y cada retiro para registrarlo en la nómina (sql/267). Nada más:
+// ni despachos, ni mapa, ni el resto de Talento humano. Lo mismo lo cierra la base (sql/266).
+function isNomina() { return CTX?.rol === 'nomina'; }
+// Quién LEE los empleados (ficha y documentos): Talento humano y Nómina (= es_th_lee() en la base). Escribir sigue siendo isTalentoHumano().
+function puedeVerTH() { return isTalentoHumano() || isNomina(); }
 // Quién maneja Talento humano: el administrador y Gestión Humana (= es_talento_humano() en la base).
 function isTalentoHumano() { return isAdmin() || isGestionHumana(); }
 // Área de OPERACIONES: cuentas de rol despachador cuyo correo contiene 'operaciones' o
@@ -138,7 +145,8 @@ function afiliadoSoloLectura() { return isAfiliado() || (PREVIEW && PREVIEW.rol 
 // y Horarios (🕒 solo las horas), sql/233.
 function soloLecturaTabla(name = current) {
   return afiliadoSoloLectura() || (isCoordinador() && name !== 'restricciones_rutas' && name !== 'horarios')
-    || tablaSoloPrestada(name);   // 🔐 la ve por un permiso y no tiene nada suyo en ella (sql/260)
+    || tablaSoloPrestada(name)    // 🔐 la ve por un permiso y no tiene nada suyo en ella (sql/260)
+    || isNomina();                // 🧾 Nómina ve los empleados en solo lectura (sql/266): la ficha se abre con el nombre
 }
 // 🔐 PERMISOS POR USUARIO (sql/260, 18/12/2026): el administrador le presta a una cuenta, tabla por tabla, VER y si
 // quiere DESCARGAR EN EXCEL Despachos, Auditoría SONAR, Resumen y las tablas de las rutas. Lo prestado es SOLO PARA
@@ -153,7 +161,7 @@ function permisoTabla(t, accion) {
 }
 async function cargarPermisosTablas() {
   PERMISOS = {};
-  if (!CTX || isAdmin() || isAfiliado() || isVigilante() || isLiquidaciones()) return;
+  if (!CTX || isAdmin() || isAfiliado() || isVigilante() || isLiquidaciones() || isNomina()) return;
   try {
     const { data, error } = await sb.from('perfil_permisos').select('tabla, ver, descargar');   // la RLS deja solo los suyos
     if (error) return;
@@ -298,6 +306,7 @@ function visibleTablesBase() {
   if (isGestionHumana()) return ['perfilsociodemografico', 'perfil_vinculaciones', 'siniestros', 'eventos_bus'];
   if (isVigilante()) return [];   // solo la pantalla de Portería
   if (isLiquidaciones()) return [];   // solo el módulo de Liquidaciones (sql/243)
+  if (isNomina()) return ['perfilsociodemografico', 'perfil_vinculaciones'];   // en solo lectura (sql/266)
   // Afiliado: ve TODAS las tablas de despacho en VIVO y SOLO LECTURA — la vista general
   // "Despachos" + las tablas de puesto con datos (RLS ahora le muestra todos los vehículos,
   // no solo los suyos). Mapa y Pasajeros se agregan aparte como acciones del menú.
@@ -586,6 +595,8 @@ async function verificarSesionVigente() {
   }
   // 🛰️ Conductores por ingresar en SONAR (sql/264): cada minuto mientras haya, cada 5 si no (el mensaje del latido avisa antes)
   if (singPuedeVer() && !_sing.sin && Date.now() - _sing.pedido > (_sing.filas.length ? 60000 : 300000)) singRevisar();
+  // 🧾 Ingresos y retiros para Nómina (sql/267): igual, cada minuto mientras haya, cada 5 si no
+  if (nmiPuedeVer() && !_nmi.sin && Date.now() - _nmi.pedido > (_nmi.filas.length ? 60000 : 300000)) nmiRevisar();
   // Reporta la latencia medida en el heartbeat anterior + la versión de app en uso
   // (para que el admin vea en "Conectados" quién va lento o quedó en versión vieja).
   const { data, error } = await sb.rpc('heartbeat', {
@@ -709,7 +720,9 @@ async function showApp(user) {
   // Los avisos de obligatoria respuesta van PRIMERO: son instrucciones, no información.
   if (isLiquidaciones()) refrescarCarteraAlertas(true);   // el número rojo de la cartera (sql/243)
   // 🛰️ sql/264: el conductor que ingresó y falta en SONAR va justo después de los avisos (también es una instrucción)
-  if (!isVigilante() && !isLiquidaciones()) revisarAvisos().then(() => singArrancar()).then(() => {   // al vigilante no le aplican (documentos, novedades del despacho)
+  // 🧾 Nómina (sql/266): sus avisos, la ventana de los ingresos y retiros por registrar (va primero: es una instrucción) y sus vacaciones
+  if (isNomina()) revisarAvisos().then(() => nmiArrancar()).then(() => refrescarAlertasDocs());
+  if (!isVigilante() && !isLiquidaciones() && !isNomina()) revisarAvisos().then(() => singArrancar()).then(() => nmiArrancar()).then(() => {   // al vigilante no le aplican (documentos, novedades del despacho)
     refrescarAlertasDocs().then(avisarAlEntrar, avisarAlEntrar); // pase lo que pase, sale un aviso: 🧭 recorrido o ✨ novedades
     avisarNovedadDesbloqueos(); // novedad v239: cómo desbloquear un móvil con documento vencido
   });
@@ -766,6 +779,15 @@ function addNavLiq(nav, abierto = false) {
     $(rev ? 'nav-liq-rev' : 'nav-liq')?.classList.add('active');
   }
 }
+// 🧾 El menú de Nómina (sql/266): sus ingresos y retiros arriba, los empleados (solo lectura) y las vacaciones
+function addNavNomina(nav) {
+  const n = _nmi.filas.length;
+  addNavAction(nav, '🧾', 'Ingresos y retiros' + (n ? ` <span class="nav-badge">${n}</span>` : ''), openNominaNovedades, 'nav-nmi');
+  if (currentView === 'nmi') $('nav-nmi')?.classList.add('active');
+  const gEm = addNavGroup(nav, '👥', 'Empleados', 'th', true);
+  for (const name of visibleTables()) addTableBtn(gEm, name);
+  if (VAC_OK) addNavAction(nav, '🏖️', `Vacaciones${VAC_MIOS ? ` <span class="nav-badge">${VAC_MIOS}</span>` : ''}`, openVacaciones, 'nav-vacaciones');
+}
 function buildSidebar() {
   aplicarMenuOculto();   // ☰ en el computador: menú oculto o a la vista, como lo dejó (auditores y administración)
   const nav = $('sidebar'); nav.innerHTML = '';
@@ -773,6 +795,8 @@ function buildSidebar() {
   if (isVigilante()) { addNavAction(nav, '🚪', 'Portería', openPorteria, 'nav-porteria'); return; }
   // Liquidaciones (sql/243): solo su módulo, abierto, y sin el 🗺️ flotante
   if (isLiquidaciones()) { const mf = $('map-fab'); if (mf) mf.hidden = true; addNavLiq(nav, true); return; }
+  // Nómina (sql/266): sus ingresos y retiros, los empleados y las vacaciones, sin el 🗺️ flotante
+  if (isNomina()) { const mf = $('map-fab'); if (mf) mf.hidden = true; addNavNomina(nav); return; }
   if (vistaAmplia()) { addNavPlegar(nav); aplicarMenuOculto(); }   // «« Ocultar el menú» arriba de todo (en el celular no sale)
   const vis = visibleTables();
   // Tablas de configuración/catálogo van DENTRO de submenús (no sueltas arriba)
@@ -969,8 +993,12 @@ function buildSidebar() {
   const gTh = addNavGroup(nav, '👥', 'Talento humano', 'th');
   // Administración lo ve por etapas, con TODO lo de Gestión Humana y lo que la app todavía no tiene
   // (🗺️ mapa, 05/11/2026). Los demás roles siguen con la lista de siempre.
-  if (isAdmin()) thMenuPorEtapas(gTh);
-  else {
+  if (isAdmin()) {
+    thMenuPorEtapas(gTh);
+    // 🧾 Ingresos y retiros para Nómina (sql/267, 21/12): lo que le llega a Nómina y quién lo registró
+    addNavAction(gTh, '🧾', 'Ingresos y retiros (Nómina)' + (_nmi.filas.length ? ` <span class="nav-badge">${_nmi.filas.length}</span>` : ''), openNominaNovedades, 'nav-nmi');
+    if (currentView === 'nmi') $('nav-nmi')?.classList.add('active');
+  } else {
     for (const name of vis) { if (TBL_GROUP[name] === 'th') addTableBtn(gTh, name); }
     // Estadísticas: un submenú con un tema por entrada (cumpleaños, rotación, salud…)
     if (isTalentoHumano()) {
@@ -1418,7 +1446,7 @@ function selectTable(name, filtroInicial) {
   $('perfil-pass-btn').hidden = name !== 'perfiles' || !isAdmin();
   $('perfil-kick-btn').hidden = name !== 'perfiles' || !isAdmin(); // expulsar sesión: solo admin en Perfiles
   // sin "+ Nuevo" donde no aplica (el auditor no crea; tampoco en la vista previa "como auditor")
-  $('new-btn').hidden = !!TABLES[name].readonly || afiliadoSoloLectura() || isCoordinador() || !!TABLES[name].noCreate
+  $('new-btn').hidden = !!TABLES[name].readonly || afiliadoSoloLectura() || isCoordinador() || isNomina() || !!TABLES[name].noCreate
     || (permisoTabla(name) && !tablaDelRol(name))   // 🔐 prestada (sql/260): solo para mirar
     // GH y Comunicaciones crea empleados (sql/250) y desde sql/258 también agrega vinculaciones al historial, como GH
     || (name === 'restricciones_rutas'
@@ -8113,6 +8141,7 @@ async function cargarAlertasDocumentos() {
 }
 async function refrescarAlertasDocs() {
   if (isVigilante()) return;   // no ve vehículos ni documentos
+  if (isNomina()) { await refrescarVacaciones(false); buildSidebar(); return; }   // 🧾 Nómina (sql/266): solo sus vacaciones
   // Gestión Humana no ve vehículos ni licencias: solo sus contadores de Talento humano
   if (isGestionHumana()) { await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarPqrsfAcceso(false), refrescarPermisos(false), refrescarVacaciones(false), refrescarAntecedentes(false), refrescarIngresos(false), refrescarGhPend(false), refrescarDocsPend(false)]); buildSidebar(); return; }
   try { DOC_ALERTAS = await cargarAlertasDocumentos(); } catch { DOC_ALERTAS = []; }
@@ -11565,6 +11594,7 @@ function etiquetaUsuario(user) {
   if (CTX?.rol === 'vigilante') return `👤 ${nombre} · 🚪 Portería`;
   if (CTX?.rol === 'coordinador') return `👤 ${nombre} · 🧭 Coordinador`;
   if (CTX?.rol === 'liquidaciones') return `👤 ${nombre} · 💵 Liquidaciones`;
+  if (CTX?.rol === 'nomina') return `👤 ${nombre} · 🧾 Nómina`;
   if (CTX?.rol === 'afiliado') return `👤 ${nombre} · 🚗 Afiliado · ${(CTX.moviles || []).length} vehículo(s)`;
   if (CTX?.rol === 'despachador') {
     const hor = (CTX.hora_inicio || CTX.hora_fin) ? ` · 🕒 ${CTX.hora_inicio || '—'}${CTX.hora_fin ? '–' + CTX.hora_fin : ''}` : '';
@@ -22716,7 +22746,7 @@ function pfHistorialHtml(hist) {
         <div><b>${esc(fechaLegible(h.fecha_ingreso || ''))}</b> → ${activo ? '<b>hoy</b>' : esc(fechaLegible(h.fecha_retiro))}
         <span class="${chipClass(h.tipo_ingreso || 'NUEVO')}">${esc(h.tipo_ingreso || 'NUEVO')}</span>
         <div class="muted">${esc(h.cargo || '')}${h.novedad_retiro ? ' · Retiro: ' + esc(h.novedad_retiro) : ''}</div>
-        <div class="pf-sel-fila"><button type="button" class="pf-link" data-sel="${esc(h.id)}">📋 Espacio del empleador</button>
+        <div class="pf-sel-fila">${isTalentoHumano() ? `<button type="button" class="pf-link" data-sel="${esc(h.id)}">📋 Espacio del empleador</button>` : ''}
           ${h.seleccion && h.seleccion.estado ? `<span class="${chipClass(h.seleccion.estado)}">${esc(h.seleccion.estado)}</span>`
             : `<span class="muted">${h.seleccion && Object.keys(h.seleccion).length ? 'en proceso' : 'sin diligenciar'}</span>`}
           ${(h.seleccion || {}).antecedentes_verificado_en ? '<span class="chip chip-green">🔎 Antecedentes verificados</span>'
@@ -22783,7 +22813,7 @@ function pfRender(row, hist, sin) {
       ${isTalentoHumano() ? '<button type="button" class="pf-link" data-hvlink>🔗 Enviarle su link personal para que la llene</button>' : ''}</div>` : '',
     ...(hist || []).filter((h) => antecedentesObligatoria(h) && !h.fecha_retiro && !(h.seleccion || {}).antecedentes_verificado_en)
       .map((h) => `<div class="pf-aviso rojo">🔎 Falta la <b>verificación de antecedentes</b> del ingreso del ${esc(fechaLegible(h.fecha_ingreso))}: es obligatoria desde el ${esc(fechaLegible(ANTECEDENTES_DESDE))}.
-        <button type="button" class="pf-link" data-sel="${esc(h.id)}">📋 Verificar ahora</button></div>`),
+        ${isTalentoHumano() ? `<button type="button" class="pf-link" data-sel="${esc(h.id)}">📋 Verificar ahora</button>` : ''}</div>`),
   ].filter(Boolean).join('');
 
   m.querySelector('h3').textContent = '🪪 Ficha de la persona';
@@ -25181,7 +25211,7 @@ async function pfLeerSiniestros(row) {
   } catch (e) { return []; } // si el rol no ve siniestros, la ficha sigue funcionando igual
 }
 async function openPerfilFicha(row) {
-  if (!isTalentoHumano()) return;
+  if (!puedeVerTH()) return;   // Nómina también, en solo lectura (sql/266)
   _pfRow = row;
   const m = pfModal();
   m.querySelector('.pf-body').innerHTML = '<div class="loading">Cargando…</div>';
@@ -25215,12 +25245,13 @@ async function openPerfilFicha(row) {
 //    que le puso la cámara o el escáner. Al descargarlo, el archivo sale con ese nombre.
 //  · Nada se borra: «Quitar» pide el motivo y deja el rastro (se ve en «Ver quitados»).
 //  · Lo ven administración y Gestión Humana (v384), igual que la base (es_talento_humano).
-const pfDocsPuede = () => isTalentoHumano();
+// Nómina también los ve y los descarga, sin cambiar nada (sql/266).
+const pfDocsPuede = () => puedeVerTH();
 // Subir, cambiar o quitar la foto y la papelería: también GH y Comunicaciones desde el 17/12 (sql/250: "sí, dáselo,
-// lo deben de tener"); antes solo la veía y la descargaba (sql/244).
-const pfDocsEdita = () => pfDocsPuede();
+// lo deben de tener"); antes solo la veía y la descargaba (sql/244). Nómina no.
+const pfDocsEdita = () => isTalentoHumano();
 // La ⚙️ lista de chequeo (qué documento se pide a cada quien): Talento humano completo, también GH y Comunicaciones (sql/258).
-const pfDocsLista = () => pfDocsPuede();
+const pfDocsLista = () => isTalentoHumano();
 // [tipo, icono, ejemplo de nombre]
 const PF_DOC_TIPOS = [
   ['Cédula', '🪪', 'Cédula (ambas caras)'],
@@ -34120,7 +34151,7 @@ async function renderUsuarios() {
           <option value="despachador">Despachador</option>
           <option value="auditor">Auditor / Control</option>
           <option value="afiliado">Afiliado (dueño)</option>
-          ${isAdmin() ? '<option value="gestion_humana">Gestión Humana</option><option value="gh_comunicaciones">Gestión Humana y Comunicaciones</option><option value="vigilante">Vigilante (portería)</option><option value="coordinador">Coordinador (despachadores y rutas)</option><option value="liquidaciones">Liquidaciones (cartera y banco)</option><option value="admin">Administrador</option>' : ''}
+          ${isAdmin() ? '<option value="gestion_humana">Gestión Humana</option><option value="gh_comunicaciones">Gestión Humana y Comunicaciones</option><option value="vigilante">Vigilante (portería)</option><option value="coordinador">Coordinador (despachadores y rutas)</option><option value="liquidaciones">Liquidaciones (cartera y banco)</option><option value="nomina">Nómina (vacaciones, empleados e ingresos y retiros)</option><option value="admin">Administrador</option>' : ''}
         </select></label>
         <label>Nombre <b class="usr-req">*</b> <input id="usr-nombre" type="text" placeholder="Nombre y apellido" autocomplete="off" required /></label>
         <label>Correo <b class="usr-req">*</b> <input id="usr-email" type="email" placeholder="correo@dominio.com" autocomplete="off" required /></label>
@@ -34219,7 +34250,7 @@ async function crearUsuarioForm() {
   } catch (e) { toast('Error: ' + (e.message || e), 'err'); }
   finally { btn.disabled = false; }
 }
-const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'], gh_comunicaciones: ['GH y Comunicaciones', 'ok'], vigilante: ['Vigilante', 'inc'], coordinador: ['Coordinador', 'ok'], liquidaciones: ['Liquidaciones', 'ok'] };
+const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'], gh_comunicaciones: ['GH y Comunicaciones', 'ok'], vigilante: ['Vigilante', 'inc'], coordinador: ['Coordinador', 'ok'], liquidaciones: ['Liquidaciones', 'ok'], nomina: ['Nómina', 'ok'] };
 async function cargarUsuarios() {
   const cont = $('usr-lista'); if (!cont) return;
   const [{ data, error }] = await Promise.all([sb.rpc('usuarios_listar'), permCargar()]);   // 🔐 y los permisos (sql/260)
@@ -37933,9 +37964,9 @@ $('inf-imp-btn')?.addEventListener('click', openInfImport);
 $('pqr-sync-btn')?.addEventListener('click', () => sincronizarPqrsf());
 $('pqr-nueva-btn')?.addEventListener('click', () => openPqrRegistrar());
 $('perfil-new-btn').addEventListener('click', async () => {
-  const rolIn = (prompt('Rol del acceso (despachador / auditor / admin / gestion_humana / gh_comunicaciones / vigilante / coordinador / liquidaciones):', 'despachador') || '').trim().toLowerCase();
+  const rolIn = (prompt('Rol del acceso (despachador / auditor / admin / gestion_humana / gh_comunicaciones / vigilante / coordinador / liquidaciones / nomina):', 'despachador') || '').trim().toLowerCase();
   if (!rolIn) return;
-  if (!['despachador', 'auditor', 'admin', 'gestion_humana', 'gh_comunicaciones', 'vigilante', 'coordinador', 'liquidaciones'].includes(rolIn)) { toast('Rol inválido. Usa despachador, auditor, admin, gestion_humana, vigilante, coordinador o liquidaciones.', 'err'); return; }
+  if (!['despachador', 'auditor', 'admin', 'gestion_humana', 'gh_comunicaciones', 'vigilante', 'coordinador', 'liquidaciones', 'nomina'].includes(rolIn)) { toast('Rol inválido. Usa despachador, auditor, admin, gestion_humana, vigilante, coordinador, liquidaciones o nomina.', 'err'); return; }
   const email = (prompt(`Correo del ${rolIn}:`) || '').trim();
   if (!email) return;
   const nombre = (prompt(`Nombre del ${rolIn}:`) || '').trim();
@@ -41949,7 +41980,7 @@ const CORR_APROB = { pendiente: ['Pendiente de aprobación', 'chip-amber'], apro
 const CORR_MEDIOS = { fisico: 'Físico', mensajeria: 'Mensajería', correo_electronico: 'Correo electrónico', entrega_personal: 'Entrega personal', otro: 'Otro' };
 const CORR_MEDIOS_DE = { entrada: ['fisico', 'correo_electronico', 'otro'], salida: ['fisico', 'mensajeria', 'correo_electronico', 'entrega_personal', 'otro'] };
 const CORR_ROL_ERP = { admin: 'Administrador', despachador: 'Despachador', auditor: 'Auditor', afiliado: 'Afiliado', operaciones: 'Operaciones',
-  gestion_humana: 'Gestión humana', gh_comunicaciones: 'Gestión humana y comunicaciones', seguridad_vial: 'Seguridad vial', vigilante: 'Vigilante', coordinador: 'Coordinador', liquidaciones: 'Liquidaciones' };
+  gestion_humana: 'Gestión humana', gh_comunicaciones: 'Gestión humana y comunicaciones', seguridad_vial: 'Seguridad vial', vigilante: 'Vigilante', coordinador: 'Coordinador', liquidaciones: 'Liquidaciones', nomina: 'Nómina' };
 const CORR_PAG = 25;
 const CORR_MAX_MB = 50;                     // el tope de Supabase para un archivo
 const CORR_COLS = 'id,numero_radicado,tipo,fecha_radicado,remitente,destinatario,asunto,estado,estado_aprobacion,area_actual_id,'
@@ -43145,7 +43176,7 @@ const EVR_COLS = 'id,estado,cedula,nombre,cargo,en_personal,fecha,ruta_id,ruta,v
   + 'anulada_en,anulada_por,anulada_motivo,creado_en,creado_por,actualizado_en';
 const EVR_PEST = [['abiertas', '📅 Por aplicar'], ['APROBADO', '✅ Aprobadas'], ['NO_APROBADO', '❌ No aprobadas'], ['ANULADA', '⛔ Anuladas'], ['todas', 'Todas']];
 const EVR_ROL = { admin: 'Administración', auditor: 'Monitor', despachador: 'Despachador', gestion_humana: 'Gestión Humana', gh_comunicaciones: 'Gestión Humana y Comunicaciones', operaciones: 'Operaciones',
-  coordinador: 'Coordinador', liquidaciones: 'Liquidaciones' };
+  coordinador: 'Coordinador', liquidaciones: 'Liquidaciones', nomina: 'Nómina' };
 
 // ---------------- acceso ----------------
 async function refrescarEvalRutas(rebuild = true) {
@@ -44581,9 +44612,9 @@ async function evrDesignar(id, poner, btn) {
 // (Se llaman «Mensajes» porque «🔔 Notificaciones» del menú ya es el panel de documentos vencidos.)
 const _msj = { visto: null, n: 0, lista: [], cargando: false, sinBase: false, audio: null, timer: null, envios: [], abiertos: new Set() };
 const MSJ_PANTALLAS = { despachos: '🚌 Despachos', restricciones_rutas: '🚫 Restricciones', horarios: '🕒 Horarios',
-  sonar_ingreso: '🛰️ Conductores para SONAR' };   // sql/264
+  sonar_ingreso: '🛰️ Conductores para SONAR', nomina_novedad: '🧾 Ingresos y retiros' };   // sql/264, sql/267
 const MSJ_ROL = { admin: 'Administración', despachador: 'Despachador', auditor: 'Monitor', coordinador: 'Coordinador',
-  afiliado: 'Afiliado', gestion_humana: 'Gestión Humana', gh_comunicaciones: 'Gestión Humana y Comunicaciones', vigilante: 'Portería', liquidaciones: 'Liquidaciones' };
+  afiliado: 'Afiliado', gestion_humana: 'Gestión Humana', gh_comunicaciones: 'Gestión Humana y Comunicaciones', vigilante: 'Portería', liquidaciones: 'Liquidaciones', nomina: 'Nómina' };
 const msjRol = (r) => MSJ_ROL[String(r || '').toLowerCase()] || String(r || '');
 const msjNt = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 function msjHora(v) {
@@ -44632,7 +44663,8 @@ async function msjArrancar() {
   msjBoton().hidden = false;
   const pend = data.filter((x) => !x.leida_en);
   msjContador(pend.length);
-  const pendOtros = pend.filter((x) => x.modulo !== 'sonar_ingreso');   // 🛰️ sql/264: esos los abre singArrancar en su ventana
+  // 🛰️ sql/264 y 🧾 sql/267: esos los abren singArrancar y nmiArrancar en su ventana
+  const pendOtros = pend.filter((x) => x.modulo !== 'sonar_ingreso' && x.modulo !== 'nomina_novedad');
   const urg = pendOtros.filter((x) => x.urgente).slice(0, 3);
   urg.slice().reverse().forEach((x) => msjTarjeta(x));
   if (pendOtros.length > urg.length) msjTarjetaResumen(pendOtros.length - urg.length, false);
@@ -44656,7 +44688,10 @@ async function msjDelLatido(data) {
     // 🛰️ sql/264: el conductor que hay que ingresar en SONAR tiene su propia ventana (con confirmación), no una ventanita
     const sing = todos.filter((x) => x.modulo === 'sonar_ingreso');
     if (sing.length) { _sing.luego = {}; singRevisar(true); if (document.hidden) msjDelSistema(sing[0], sing.length); }
-    const sinLeer = todos.filter((x) => x.modulo !== 'sonar_ingreso');
+    // 🧾 sql/267: el ingreso o retiro que Nómina tiene que registrar también tiene su ventana
+    const nmi = todos.filter((x) => x.modulo === 'nomina_novedad');
+    if (nmi.length) { _nmi.luego = {}; nmiRevisar(true); if (document.hidden) msjDelSistema(nmi[0], nmi.length); }
+    const sinLeer = todos.filter((x) => x.modulo !== 'sonar_ingreso' && x.modulo !== 'nomina_novedad');
     if (!sinLeer.length) { if (!msjPanel().hidden) msjPanelPintar(); return; }
     sinLeer.slice(0, 3).reverse().forEach((x) => msjTarjeta(x));
     if (sinLeer.length > 3) msjTarjetaResumen(sinLeer.length - 3, true);
@@ -44731,6 +44766,7 @@ function msjIr(x) {
   if (!x.leida_en) msjLeer([+x.id]);
   msjPanel().hidden = true;
   if (x.modulo === 'sonar_ingreso') { singIrDesdeMensaje(); return; }   // 🛰️ sql/264
+  if (x.modulo === 'nomina_novedad') { nmiIrDesdeMensaje(); return; }   // 🧾 sql/267
   if (x.modulo && visibleTables().includes(x.modulo)) selectTable(x.modulo);
   else if (x.modulo) toast('Esa pantalla no está en tu menú.', 'err');
 }
@@ -47765,6 +47801,498 @@ async function singExcel() {
         x.confirmado_nombre || '', prvDia(x.confirmado_en), prvHora(x.confirmado_en), m, prvDia(x.verificado_en),
         (x.vistos || []).map((w) => `${w.nombre || ''} (${prvDia(w.primera_vez)} ${prvHora(w.primera_vez)}${w.pospuso ? `, lo dejó para después ${w.pospuso} ${w.pospuso === 1 ? 'vez' : 'veces'}` : ''})`).join('; ')];
     })] }], `conductores_para_sonar_${F.desde}_a_${F.hasta}.xlsx`);
+  } catch (e) { toast('No se pudo generar el Excel: ' + (e.message || e), 'err'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
+}
+
+// ===================================================================================
+// 🧾 INGRESOS Y RETIROS → NÓMINA LOS REGISTRA (nmi-, sql/266 + sql/267, 21/12/2026)
+// Pedido: «un rol de nómina … que tenga la notificación de cuando un empleado ingresa, esto es super importante».
+// Cada vinculación del Perfil que queda vigente (empleado nuevo, reingreso o quien vuelve a quedar activo) o que se
+// cierra (retiro), conductor o administrativo, del ERP o de la hoja de personal, deja una novedad para Nómina. A las
+// cuentas de Nómina les llega por el latido (mensaje con módulo 'nomina_novedad') y se les abre esta ventana, que no
+// se cierra sola: los datos para la nómina, la casilla y «✅ Registrado en nómina». Queda quién la vio, cuántas veces
+// la dejó para después y quién confirmó. «⏰ Lo hago en un momento» la esconde 15 minutos (queda la píldora 🧾 arriba).
+// Administración ve la pantalla «🧾 Ingresos y retiros (Nómina)», con un ejemplo de datos inventados.
+// ===================================================================================
+const _nmi = { filas: [], pedido: 0, sin: false, avisar: false, luego: {}, esperan: [], yo: {}, bloquearEsc: null,
+  f: null, d: null, tab: 'PENDIENTE', tipo: '', tok: 0, cargando: false, ej: null };   // ej: el ejemplo de administración
+const NMI_LUEGO_MS = 15 * 60000;
+const nmiPuedeVer = () => isAdmin() || isNomina();
+const nmiPuedeConfirmar = () => isAdmin() || isNomina();
+const NMI_ESTADO = {
+  PENDIENTE: ['⏳', 'Por registrar en nómina', 'chip-red'],
+  CONFIRMADO: ['✅', 'Registrado en nómina', 'chip-green'],
+  ANULADO: ['⚪', 'Anulado', 'chip-gray'],
+};
+const nmiEsRetiro = (x) => !!x && x.tipo === 'RETIRO';
+// [icono, nombre corto, título de la ventana cuando es una sola]
+function nmiClase(x) {
+  if (nmiEsRetiro(x)) return ['🚪', 'Retiro', 'Retiro de personal: liquídelo en la nómina'];
+  if (x && x.tipo_ingreso === 'REINGRESO') return ['🔁', 'Reingreso', 'Reingreso: regístrelo en la nómina'];
+  return ['🆕', 'Ingreso', 'Ingreso de personal: regístrelo en la nómina'];
+}
+const nmiPesos = (v) => (v == null || v === '' || !isFinite(Number(v)) || Number(v) <= 0 ? '' : '$ ' + Math.round(Number(v)).toLocaleString('es-CO'));
+const nmiTipoEmp = (t) => (t === 'CONDUCTOR' ? 'Conductor' : t === 'ADMINISTRATIVO' ? 'Administrativo' : (t || ''));
+function nmiMotivoRetiro(r) {
+  r = r || {};
+  const v = [r.tipo, r.causa, r.novedad, r.detalle].map((s) => String(s || '').trim()).filter(Boolean);
+  return v.filter((s, i) => v.findIndex((o) => o.toLowerCase() === s.toLowerCase()) === i).join(' · ');
+}
+function nmiFalta(e) {
+  const m = String((e && (e.message || e.details)) || e || '');
+  return /nomina_novedad|Could not find the function|does not exist|PGRST202/i.test(m)
+    ? 'La base todavía no tiene los avisos de ingresos y retiros para Nómina: falta aplicar sql/266 y sql/267.' : `No se pudo consultar: ${m}`;
+}
+
+// Lo pendiente (al entrar, con cada mensaje 🧾 del latido y cada 1 a 5 minutos). A Nómina le abre la ventana.
+async function nmiRevisar(abrir) {
+  if (_nmi.ej) { if (Date.now() - (_nmi.ej.desde || 0) > 10 * 60000 && !$('nmi-modal')) nmiEjemplo(false); return; }
+  if (!sessionUser || !nmiPuedeVer() || _nmi.sin || _nmi.cargando) return;
+  _nmi.cargando = true; _nmi.pedido = Date.now();
+  try {
+    const { data, error } = await sb.rpc('nomina_novedades_pendientes');
+    if (error) { if (/nomina_novedades_pendientes|PGRST202|Could not find/i.test(error.message || '')) _nmi.sin = true; return; }
+    if (!data || !data.ok) return;
+    _nmi.avisar = !!data.avisar;
+    _nmi.filas = Array.isArray(data.filas) ? data.filas : [];
+  } catch (_) { return; } finally { _nmi.cargando = false; }
+  nmiPildora();
+  if ($('nmi-modal')) { nmiModalPintar(); return; }
+  if (abrir === false || !isNomina()) return;
+  const ahora = Date.now();
+  if (_nmi.filas.some((x) => !_nmi.luego[x.id] || ahora - _nmi.luego[x.id] >= NMI_LUEGO_MS)) nmiModalAbrir();
+}
+// Al entrar: si hay pendientes, la ventana sale ANTES que las bienvenidas (es una instrucción) y se espera a que cierre
+async function nmiArrancar() {
+  try {
+    // otra cuenta en el mismo navegador: nada de lo de la anterior
+    _nmi.filas = []; _nmi.luego = {}; _nmi.yo = {}; _nmi.sin = false; _nmi.pedido = 0; _nmi.ej = null;
+    if ($('nmi-modal')) nmiModalCerrar();
+    nmiPildora();
+    if (!nmiPuedeVer()) return;
+    await nmiRevisar(false);
+    if (isNomina() && _nmi.filas.length) await nmiModalAbrir();
+    if (isAdmin() && /[?&]probar=nomina\b/.test(location.search)) {
+      history.replaceState(null, '', location.pathname + location.hash);   // recargar no la repite
+      setTimeout(() => nmiProbarLlegada(5), 1500);
+    }
+  } catch (_) { /* nunca frena la entrada */ }
+}
+// Desde el mensaje de la bandeja 💬
+function nmiIrDesdeMensaje() {
+  if (isNomina()) { _nmi.luego = {}; nmiRevisar(true); } else openNominaNovedades();
+}
+
+// ---- la píldora de arriba y el número del menú ----
+function nmiNavTxt(n) {
+  return `<span>🧾</span> ${isNomina() ? 'Ingresos y retiros' : 'Ingresos y retiros (Nómina)'}${n ? ` <span class="nav-badge">${n}</span>` : ''}`;
+}
+function nmiPildora() {
+  const n = _nmi.filas.length;
+  let b = $('nmi-pill');
+  if (!b) {
+    if (!n) return;
+    const ref = $('user-email'); if (!ref) return;
+    b = document.createElement('button');
+    b.type = 'button'; b.id = 'nmi-pill'; b.className = 'sing-pill nmi-pill';
+    b.addEventListener('click', () => { if (isNomina() || _nmi.ej) { _nmi.luego = {}; nmiModalAbrir(); } else openNominaNovedades(); });
+    ref.parentElement.insertBefore(b, ref);
+  }
+  b.hidden = !n;
+  b.innerHTML = `🧾 <b>${n}</b><span class="sing-pill-t"> por registrar en nómina</span>`;
+  b.title = `${n} ${n === 1 ? 'ingreso o retiro' : 'ingresos y retiros'} por registrar en la nómina`;
+  b.setAttribute('aria-label', b.title);
+  const nav = $('nav-nmi');
+  if (nav) nav.innerHTML = nmiNavTxt(n);
+}
+
+// ---- la ventana ----
+function nmiModalAbrir() {
+  return new Promise((resolve) => {
+    _nmi.esperan.push(resolve);
+    if ($('nmi-modal')) { nmiModalPintar(); return; }
+    if (!_nmi.filas.length) { nmiModalCerrar(); return; }
+    const nom = isNomina() || !!_nmi.ej;
+    const m = document.createElement('div');
+    m.id = 'nmi-modal'; m.className = 'modal av-modal sing-modal nmi-modal';
+    m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); m.setAttribute('aria-labelledby', 'nmi-tit');
+    // Sin botón de cerrar y sin cerrar al tocar afuera: como los avisos de obligatoria respuesta
+    m.innerHTML = `<div class="modal-card av-card sing-card">
+      <div class="av-head"><span class="av-ico">🧾</span><h3 id="nmi-tit"></h3></div>
+      <div class="av-body">
+        <p class="sing-lead nmi-lead"></p>
+        ${_nmi.ej ? '<p class="pf-aviso ambar sing-ej-nota">👁️ <b>Ejemplo con datos inventados</b>: así le sale a Nómina. Lo que haga aquí no se guarda.</p>' : ''}
+        <div class="sing-lista nmi-lista"></div>
+      </div>
+      <div class="av-foot"><div class="av-acciones">
+        <span class="sing-nota">${nom ? 'Si lo deja para después, le vuelve a salir en 15 minutos hasta que alguien de Nómina lo confirme.' : 'Vista de administración: así le sale a Nómina.'}</span>
+        <button type="button" class="btn" data-nmi-luego>${nom ? '⏰ Lo hago en un momento' : 'Cerrar'}</button>
+      </div></div></div>`;
+    document.body.appendChild(m);
+    _nmi.bloquearEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); } };
+    document.addEventListener('keydown', _nmi.bloquearEsc, true);
+    m.addEventListener('click', nmiModalClick);
+    m.addEventListener('change', (e) => {
+      const c = e.target.closest('[data-nmi-chk]'); if (!c || !c.checked) return;
+      const card = c.closest('.nmi-c');
+      card.querySelector('.av-chk').classList.remove('av-falta');
+      card.querySelector('.av-err').hidden = true;
+    });
+    nmiModalPintar();
+    try { msjSonido(true); } catch (_) { /* sin sonido */ }
+    m.hidden = false;
+  });
+}
+function nmiModalCerrar() {
+  const m = $('nmi-modal');
+  if (m) m.remove();
+  if (_nmi.bloquearEsc) { document.removeEventListener('keydown', _nmi.bloquearEsc, true); _nmi.bloquearEsc = null; }
+  const r = _nmi.esperan; _nmi.esperan = [];
+  r.forEach((f) => { try { f(); } catch (_) { /* nada */ } });
+}
+// Se pinta por tarjetas: las nuevas se agregan, las que ya registró alguien se quitan y la casilla marcada no se pierde
+function nmiModalPintar() {
+  const m = $('nmi-modal'); if (!m) return;
+  const lista = m.querySelector('.nmi-lista');
+  const ids = new Set(_nmi.filas.map((x) => +x.id));
+  lista.querySelectorAll('.nmi-c').forEach((c) => {
+    const id = +c.dataset.nmi;
+    if (ids.has(id)) return;
+    c.remove();
+    if (!_nmi.yo[id]) toast('🧾 Una novedad ya quedó registrada en la nómina (la confirmó otra cuenta de Nómina) o se anuló: se quitó de la lista.', 'ok');
+  });
+  for (const x of _nmi.filas) {
+    if (lista.querySelector(`[data-nmi="${+x.id}"]`)) continue;
+    lista.insertAdjacentHTML('beforeend', nmiCardHtml(x));
+    if (isNomina() && !_nmi.ej) sb.rpc('nomina_novedad_visto', { p_id: +x.id, p_pospuso: false }).then(() => {}, () => {});   // el «leyó»
+  }
+  const enLista = _nmi.filas.filter((x) => lista.querySelector(`[data-nmi="${+x.id}"]`));
+  const n = enLista.length;
+  if (!n) { nmiModalCerrar(); return; }
+  const ret = n === 1 && nmiEsRetiro(enLista[0]);
+  m.querySelector('#nmi-tit').textContent = (_nmi.ej ? 'Ejemplo · ' : '')
+    + (n === 1 ? nmiClase(enLista[0])[2] : `${n} ingresos y retiros por registrar en la nómina`);
+  m.querySelector('.nmi-lead').innerHTML = n > 1
+    ? 'Gestión Humana registró estos movimientos de personal. <b>Regístrelos en la nómina</b> con estos datos y confirme cada uno aquí. Queda registrado quién lo vio y quién lo confirmó.'
+    : ret ? 'Gestión Humana registró este retiro. <b>Liquídelo en la nómina</b> con estos datos y confirme aquí. Queda registrado quién lo vio y quién lo confirmó.'
+      : 'Gestión Humana registró este ingreso. <b>Regístrelo en la nómina</b> con estos datos y confirme aquí. Queda registrado quién lo vio y quién lo confirmó.';
+}
+function nmiCardHtml(x) {
+  const p = x.persona || {}, ret = nmiEsRetiro(x), [ico, corto] = nmiClase(x);
+  const dato = (l, v, copiar, nota, vacio) => ((v || vacio) ? `<div class="sing-dato${v ? '' : ' sing-dato-falta'}"><span class="sing-dato-l">${l}</span>
+      <span class="sing-dato-v">${esc(v || vacio)}${nota ? `<small>${esc(nota)}</small>` : ''}</span>
+      ${copiar && v ? `<button type="button" class="sing-copiar" data-nmi-copiar="${esc(copiar === true ? v : copiar)}" title="Copiar ${l.toLowerCase()}" aria-label="Copiar ${l.toLowerCase()}">📋</button>` : ''}</div>` : '');
+  const quien = x.origen === 'HOJA' ? 'registrado en la hoja de personal' : `registrado en el ERP por ${x.registrado_por || 'Gestión Humana'}`;
+  const tipoEmp = nmiTipoEmp(p.tipo);
+  const sal = nmiPesos(p.salario);
+  const cc = p.centro_costos ? String(p.centro_costos) : '';
+  const fIng = x.fecha_ingreso ? fechaLegible(x.fecha_ingreso) : '', fRet = x.fecha_retiro ? fechaLegible(x.fecha_retiro) : '';
+  const motivo = ret ? nmiMotivoRetiro(x.retiro) : '';
+  const cuando = ret ? (fRet ? `Se retira el ${fRet}` : 'Quedó inactivo sin fecha de retiro') : (fIng ? `Ingresa el ${fIng}` : 'Sin fecha de ingreso');
+  const otros = dato('Contrato', p.tipo_contrato) + dato('EPS', p.eps, true) + dato('Pensión', p.afp, true) + dato('ARL', p.arl, true)
+    + dato('Cesantías', p.cesantias, true) + dato('Área', p.area) + dato('Código', p.codigo, true) + dato('Placa', p.placa)
+    + dato('Celular', p.celular, true) + dato('Correo', p.correo, true);
+  return `<div class="sing-c nmi-c ${ret ? 'nmi-c-ret' : 'nmi-c-ing'}" data-nmi="${+x.id}">
+    <div class="sing-c-top"><b>${ico} ${ret ? 'Retiro de personal' : corto === 'Reingreso' ? 'Reingreso' : 'Ingreso de personal'}${tipoEmp ? ' · ' + esc(tipoEmp) : ''}</b>
+      <span>${esc(cuando)} · ${esc(quien)} ${esc(singCuando(x.creado_en))}</span></div>
+    <div class="sing-para">${ret ? 'Para liquidarlo en la nómina' : 'Para registrarlo en la nómina'}</div>
+    <div class="sing-datos sing-datos-4">
+      ${dato('Nombre', p.nombre, true, '', '(sin nombre en el Perfil)')}${dato('Cédula', p.cedula, true, p.tipo_documento && p.tipo_documento !== 'CC' ? p.tipo_documento : '')}
+      ${dato('Cargo', p.cargo, true, '', 'Sin cargo en el Perfil')}${ret ? dato('Retiro', fRet, true, fIng ? 'Ingresó el ' + fIng : '', 'Sin fecha: pídasela a Gestión Humana')
+        : dato('Ingreso', fIng, true, '', 'Sin fecha de ingreso')}
+      ${dato('Salario', sal, sal ? String(Math.round(Number(p.salario))) : '', '', 'Sin salario en el Perfil')}${dato('C. costos', cc, true, p.area && p.area !== cc ? p.area : '', 'Sin centro de costos')}
+    </div>
+    ${ret ? `<div class="pf-aviso ${motivo ? 'gris' : 'ambar'} nmi-motivo">${motivo ? `🚪 Motivo del retiro: <b>${esc(motivo)}</b>` : '🚪 Gestión Humana todavía no registró el tipo y la causa del retiro.'}</div>` : ''}
+    ${otros ? `<details class="sing-otros"><summary>Otros datos (contrato, seguridad social, contacto)</summary><div class="sing-datos">${otros}</div></details>` : ''}
+    ${nmiPuedeConfirmar() ? `<label class="av-chk sing-chk"><input type="checkbox" data-nmi-chk>
+        <span>Leí el aviso y ya registré ${ret ? 'este retiro en la nómina (la liquidación)' : 'este ingreso en la nómina'}.</span></label>
+      <p class="av-err" hidden></p>
+      <div class="sing-c-pie"><small class="sing-pie-nota">Queda quién lo confirmó y cuándo; a las demás cuentas de Nómina se les quita la alerta.</small>
+        <button type="button" class="btn btn-primary" data-nmi-ok>✅ Registrado en nómina</button></div>` : ''}
+  </div>`;
+}
+async function nmiModalClick(e) {
+  const cp = e.target.closest('[data-nmi-copiar]');
+  if (cp) {
+    try { await navigator.clipboard.writeText(cp.dataset.nmiCopiar); toast('📋 Copiado', 'ok'); }
+    catch (_) { toast('No se pudo copiar: selecciónelo y cópielo a mano.', 'err'); }
+    return;
+  }
+  if (e.target.closest('[data-nmi-luego]')) {
+    if (_nmi.ej) {
+      nmiModalCerrar();
+      toast('⏰ (Ejemplo) A Nómina le vuelve a salir en 15 minutos; en este ejemplo, en 30 segundos. Arriba queda la marca 🧾.', 'ok');
+      clearTimeout(_nmi.ej.t);
+      _nmi.ej.t = setTimeout(() => { if (_nmi.ej && _nmi.filas.length && !$('nmi-modal')) { try { msjSonido(true); } catch (_) { /* sin sonido */ } nmiModalAbrir(); } }, 30000);
+      return;
+    }
+    const ahora = Date.now();
+    document.querySelectorAll('#nmi-modal .nmi-c').forEach((c) => {
+      const id = +c.dataset.nmi;
+      _nmi.luego[id] = ahora;
+      if (isNomina()) sb.rpc('nomina_novedad_visto', { p_id: id, p_pospuso: true }).then(() => {}, () => {});
+    });
+    nmiModalCerrar();
+    if (isNomina()) toast('⏰ Le vuelve a salir en 15 minutos. Arriba queda 🧾 para abrirla antes.', 'ok');
+    return;
+  }
+  const ok = e.target.closest('[data-nmi-ok]');
+  if (!ok) return;
+  const card = ok.closest('.nmi-c'), id = +card.dataset.nmi;
+  const chk = card.querySelector('[data-nmi-chk]'), err = card.querySelector('.av-err');
+  if (chk && !chk.checked) {
+    err.textContent = 'Marque la casilla para confirmar.'; err.hidden = false;
+    const caja = card.querySelector('.av-chk'); caja.classList.add('av-falta'); caja.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  if (_nmi.ej) {   // 👁️ ejemplo: no se guarda nada
+    const x = _nmi.ej.lista.filas.find((y) => +y.id === id);
+    if (x) Object.assign(x, { estado: 'CONFIRMADO', confirmado_nombre: 'Usted (ejemplo)', confirmado_en: new Date().toISOString(), motivo: null });
+    _nmi.ej.lista.abiertas = _nmi.ej.lista.filas.filter((y) => y.estado === 'PENDIENTE').length;
+    _nmi.yo[id] = true;
+    toast('✅ (Ejemplo) Quedó registrado en la nómina con su nombre y la hora. No se guardó nada.', 'ok');
+    _nmi.filas = _nmi.filas.filter((y) => +y.id !== id);
+    card.remove(); nmiPildora(); nmiModalPintar();
+    if (currentView === 'nmi') nmiPintar();
+    return;
+  }
+  ok.disabled = true; ok.textContent = '⏳ Guardando…';
+  try {
+    const { data, error } = await sb.rpc('nomina_novedad_confirmar', { p_id: id });
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo registrar.');
+    _nmi.yo[id] = true;
+    if (data.ya) toast(data.estado === 'ANULADO' ? `Esta novedad ya no aplica: ${data.motivo || 'se anuló'}.` : `Ya lo había registrado ${data.por || 'otra cuenta de Nómina'}.`, 'ok');
+    else toast('✅ Listo: quedó registrado en la nómina.', 'ok');
+    _nmi.filas = _nmi.filas.filter((x) => +x.id !== id);
+    card.remove();
+    nmiPildora();
+    nmiModalPintar();
+    if (currentView === 'nmi') nmiCargar();
+  } catch (e2) {
+    ok.disabled = false; ok.textContent = '✅ Registrado en nómina';
+    err.textContent = 'No se pudo guardar la confirmación: ' + (e2.message || e2); err.hidden = false;
+  }
+}
+
+// ---- la pantalla «🧾 Ingresos y retiros» (Nómina y administración) ----
+async function openNominaNovedades() {
+  if (!nmiPuedeVer()) return;
+  const h = hoyServidor();
+  if (!_nmi.f) _nmi.f = { desde: fechaMasDias(h, -29), hasta: h };
+  prvVista('nmi', 'nav-nmi', isNomina() ? '🧾 Ingresos y retiros' : '🧾 Ingresos y retiros (Nómina)');
+  await nmiCargar();
+}
+async function nmiCargar() {
+  if (_nmi.ej) { ++_nmi.tok; _nmi.d = _nmi.ej.lista; nmiPintar(); return; }
+  const body = $('pst-body'), tok = ++_nmi.tok, F = _nmi.f;
+  const vivo = () => _nmi.tok === tok && currentView === 'nmi';
+  body.innerHTML = '<div class="loading">Trayendo los ingresos y retiros…</div>';
+  try {
+    const { data, error } = await sb.rpc('nomina_novedades_lista', { p_desde: F.desde, p_hasta: F.hasta });
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'sin respuesta');
+    _nmi.d = data;
+    if (vivo()) nmiPintar();
+  } catch (e) {
+    if (!vivo()) return;
+    const sub = $('pst-sub'); if (sub) sub.textContent = '';
+    // Administración puede ver el ejemplo aunque la base todavía no tenga los avisos (no la toca)
+    body.innerHTML = `<div class="cump-empty">${esc(nmiFalta(e))}${isAdmin() ? `<p><button type="button" class="btn btn-sm" data-nm-ej>👁️ Ver un ejemplo</button>
+      <button type="button" class="btn btn-sm" data-nm-probar>🔔 Probar cómo le llega</button></p>` : ''}</div>`;
+  }
+}
+$('perfilstats-view')?.addEventListener('click', (e) => {
+  if (currentView !== 'nmi') return;
+  const b = e.target.closest('#pst-recargar, #pst-excel');
+  if (!b) return;
+  e.stopPropagation();   // los botones tienen su despachador general: este tablero responde primero
+  if (b.id === 'pst-recargar') nmiCargar(); else nmiExcel();
+}, true);
+
+function nmiPintar() {
+  const D = _nmi.d, F = _nmi.f, body = $('pst-body'), h = hoyServidor();
+  if (!D || currentView !== 'nmi') return;
+  const filas = D.filas || [];
+  const deTipo = filas.filter((x) => !_nmi.tipo || (_nmi.tipo === 'RETIRO' ? nmiEsRetiro(x) : !nmiEsRetiro(x)));
+  const cuenta = (k) => deTipo.filter((x) => x.estado === k).length;
+  const conf = deTipo.filter((x) => x.confirmado_en);
+  const mins = conf.map((x) => (toDate(x.confirmado_en) - toDate(x.creado_en)) / 60000).filter((m) => isFinite(m) && m >= 0).sort((a, b) => a - b);
+  const med = mins.length ? mins[Math.floor(mins.length / 2)] : null;
+  const ing = filas.filter((x) => !nmiEsRetiro(x)), reing = ing.filter((x) => x.tipo_ingreso === 'REINGRESO').length;
+  const ret = filas.filter(nmiEsRetiro);
+  $('pst-sub').textContent = `Del ${fechaLegible(F.desde)} al ${fechaLegible(F.hasta)} (y todo lo que sigue pendiente)`
+    + ' · cada ingreso y cada retiro que registra Gestión Humana, en el ERP o en la hoja de personal';
+  const tile = (l, v, d) => `<div class="rcu-tile"><div class="rcu-tile-l">${l}</div><div class="rcu-tile-v">${v}</div><div class="rcu-tile-d">${d}</div></div>`;
+  const per = (t, d, a) => `<button type="button" class="${F.desde === d && F.hasta === a ? 'on' : ''}" data-nm-per="${d}|${a}">${t}</button>`;
+  const tip = (k, t) => `<button type="button" class="${_nmi.tipo === k ? 'on' : ''}" data-nm-tipo="${k}">${t}</button>`;
+  const tabs = [['', 'Todos', deTipo.length], ...Object.keys(NMI_ESTADO).map((k) => [k, NMI_ESTADO[k][0] + ' ' + NMI_ESTADO[k][1], cuenta(k)])];
+  const vis = deTipo.filter((x) => !_nmi.tab || x.estado === _nmi.tab);
+  const fila = (x) => {
+    const p = x.persona || {}, e = NMI_ESTADO[x.estado] || NMI_ESTADO.PENDIENTE, [ico, corto] = nmiClase(x), rt = nmiEsRetiro(x);
+    const vistos = (x.vistos || []).map((w) => `${esc(w.nombre || '—')} <small>${esc(singCuando(w.primera_vez))}${w.pospuso ? ` · ⏰×${+w.pospuso}` : ''}</small>`).join('<br>');
+    const mot = rt ? nmiMotivoRetiro(x.retiro) : '';
+    return `<tr>
+      <td>${esc(singCuando(x.creado_en))}<small>${x.origen === 'HOJA' ? 'Hoja de personal' : 'ERP · ' + esc(x.registrado_por || 'Gestión Humana')}</small></td>
+      <td><b>${esc(p.nombre || '—')}</b><small>${esc(p.cedula || '')}${p.tipo ? ' · ' + esc(nmiTipoEmp(p.tipo)) : ''}</small><small>${esc(p.cargo || '')}</small></td>
+      <td>${ico} ${esc(corto)}<small>${rt ? (x.fecha_retiro ? 'Se retira el ' + esc(fechaLegible(x.fecha_retiro)) : 'Sin fecha de retiro') : 'Ingresa el ' + esc(fechaLegible(x.fecha_ingreso))}</small>
+        ${mot ? `<small class="nmi-mot">${esc(mot)}</small>` : ''}</td>
+      <td>${esc(nmiPesos(p.salario) || '—')}<small>${p.centro_costos ? 'Centro de costos ' + esc(p.centro_costos) : 'Sin centro de costos'}</small></td>
+      <td><span class="chip ${e[2]}">${e[0]} ${esc(e[1])}</span>${x.estado === 'PENDIENTE' && !x.avisados ? `<small>${D.avisar ? 'No había cuenta de Nómina cuando llegó' : 'El aviso a Nómina está apagado'}</small>` : ''}${x.motivo ? `<small class="sing-mot">${esc(x.motivo)}</small>` : ''}</td>
+      <td>${x.confirmado_nombre ? `${esc(x.confirmado_nombre)}<small>${esc(singCuando(x.confirmado_en))} · tardó ${esc(singTardo(x.creado_en, x.confirmado_en))}</small>` : '—'}</td>
+      <td class="sing-vistos">${vistos || '<span class="rcu-nota">Nadie todavía</span>'}</td>
+      <td>${x.estado === 'PENDIENTE' && nmiPuedeConfirmar() ? '<button type="button" class="btn btn-sm" data-nm-abrir>Abrir la alerta</button>' : ''}</td></tr>`;
+  };
+  body.innerHTML = `<div class="rcu prv sing nmi">
+    <div class="rcu-fil">
+      <div class="rcu-per" role="group" aria-label="Periodo">${per('Hoy', h, h)}${per('7 días', fechaMasDias(h, -6), h)}${per('30 días', fechaMasDias(h, -29), h)}${per('Este mes', h.slice(0, 8) + '01', h)}</div>
+      <span class="rcu-rango"><input type="date" data-nm-f="desde" value="${esc(F.desde)}" max="${esc(h)}" aria-label="Desde"> a <input type="date" data-nm-f="hasta" value="${esc(F.hasta)}" max="${esc(h)}" aria-label="Hasta"></span>
+      <div class="rcu-per" role="group" aria-label="Ingresos o retiros">${tip('', 'Todo')}${tip('INGRESO', '🆕 Ingresos')}${tip('RETIRO', '🚪 Retiros')}</div>
+      ${isAdmin() && !_nmi.ej ? '<button type="button" class="btn btn-sm" data-nm-ej title="Ver la pantalla y la alerta con datos inventados">👁️ Ver un ejemplo</button>' : ''}
+      ${isAdmin() ? '<button type="button" class="btn btn-sm" data-nm-probar title="Le llega la alerta de ejemplo en 5 segundos, en la pantalla en que esté">🔔 Probar cómo le llega</button>' : ''}
+    </div>
+    ${_nmi.ej ? `<div class="pf-aviso ambar sing-ej-nota">👁️ <b>Ejemplo con datos inventados</b>: así se ve la pantalla con ingresos y retiros. Toque «Abrir la alerta» para ver
+      la ventana que le sale a Nómina. Nada de esto se guarda. <button type="button" class="btn btn-sm" data-nm-ej-salir>✖ Salir del ejemplo</button></div>` : ''}
+    ${!D.avisar ? `<div class="pf-aviso ambar">El aviso a Nómina <b>todavía está apagado</b>: las novedades se crean con cada ingreso y cada retiro desde que
+      se aplicó la base, pero a Nómina solo le empiezan a salir cuando se publique esta versión.${isAdmin() ? ' Mientras tanto, administración las ve aquí y puede abrir la alerta para ver cómo le sale.' : ''}</div>` : ''}
+    ${isAdmin() && !_nmi.ej && !D.cuentas ? `<div class="pf-aviso ambar">Todavía <b>no hay ninguna cuenta de Nómina</b>: créela en ⚙️ Administración → 👤 Usuarios con el
+      rol «Nómina». Sin cuenta, la alerta no le llega a nadie.</div>` : ''}
+    <div class="prv-kpis">
+      ${tile('⏳ Por registrar en nómina', pstNum(D.abiertas), 'Esperando a que Nómina confirme')}
+      ${tile('🆕 Ingresos', pstNum(ing.length), reing ? `${pstNum(reing)} ${reing === 1 ? 'es reingreso' : 'son reingresos'}` : 'Empleados nuevos y reingresos')}
+      ${tile('🚪 Retiros', pstNum(ret.length), 'Para liquidar')}
+      ${tile('✅ Registrados en nómina', pstNum(cuenta('CONFIRMADO')), 'Con quién lo confirmó y cuándo')}
+      ${tile('⏱️ Tiempo hasta registrar', med == null ? '—' : esc(singDur(med)), mins.length ? `La mitad se registró antes de eso (${pstNum(mins.length)} registrados)` : 'Nadie ha registrado en el periodo')}
+    </div>
+    <div class="rcu-box">
+      <div class="prv-tabs" role="group" aria-label="Filtrar por estado">
+        ${tabs.map(([k, t, n]) => `<button type="button" class="rev-tab${_nmi.tab === k ? ' on' : ''}" data-nm-tab="${k}">${t} <b>${pstNum(n)}</b></button>`).join('')}
+      </div>
+      <div class="rcu-wrap"><table class="pst-tabla sing-tabla nmi-tabla"><thead><tr><th>Registrado</th><th>Empleado</th><th>Novedad</th><th>Salario</th>
+        <th>Estado</th><th>Registró en nómina</th><th>Lo vieron</th><th></th></tr></thead>
+        <tbody>${vis.map(fila).join('') || `<tr><td colspan="8" class="prv-vacio">${deTipo.length ? 'Nada en este estado' : 'Nadie ingresó ni se retiró en el periodo'}</td></tr>`}</tbody></table></div>
+      <div class="rcu-nota">«Lo vieron»: cuándo le salió la alerta a cada cuenta de Nómina; ⏰ cuántas veces la dejó para después. Un retiro que Gestión Humana
+        deshace antes de que Nómina lo registre se anula solo. El ingreso de alguien que se retira sigue pendiente: hay que pagarle los días trabajados.</div>
+    </div></div>`;
+}
+$('perfilstats-view')?.addEventListener('click', (e) => {
+  if (currentView !== 'nmi') return;
+  const per = e.target.closest('[data-nm-per]');
+  if (per) { const [d, a] = per.dataset.nmPer.split('|'); _nmi.f = { desde: d, hasta: a }; nmiCargar(); return; }
+  const tip = e.target.closest('[data-nm-tipo]');
+  if (tip) { _nmi.tipo = tip.dataset.nmTipo; nmiPintar(); return; }
+  const tab = e.target.closest('[data-nm-tab]');
+  if (tab) { _nmi.tab = tab.dataset.nmTab; nmiPintar(); return; }
+  if (e.target.closest('[data-nm-ej]')) { nmiEjemplo(true); return; }
+  if (e.target.closest('[data-nm-probar]')) { nmiProbarLlegada(5); return; }
+  if (e.target.closest('[data-nm-ej-salir]')) { nmiEjemplo(false); return; }
+  if (e.target.closest('[data-nm-abrir]')) {
+    _nmi.luego = {};
+    if (_nmi.ej) { _nmi.filas = _nmi.ej.lista.filas.filter((x) => x.estado === 'PENDIENTE'); nmiPildora(); nmiModalAbrir(); return; }
+    nmiRevisar(false).then(() => nmiModalAbrir());
+  }
+});
+$('perfilstats-view')?.addEventListener('change', (e) => {
+  if (currentView !== 'nmi') return;
+  const i = e.target.closest('[data-nm-f]'); if (!i || !i.value) return;
+  _nmi.f = Object.assign({}, _nmi.f, { [i.dataset.nmF]: i.value });
+  if (_nmi.f.hasta < _nmi.f.desde) return toast('La fecha final va después de la inicial.', 'err');
+  nmiCargar();
+});
+// 👁️ Ejemplo para administración: la pantalla y la alerta con datos inventados (no toca la base)
+function nmiEjemploDatos() {
+  const h = hoyServidor(), hace = (min) => new Date(Date.now() - min * 60000).toISOString();
+  const per = (n, nom, extra) => Object.assign({ nombre: nom, cedula: '990001110' + String(n).padStart(2, '0'), tipo_documento: 'CC', codigo: null,
+    tipo: 'ADMINISTRATIVO', cargo: 'AUXILIAR DE EJEMPLO', area: 'AREA DE EJEMPLO', centro_costos: '999', tipo_contrato: 'TERMINO FIJO',
+    salario: 1900000, eps: 'EPS DE EJEMPLO', afp: 'FONDO DE PENSIONES DE EJEMPLO', arl: 'ARL DE EJEMPLO', cesantias: 'FONDO DE CESANTIAS DE EJEMPLO',
+    correo: `empleado${n}@ejemplo.invalid`, celular: '30000000' + String(n).padStart(2, '0'), placa: null }, extra || {});
+  const visto = (nom, min, pos) => ({ nombre: nom, primera_vez: hace(min), ultima_vez: hace(Math.max(0, min - 5)), veces: 1 + (pos || 0), pospuso: pos || 0 });
+  const filas = [
+    { id: -1, tipo: 'INGRESO', estado: 'PENDIENTE', tipo_ingreso: 'NUEVO', origen: 'ERP', registrado_por: 'Gestión Humana (ejemplo)', creado_en: hace(6),
+      fecha_ingreso: fechaMasDias(h, 1), fecha_retiro: null, avisados: 1, motivo: null,
+      persona: per(1, 'EMPLEADA DE EJEMPLO UNO', { cargo: 'AUXILIAR CONTABLE', area: 'CONTABILIDAD (EJEMPLO)' }), vistos: [visto('Nómina de ejemplo', 5)] },
+    { id: -2, tipo: 'INGRESO', estado: 'PENDIENTE', tipo_ingreso: 'REINGRESO', origen: 'HOJA', registrado_por: null, creado_en: hace(48),
+      fecha_ingreso: h, fecha_retiro: null, avisados: 1, motivo: null,
+      persona: per(2, 'CONDUCTOR DE EJEMPLO DOS', { tipo: 'CONDUCTOR', cargo: 'CONDUCTOR', area: null, centro_costos: '9999', codigo: '9902',
+        tipo_contrato: 'INDEFINIDO', salario: 1800000, placa: 'EJE002' }), vistos: [visto('Nómina de ejemplo', 45, 1)] },
+    { id: -3, tipo: 'RETIRO', estado: 'PENDIENTE', tipo_ingreso: 'NUEVO', origen: 'ERP', registrado_por: 'Gestión Humana (ejemplo)', creado_en: hace(130),
+      fecha_ingreso: fechaMasDias(h, -210), fecha_retiro: h, avisados: 1, motivo: null,
+      retiro: { tipo: 'VOLUNTARIO', causa: 'OTRA OFERTA LABORAL (EJEMPLO)', novedad: 'RENUNCIA', detalle: null },
+      persona: per(3, 'CONDUCTORA DE EJEMPLO TRES', { tipo: 'CONDUCTOR', cargo: 'CONDUCTOR', area: null, centro_costos: '9998', codigo: '9903',
+        tipo_contrato: 'INDEFINIDO', salario: 1800000, placa: 'EJE003' }), vistos: [visto('Nómina de ejemplo', 125, 2)] },
+    { id: -4, tipo: 'INGRESO', estado: 'CONFIRMADO', tipo_ingreso: 'NUEVO', origen: 'ERP', registrado_por: 'Gestión Humana (ejemplo)', creado_en: hace(26 * 60),
+      fecha_ingreso: fechaMasDias(h, -1), fecha_retiro: null, avisados: 1, motivo: null, confirmado_nombre: 'Nómina de ejemplo', confirmado_en: hace(26 * 60 - 40),
+      persona: per(4, 'CONDUCTOR DE EJEMPLO CUATRO', { tipo: 'CONDUCTOR', cargo: 'CONDUCTOR', area: null, centro_costos: '9997', codigo: '9904', salario: 1800000 }),
+      vistos: [visto('Nómina de ejemplo', 26 * 60 - 3)] },
+    { id: -5, tipo: 'RETIRO', estado: 'ANULADO', tipo_ingreso: 'NUEVO', origen: 'ERP', registrado_por: 'Gestión Humana (ejemplo)', creado_en: hace(3 * 24 * 60),
+      fecha_ingreso: fechaMasDias(h, -400), fecha_retiro: fechaMasDias(h, -3), avisados: 1, motivo: 'Se deshizo el retiro: volvió a quedar activo',
+      retiro: { tipo: null, causa: null, novedad: null, detalle: null },
+      persona: per(5, 'EMPLEADO DE EJEMPLO CINCO', { cargo: 'AUXILIAR DE BODEGA' }), vistos: [visto('Nómina de ejemplo', 3 * 24 * 60 - 10)] },
+  ];
+  return { ok: true, avisar: true, cuentas: 1, abiertas: 3, filas };
+}
+function nmiEjemplo(on) {
+  if (on) {
+    if (!isAdmin() || _nmi.ej) return;
+    _nmi.ej = { real: _nmi.filas, lista: nmiEjemploDatos(), desde: Date.now(), t: null };
+    _nmi.filas = _nmi.ej.lista.filas.filter((x) => x.estado === 'PENDIENTE');
+    _nmi.tab = 'PENDIENTE';
+  } else {
+    if (!_nmi.ej) return;
+    clearTimeout(_nmi.ej.t);
+    const real = _nmi.ej.real;
+    _nmi.ej = null;
+    if ($('nmi-modal')) nmiModalCerrar();
+    _nmi.filas = real;
+  }
+  nmiPildora();
+  if (currentView === 'nmi') nmiCargar();
+  if (!on) nmiRevisar(false);
+}
+// 🔔 Prueba de cómo le llega la alerta a Nómina: a los `seg` segundos, encima de la pantalla en que esté, con sonido y la
+// marca 🧾 arriba. Solo administración y con los datos inventados del ejemplo (no toca la base).
+function nmiProbarLlegada(seg) {
+  if (!isAdmin()) return;
+  if (!_nmi.ej) _nmi.ej = { real: _nmi.filas, lista: nmiEjemploDatos(), desde: Date.now(), t: null };
+  _nmi.ej.desde = Date.now();
+  if ($('nmi-modal')) nmiModalCerrar();
+  _nmi.filas = []; _nmi.yo = {};
+  nmiPildora();
+  if (currentView === 'nmi') nmiCargar();
+  toast(`🔔 En ${seg} segundos le llega la alerta como a Nómina. Puede irse a cualquier pantalla.`, 'ok');
+  clearTimeout(_nmi.ej.t);
+  _nmi.ej.t = setTimeout(() => {
+    if (!_nmi.ej) return;
+    _nmi.filas = _nmi.ej.lista.filas.filter((x) => x.estado === 'PENDIENTE');
+    _nmi.luego = {};
+    nmiPildora();
+    const x = _nmi.filas[0];
+    if (document.hidden && x) msjDelSistema({ id: 'nmi-ej', urgente: true, titulo: '🧾 ' + nmiClase(x)[2], texto: '(Ejemplo) ' + ((x.persona || {}).nombre || '') }, 1);
+    nmiModalAbrir();
+  }, seg * 1000);
+}
+async function nmiExcel() {
+  const D = _nmi.d, F = _nmi.f;
+  if (!D || !(D.filas || []).length) return toast('No hay ingresos ni retiros para descargar.', 'err');
+  const btn = $('pst-excel'), prev = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Generando…'; }
+  try {
+    await _xlsxDescargar([{ name: 'Ingresos y retiros', filtro: true, aoa: [['Registrado: fecha', 'Registrado: hora', 'Por dónde', 'Registró', 'Novedad',
+      'Tipo de empleado', 'Nombre', 'Tipo de documento', 'Cédula', 'Código', 'Cargo', 'Área', 'Centro de costos', 'Tipo de contrato', 'Salario',
+      'Fecha de ingreso', 'Fecha de retiro', 'Motivo del retiro', 'EPS', 'Pensión', 'ARL', 'Cesantías', 'Estado', 'Por qué se anuló',
+      'Registró en nómina', 'Registró: fecha', 'Registró: hora', 'Minutos hasta registrar', 'Lo vieron'],
+    ...D.filas.map((x) => {
+      const p = x.persona || {};
+      const m = x.confirmado_en ? Math.round((toDate(x.confirmado_en) - toDate(x.creado_en)) / 60000) : '';
+      return [prvDia(x.creado_en), prvHora(x.creado_en), x.origen === 'HOJA' ? 'Hoja de personal' : 'ERP', x.origen === 'HOJA' ? '' : (x.registrado_por || ''),
+        nmiClase(x)[1], nmiTipoEmp(p.tipo), p.nombre || '', p.tipo_documento || '', p.cedula || '', p.codigo || '', p.cargo || '', p.area || '',
+        p.centro_costos || '', p.tipo_contrato || '', p.salario == null ? '' : Number(p.salario),
+        fechaLegible(x.fecha_ingreso), fechaLegible(x.fecha_retiro), nmiEsRetiro(x) ? nmiMotivoRetiro(x.retiro) : '',
+        p.eps || '', p.afp || '', p.arl || '', p.cesantias || '', (NMI_ESTADO[x.estado] || ['', x.estado])[1], x.estado === 'ANULADO' ? (x.motivo || '') : '',
+        x.confirmado_nombre || '', prvDia(x.confirmado_en), prvHora(x.confirmado_en), m,
+        (x.vistos || []).map((w) => `${w.nombre || ''} (${prvDia(w.primera_vez)} ${prvHora(w.primera_vez)}${w.pospuso ? `, lo dejó para después ${w.pospuso} ${w.pospuso === 1 ? 'vez' : 'veces'}` : ''})`).join('; ')];
+    })] }], `ingresos_y_retiros_nomina_${F.desde}_a_${F.hasta}.xlsx`);
   } catch (e) { toast('No se pudo generar el Excel: ' + (e.message || e), 'err'); }
   finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
 }
