@@ -803,7 +803,7 @@ function buildSidebar() {
   const TBL_GROUP = {
     ubicaciones: 'cat', vehiculosgps: 'cat', conductores_sonar: 'cat', parque_automotor: 'cat', itinerarios: 'cat', rutas: 'cat',
     restricciones_rutas: 'restr',
-    siniestros: 'vial', eventos_bus: 'vial', preoperacionales: 'vial', infracciones_transito: 'vial', accidentes_transito: 'vial',
+    siniestros: 'vial', eventos_bus: 'vial', preoperacionales: 'taller', infracciones_transito: 'vial', accidentes_transito: 'vial',
     horarios: 'admin', puestos: 'admin', perfiles: 'admin', despachadores: 'admin', tablas_despacho: 'admin',
     perfilsociodemografico: 'th', perfil_vinculaciones: 'th',
   };
@@ -888,12 +888,22 @@ function buildSidebar() {
   if (isAdmin() || isAuditor() || isOperaciones()) addNavAction(gRe, '🚨', 'Estadísticas de restricciones', openRestrStats, 'nav-restrstats');
   if (isAdmin() || isOperaciones() || isAuditor()) addNavAction(gRe, '🔓', `Desbloqueos de documentos${DESBLOQ_PEND ? ` <span class="nav-badge">${DESBLOQ_PEND}</span>` : ''}`, openDesbloqueos, 'nav-desbloq');
   if (isAdmin() || isDespachador() || isAfiliado() || isAuditor()) addNavAction(gRe, '🔧', 'Preventivas', openPreventivas, 'nav-preventivas');
-  // 🛠️ Taller: el mantenimiento de CloudFleet. Va aquí al lado de Preventivas (que es la
-  // revisión del CDA) porque el despachador busca las dos cosas en el mismo sitio.
-  if (puedeVerTaller()) addNavAction(gRe, '🛠️', `Taller y mantenimiento${TALLER_FUERA ? ` <span class="nav-badge">${TALLER_FUERA}</span>` : ''}`, () => openTaller(), 'nav-taller');
-  // 📒 Bitácora de taller (sql/261, 21/12): la hoja de ingresos del taller, ordenada por el proceso. Por ahora solo administración.
-  if (efIsAdmin()) { addNavAction(gRe, '📒', 'Bitácora de taller', () => openBitacora(), 'nav-bitacora'); if (currentView === 'bitacora') $('nav-bitacora')?.classList.add('active'); }
   if (isAdmin() || isOperaciones()) addNavAction(gRe, '🪪', `Licencias de conductores${LIC_PEND ? ` <span class="nav-badge">${LIC_PEND}</span>` : ''}`, openLicencias, 'nav-licencias');
+
+  // 🛠️ Taller (21/12): el mantenimiento de CloudFleet, la bitácora de la hoja del taller y las preoperacionales
+  // juntos. Cada cosa con los mismos permisos de antes (CloudFleet estaba en Restricciones y documentos y las
+  // preoperacionales en Seguridad vial). Si a la cuenta no le toca nada, el grupo no sale.
+  const gTa = addNavGroup(nav, '🛠️', 'Taller', 'taller');
+  if (puedeVerTaller()) addNavAction(gTa, '🛠️', `Mantenimiento en CloudFleet${TALLER_FUERA ? ` <span class="nav-badge">${TALLER_FUERA}</span>` : ''}`, () => openTaller(), 'nav-taller');
+  // 📒 Bitácora de taller (sql/261 + sql/269): la hoja de ingresos del taller, ordenada por el proceso. Por ahora solo administración.
+  if (efIsAdmin()) { addNavAction(gTa, '📒', 'Bitácora de taller', () => openBitacora(), 'nav-bitacora'); if (currentView === 'bitacora') $('nav-bitacora')?.classList.add('active'); }
+  // Preoperacional: la tabla (quien la veía en Seguridad vial) y, para seguridad vial, el control del día y el envío del enlace
+  if (puedeVerVial() || isAuditor()) { for (const name of vis) { if (TBL_GROUP[name] === 'taller') addTableBtn(gTa, name); } }
+  if (isSeguridadVial()) {
+    addNavAction(gTa, '📋', 'Control del día' + (PREOP_PEND ? ` <span class="nav-badge">${PREOP_PEND}</span>` : ''), openPreopPanel, 'nav-preop-panel');
+    addNavAction(gTa, '📲', 'Enviar preoperacional', openPreopEnvio, 'nav-preop-envio');
+  }
+  if (!gTa.children.length) gTa.parentElement.remove();
 
   // 🏪 Proveedores de servicios (sql/247, 17/12, v416): lavaderos, talleres… a los que van los buses. Por ahora solo administración.
   if (efIsAdmin()) {
@@ -954,12 +964,8 @@ function buildSidebar() {
     }
     // El visor en vivo de SONAR (sql/158): al admin y al auditor ya les sale en Análisis
     if (isSeguridadVial() && !isAdmin()) addNavAction(gVial, '🔎', 'Eventos del bus (en vivo)', abrirEventosMovil, 'nav-eventos');
-    // Preoperacional: el control del día (quién la hizo y quién falta) y el envío del enlace.
-    // Va aquí porque es seguridad vial: es la revisión del carro antes de salir (Res. 315/2013).
+    // La preoperacional (tabla, control del día y envío del enlace) pasó al grupo 🛠️ Taller (21/12).
     if (isSeguridadVial()) {
-      const aviso = PREOP_PEND ? ` <span class="nav-badge">${PREOP_PEND}</span>` : '';
-      addNavAction(gVial, '📋', 'Control del día' + aviso, openPreopPanel, 'nav-preop-panel');
-      addNavAction(gVial, '📲', 'Enviar preoperacional', openPreopEnvio, 'nav-preop-envio');
       // Categoría de licencia vs. clase del vehículo (sql/198): C1 solo microbús, bus y buseta piden C2
       addNavAction(gVial, '🪪', 'Categoría de licencia', () => openVialLicCat(), 'nav-vial-liccat');
       // Reclamaciones por daños de terceros (sql/160): las radican por reclamacion.html
@@ -971,6 +977,7 @@ function buildSidebar() {
       SST_BLOQUES.filter((b) => !b.soloOperacion || isAdmin() || isAuditor())
         .forEach((b) => addNavAction(gSs, b.icon, b.label, () => openSiniestrosStats(b.key), 'nav-sst-' + b.key));
     }
+    if (!gVial.children.length) gVial.parentElement.remove();   // a quien solo tenía aquí la preoperacional (pasó a 🛠️ Taller)
   }
 
   // 📣 PQRSF: lo que dicen los usuarios del servicio (se radica en AppSheet, aquí se mide)
@@ -5686,7 +5693,7 @@ function recPasos() {
         { icon: '🔧', l: 'Preventivas', nav: 'nav-preventivas',
           que: 'La programación de la revisión preventiva del bimestre, con aviso por WhatsApp a cada carro.',
           sirve: 'Ningún carro se queda sin su revisión.' },
-        { icon: '🛠️', l: 'Taller y mantenimiento', nav: 'nav-taller',
+        { icon: '🛠️', l: 'Mantenimiento en CloudFleet', nav: 'nav-taller',
           que: 'Las órdenes de taller de CloudFleet; avisa si un carro que está en taller intenta salir.',
           sirve: 'Lo que pasa en el taller se ve desde la operación.' },
         { icon: '⛽', l: 'Combustible', nav: ['nav-cb-tanqueos', 'nav-cb-carros'],
