@@ -2,7 +2,7 @@
 // antes de este módulo). Antes venía de esm.sh sin versión fija: 13 archivos encadenados (28 s con la red lenta) y
 // cualquier versión nueva de la librería entraba sola a la app.
 const { createClient } = window.supabase;
-import { SUPABASE_URL, SUPABASE_ANON_KEY, TABLES, TABLE_ORDER, PAGE_SIZE, APP_VERSION, TOMTOM_KEY, configTablaPuesto, PERFIL_LISTAS, edadPerfil, antiguedadPerfil, ASPIRANTE_LISTAS, ASPIRANTE_ETAPAS, ASPIRANTE_CAMPOS, ASPIRANTE_FILTROS, ASPIRANTE_ORIGENES, PERMISO_TIPOS, permisoReglas, permisoVence, montarReemplazo, reemplazoValor, HV_LISTAS, hvFilaTexto, hvListaTexto, hojaVidaFaltantes, PERFIL_SELECCION, ANTECEDENTES_DESDE, ANTECEDENTES_ENT, antecedentesObligatoria, antecedentesEsConductor, antecedentesFaltan, ingresoRequisitos, tiempoEntre } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, TABLES, TABLE_ORDER, PAGE_SIZE, APP_VERSION, TOMTOM_KEY, configTablaPuesto, PERFIL_LISTAS, CENTROS_COSTO_ADMIN, edadPerfil, antiguedadPerfil, ASPIRANTE_LISTAS, ASPIRANTE_ETAPAS, ASPIRANTE_CAMPOS, ASPIRANTE_FILTROS, ASPIRANTE_ORIGENES, PERMISO_TIPOS, permisoReglas, permisoVence, montarReemplazo, reemplazoValor, HV_LISTAS, hvFilaTexto, hvListaTexto, hojaVidaFaltantes, PERFIL_SELECCION, ANTECEDENTES_DESDE, ANTECEDENTES_ENT, antecedentesObligatoria, antecedentesEsConductor, antecedentesFaltan, ingresoRequisitos, tiempoEntre } from './config.js';
 import { listaEditor, leerLista } from './hoja-vida.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -2992,6 +2992,9 @@ async function ofrecerReingreso(payload) {
   const condRg = d.tipo === 'CONDUCTOR' && d.puede_reingresar;
   if (condRg) await pfVehiculos();
   const vehRg = condRg ? (pfVehDe(payload.__movil) || pfVehPorPlaca(payload.placa)) : null;
+  // 🏢 (sql/262): un administrativo que vuelve elige el centro de costos (el área); sale lo que eligió en «Nuevo», si venía de ahí
+  const admRg = d.tipo === 'ADMINISTRATIVO' && d.puede_reingresar;
+  const ccRg = admRg ? (ccDe(payload.centro_costos) || ccPorArea(payload.area)) : null;
 
   const h = d.historial || [];
   body.innerHTML = `
@@ -3016,7 +3019,9 @@ async function ofrecerReingreso(payload) {
           <label>Fecha de ingreso
             <input type="date" id="rg-fecha" value="${esc(payload.fecha_ingreso || '')}"></label>
           <label>Cargo <input type="text" id="rg-cargo" value="${esc(payload.cargo || d.cargo || '')}"></label>
-          <label>Área <input type="text" id="rg-area" value="${esc(payload.area || d.area || '')}"></label>
+          ${admRg ? `<label>🏢 Centro de costos · área *
+            <select id="rg-cc">${ccOpciones(ccRg ? ccRg.a : '', 'a')}</select></label>`
+            : `<label>Área <input type="text" id="rg-area" value="${esc(payload.area || d.area || '')}"></label>`}
           ${condRg ? `<label>🚌 Vehículo que va a manejar *
             <select id="rg-veh">${pfVehOpciones(vehRg && vehRg.activo ? vehRg.ni : '')}</select></label>
           <div class="gs-nota" id="rg-veh-info"></div>` : ''}
@@ -3032,6 +3037,8 @@ async function ofrecerReingreso(payload) {
 
   const b = body.querySelector('#rg-ok');
   if (b) b.addEventListener('click', () => registrarReingreso(d.cedula));
+  const selCcRg = body.querySelector('#rg-cc');
+  if (selCcRg) enhanceSelect(selCcRg);
   const selRg = body.querySelector('#rg-veh');
   if (selRg) {
     const pintar = () => {
@@ -3051,13 +3058,15 @@ async function registrarReingreso(cedula) {
   if (!fecha) { e.textContent = 'Indica la fecha de ingreso.'; e.hidden = false; return; }
   const veh = $('rg-veh');   // 🚌 solo sale si es conductor (sql/257)
   if (veh && !veh.value) { e.textContent = 'Elige el vehículo que va a manejar.'; e.hidden = false; return; }
+  const ccSel = $('rg-cc');   // 🏢 solo sale si es administrativo (sql/262)
+  if (ccSel && !ccSel.value) { e.textContent = 'Elige el centro de costos (el área donde va a trabajar).'; e.hidden = false; return; }
   e.hidden = true;
   b.disabled = true; b.textContent = 'Registrando…';
   try {
     const { data, error } = await sb.rpc('perfil_reingreso', {
       p_cedula: cedula, p_fecha_ingreso: fecha,
       p_cargo: ($('rg-cargo') || {}).value || null,
-      p_area: ($('rg-area') || {}).value || null,
+      p_area: ccSel ? ccSel.value : (($('rg-area') || {}).value || null),
       p_activar: false,
       p_movil: veh ? veh.value : null,
     });
@@ -8541,6 +8550,8 @@ async function _openEditorInterno(row, inicial = null) {
   if (cfg.vehByGroup) await setupVehByGroup(form, cfg.vehByGroup);
   // 🚌 Perfil (sql/257): el vehículo del conductor trae placa, centro de costos y propietario del parque
   if (current === 'perfilsociodemografico') await setupPerfilVehiculo(form);
+  // 🏢 Perfil (sql/262): el administrativo elige el área de la lista y con ella queda el centro de costos
+  if (current === 'perfilsociodemografico') setupPerfilCentroCostos(form);
 
   // Buscadores en las listas largas (conductor, vehículo, ruta, etc.)
   form.querySelectorAll('select[data-type="fk"]:not(:disabled), select[data-type="sonardrv"]:not(:disabled), select[data-type="textsel"]:not(:disabled)').forEach(enhanceSelect);
@@ -8674,6 +8685,69 @@ function pfVehiculoFalta(payload) {
   return vincula ? 'Elija el vehículo que va a manejar el conductor (🚌 en la sección Laboral): de ahí salen la placa, el centro de costos y el propietario.' : '';
 }
 
+// ---------- 🏢 Centro de costos de los administrativos (sql/262, 21/12/2026) ----------
+// Al contratar a un administrativo se elige el ÁREA de la lista fija y con ella queda el número del centro de costos
+// (101 · GERENCIA, 801 · CONTROL…). Va en «Nuevo»/editar del Perfil, en el reingreso y en Contratar de Selección.
+// La base (perfil_centro_costos_trg) vuelve a comprobar y amarra número y área; si llega solo el área, pone el número.
+const ccNorm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+const ccDe = (codigo) => CENTROS_COSTO_ADMIN.find((x) => x.c === String(codigo || '').trim()) || null;
+const ccPorArea = (area) => CENTROS_COSTO_ADMIN.find((x) => x.a === ccNorm(area)) || null;
+// valor = 'c' (el número) o 'a' (el área: el reingreso y Contratar mandan el área)
+function ccOpciones(sel = '', valor = 'c') {
+  return '<option value="">— Elija el área —</option>' + CENTROS_COSTO_ADMIN
+    .map((x) => `<option value="${esc(x[valor])}"${x[valor] === sel ? ' selected' : ''}>${esc(x.c)} · ${esc(x.a)}</option>`).join('');
+}
+
+// En el formulario del Perfil: para un ADMINISTRATIVO, «🏢 Centro de costos · área» reemplaza a los campos Área y Centro
+// de costos (siguen en el formulario, escondidos, y se llenan con lo elegido). Para un conductor no cambia nada.
+function setupPerfilCentroCostos(form) {
+  const tipo = form.querySelector('[data-key="tipo"]');
+  const ccWrap = form.querySelector('[data-field-key="centro_costos"]');
+  const areaWrap = form.querySelector('[data-field-key="area"]');
+  const ccIn = form.querySelector('[data-key="centro_costos"]'), areaIn = form.querySelector('[data-key="area"]');
+  if (!tipo || !ccWrap || !ccIn) return;
+  const eraAdm = !!(editing && editing.tipo === 'ADMINISTRATIVO');
+  const actual = eraAdm ? (ccDe(editing.centro_costos) || ccPorArea(editing.area)) : null;
+  const wrap = document.createElement('label');
+  wrap.className = 'field'; wrap.dataset.fieldKey = 'pf_centro';
+  wrap.innerHTML = `<span>🏢 Centro de costos · área${eraAdm ? '' : ' *'}</span>
+    <select id="pf-cc">${ccOpciones(actual ? actual.c : '')}</select>
+    <span class="field-hint" id="pf-cc-info"></span>`;
+  ccWrap.parentNode.insertBefore(wrap, ccWrap);
+  const sel = wrap.querySelector('#pf-cc'), info = wrap.querySelector('#pf-cc-info');
+  const poner = (el, v) => {
+    if (!el || el.disabled) return;
+    if (el.tagName === 'SELECT' && v && ![...el.options].some((o) => o.value === v)) el.add(new Option(v, v));
+    el.value = v;
+    if (el._comboSync) el._comboSync(); // el Área también es buscador: que su texto quede igual al valor
+  };
+  const aplicar = () => {
+    const adm = tipo.value === 'ADMINISTRATIVO';
+    wrap.style.display = adm ? '' : 'none';
+    ccWrap.style.display = adm ? 'none' : '';
+    if (areaWrap) areaWrap.style.display = adm ? 'none' : '';
+    const x = adm ? ccDe(sel.value) : null;
+    if (x) { poner(ccIn, x.c); poner(areaIn, x.a); }
+    let txt = '';
+    if (adm && x) txt = `Queda el centro de costos <b>${esc(x.c)}</b> y el área <b>${esc(x.a)}</b>.`;
+    else if (adm && eraAdm && editing.centro_costos) txt = `⚠️ La ficha tiene el centro de costos «${esc(editing.centro_costos)}»${editing.area ? ` (${esc(editing.area)})` : ''}, que no está en la lista. Elija el área.`;
+    else if (adm) txt = 'Elija el área donde va a trabajar: de ella sale el número del centro de costos.';
+    info.innerHTML = txt;
+  };
+  sel.addEventListener('change', aplicar);
+  tipo.addEventListener('change', aplicar);
+  enhanceSelect(sel);
+  aplicar();
+}
+
+// Al guardar: si se está vinculando a un administrativo (nuevo, reactivado o que pasa a administrativo), el centro es obligatorio.
+function pfCentroFalta(payload) {
+  const sel = $('pf-cc');
+  if (!sel || payload.tipo !== 'ADMINISTRATIVO' || sel.value) return '';
+  const vincula = !editing || editing.tipo !== 'ADMINISTRATIVO' || (editing.estado !== 'ACTIVO' && payload.estado === 'ACTIVO');
+  return vincula ? 'Elija el centro de costos del administrativo (🏢 Centro de costos · área, en la sección Laboral): es el área donde va a trabajar.' : '';
+}
+
 function closeModal() { $('modal').hidden = true; editing = null; }
 $('modal-close').addEventListener('click', closeModal);
 $('modal-cancel').addEventListener('click', closeModal);
@@ -8744,6 +8818,9 @@ $('modal-save').addEventListener('click', async () => {
   if (current === 'perfilsociodemografico') {
     const falta = pfVehiculoFalta(payload);
     if (falta) { expandarTodasSecciones($('edit-form')); err.textContent = falta; err.hidden = false; $('pf-veh')?.closest('.field')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    // 🏢 (sql/262): al vincular a un administrativo se elige el centro de costos (el área)
+    const faltaCc = pfCentroFalta(payload);
+    if (faltaCc) { expandarTodasSecciones($('edit-form')); err.textContent = faltaCc; err.hidden = false; $('pf-cc')?.closest('.field')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   }
 
   // Validar requeridos y mínimos (omitiendo los campos bloqueados/ocultos)
@@ -30344,7 +30421,8 @@ function aspContratarHtml(a) {
       <label class="aspd-f"><span>Cargo</span><input type="text" data-c="cargo" value="${esc(a.cargo || 'CONDUCTOR')}" maxlength="80"></label>
       <label class="aspd-f"><span>Tipo de contrato</span><select data-c="contrato"><option value=""></option>${opts(PERFIL_LISTAS.tipo_contrato)}</select></label>
       <label class="aspd-f"><span>Salario</span><input type="number" data-c="salario" min="0" step="1000" value="${PST_SMMLV}"></label>
-      <label class="aspd-f"><span>Área</span><select data-c="area"><option value=""></option>${opts(areas, area)}</select></label>
+      ${cond ? `<label class="aspd-f"><span>Área</span><select data-c="area"><option value=""></option>${opts(areas, area)}</select></label>`
+        : `<label class="aspd-f"><span>🏢 Centro de costos · área *</span><select data-c="area">${ccOpciones((ccPorArea(area) || {}).a || '', 'a')}</select></label>`}
       <label class="aspd-f"><span>Código</span><input type="text" data-c="codigo" maxlength="20" placeholder="Opcional"></label>
       ${cond ? `<label class="aspd-f"><span>🚌 Vehículo que va a manejar *</span><select data-c="movil">${pfVehOpciones('')}</select></label>
       <p class="muted aspd-ancho" data-veh-info></p>` : ''}
@@ -30543,10 +30621,13 @@ function renderAspirante(a, hist) {
     if (!v('fecha')) { toast('Indica la fecha de ingreso.', 'err'); return; }
     const veh = selVeh ? pfVehDe(selVeh.value) : null;
     if (selVeh && !veh) { toast('Elige el vehículo que va a manejar.', 'err'); return; }
+    const ccA = cond ? null : ccPorArea(v('area'));   // 🏢 (sql/262) el administrativo elige su centro de costos
+    if (!cond && !ccA) { toast('Elige el centro de costos (el área donde va a trabajar).', 'err'); return; }
     const ok = await confirmAction({
       title: '¿Contratar?',
       lead: `${a.nombre} quedará como ${cond ? 'CONDUCTOR' : 'ADMINISTRATIVO'} ACTIVO (${v('cargo') || a.cargo || 'CONDUCTOR'}) en el Perfil sociodemográfico${per ? ' (REINGRESO)' : ''}, con ingreso el ${fechaLegible(v('fecha'))}.`
-        + (veh ? ` Manejará el ${veh.ni} (placa ${veh.placa || '—'}, centro de costos ${veh.cc || '—'}).` : ''),
+        + (veh ? ` Manejará el ${veh.ni} (placa ${veh.placa || '—'}, centro de costos ${veh.cc || '—'}).` : '')
+        + (ccA ? ` Centro de costos ${ccA.c} · ${ccA.a}.` : ''),
       okLabel: 'Contratar',
     });
     if (!ok) return;

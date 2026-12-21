@@ -1,5 +1,5 @@
 // Service worker: cachea el app shell (para sin conexión). Los datos siempre van por red.
-const CACHE = 'despachos-apl-v423';
+const CACHE = 'despachos-apl-v424';
 const SHELL = [
   '.', 'index.html',
   'css/styles.css',

@@ -10,7 +10,7 @@ export const TOMTOM_KEY = '465FQuidHJ1iGwmTWyGQJOkuXO1JF9MU';
 export const PAGE_SIZE = 50;
 
 // Versión visible del aplicativo (mantener igual al número de caché en sw.js)
-export const APP_VERSION = 'v423';
+export const APP_VERSION = 'v424';
 
 // Etiqueta para opciones de un FK (string = columna, función = formato libre)
 const labelVeh = (r) => `${r.numero ?? ''}${r.placa ? ' · ' + r.placa : ''}`;
@@ -253,7 +253,10 @@ export const PERFIL_LISTAS = {
   tipo_ingreso: ['NUEVO', 'REINGRESO', 'PROVEEDOR'],
   tipo_contrato: ['INDEFINIDO', 'FIJO', 'APRENDIZAJE', 'OBRA O LABOR', 'PRESTACIÓN DE SERVICIOS'],
   area: ['OPERATIVA', 'ADMINISTRATIVA', 'CONTROL', 'RUTAS', 'CONTABILIDAD', 'TALLER', 'RECURSO HUMANO', 'GERENCIA',
-    'SEGURIDAD VIAL', 'OPERACIONES', 'GESTION DE FLOTAS', 'APRENDIZ'],
+    'SEGURIDAD VIAL', 'OPERACIONES', 'GESTION DE FLOTAS', 'APRENDIZ',
+    // sql/262 (21/12/2026): las áreas de los centros de costos de los administrativos que faltaban
+    'ADMINISTRATIVO', 'TESORERIA', 'CARTERA', 'FACTURACION', 'COMPRAS', 'JURIDICA', 'SALUD OCUPACIONAL', 'CAPACITACION',
+    'BIENESTAR Y COMPENSACION', 'DOTACION GENERAL'],
   eps: ['SURA', 'SALUD TOTAL', 'NUEVA EPS', 'SAVIA SALUD', 'SANITAS', 'COOSALUD', 'COOMEVA', 'MEDIMÁS', 'COMPENSAR',
     'FAMISANAR', 'CAJACOPI', 'SANIDAD MILITAR', 'FAMILIAR DE COLOMBIA'],
   afp: ['PROTECCIÓN', 'PORVENIR', 'COLPENSIONES', 'COLFONDOS', 'SKANDIA', 'NO APLICA'],
@@ -287,6 +290,17 @@ export const PERFIL_LISTAS = {
     'OTRO FAMILIAR', 'OTRA PERSONA'],
 };
 const PL = PERFIL_LISTAS;
+
+// 🏢 Centros de costos de los administrativos (sql/262, 21/12/2026): al contratar se elige el ÁREA y con ella queda
+// el número. ESPEJO de la tabla centros_costo (la base vuelve a comprobar y amarra número y área).
+export const CENTROS_COSTO_ADMIN = [
+  { c: '101', a: 'GERENCIA' }, { c: '102', a: 'ADMINISTRATIVO' }, { c: '201', a: 'CONTABILIDAD' }, { c: '202', a: 'TESORERIA' },
+  { c: '203', a: 'CARTERA' }, { c: '204', a: 'FACTURACION' }, { c: '205', a: 'COMPRAS' }, { c: '301', a: 'GESTION DE FLOTAS' },
+  { c: '302', a: 'TALLER' }, { c: '401', a: 'OPERACIONES' }, { c: '410', a: 'RUTAS' }, { c: '501', a: 'JURIDICA' },
+  { c: '601', a: 'SEGURIDAD VIAL' }, { c: '701', a: 'SALUD OCUPACIONAL' }, { c: '702', a: 'CAPACITACION' },
+  { c: '703', a: 'RECURSO HUMANO' }, { c: '704', a: 'BIENESTAR Y COMPENSACION' }, { c: '705', a: 'DOTACION GENERAL' },
+  { c: '801', a: 'CONTROL' },
+];
 
 // ---- 📋 HOJA DE VIDA FO-GH-03 (sql/150) ----
 // Las listas del formato: una fila por estudio, familiar o empleo. Las usan el link del
