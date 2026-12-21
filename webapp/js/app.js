@@ -584,6 +584,8 @@ async function verificarSesionVigente() {
     _carAlertPedido = Date.now();
     refrescarCarteraAlertas(true);
   }
+  // 🛰️ Conductores por ingresar en SONAR (sql/264): cada minuto mientras haya, cada 5 si no (el mensaje del latido avisa antes)
+  if (singPuedeVer() && !_sing.sin && Date.now() - _sing.pedido > (_sing.filas.length ? 60000 : 300000)) singRevisar();
   // Reporta la latencia medida en el heartbeat anterior + la versión de app en uso
   // (para que el admin vea en "Conectados" quién va lento o quedó en versión vieja).
   const { data, error } = await sb.rpc('heartbeat', {
@@ -706,7 +708,8 @@ async function showApp(user) {
   // permisos (PERM_OK), y sin eso la lista saldría incompleta.
   // Los avisos de obligatoria respuesta van PRIMERO: son instrucciones, no información.
   if (isLiquidaciones()) refrescarCarteraAlertas(true);   // el número rojo de la cartera (sql/243)
-  if (!isVigilante() && !isLiquidaciones()) revisarAvisos().then(() => {   // al vigilante no le aplican (documentos, novedades del despacho)
+  // 🛰️ sql/264: el conductor que ingresó y falta en SONAR va justo después de los avisos (también es una instrucción)
+  if (!isVigilante() && !isLiquidaciones()) revisarAvisos().then(() => singArrancar()).then(() => {   // al vigilante no le aplican (documentos, novedades del despacho)
     refrescarAlertasDocs().then(avisarAlEntrar, avisarAlEntrar); // pase lo que pase, sale un aviso: 🧭 recorrido o ✨ novedades
     avisarNovedadDesbloqueos(); // novedad v239: cómo desbloquear un móvil con documento vencido
   });
@@ -788,6 +791,9 @@ function buildSidebar() {
   // ✅ Revisión de viajes (sql/206): los completos se revisan solos; incompletos y vigilante, el monitor. Administración y monitores.
   if (puedeVerRevision()) addNavAction(gDe, '✅', 'Revisión de viajes', openRevViajes, 'nav-revviajes');
   if (currentView === 'revviajes') $('nav-revviajes')?.classList.add('active');
+  // 🛰️ Conductores para SONAR (sql/264, 21/12): el que ingresa y Control lo tiene que ingresar en SONAR. Control, administración y coordinador.
+  if (singPuedeVer()) addNavAction(gDe, '🛰️', 'Conductores para SONAR' + (_sing.filas.length ? ` <span class="nav-badge">${_sing.filas.length}</span>` : ''), openSonarIngresos, 'nav-sing');
+  if (currentView === 'sing') $('nav-sing')?.classList.add('active');
   // 📊 Cumplimiento de revisiones (09/12, LOCAL): ¿los monitores revisan lo que les toca y a tiempo? Solo administración.
   if (efIsAdmin()) addNavAction(gDe, '📊', 'Cumplimiento de revisiones', openRevCumplimiento, 'nav-revcump');
   if (currentView === 'revcump') $('nav-revcump')?.classList.add('active');
@@ -44574,7 +44580,8 @@ async function evrDesignar(id, poner, btn) {
 // persona dio permiso, también como aviso del sistema (Windows / celular). Por ahora solo administración los manda.
 // (Se llaman «Mensajes» porque «🔔 Notificaciones» del menú ya es el panel de documentos vencidos.)
 const _msj = { visto: null, n: 0, lista: [], cargando: false, sinBase: false, audio: null, timer: null, envios: [], abiertos: new Set() };
-const MSJ_PANTALLAS = { despachos: '🚌 Despachos', restricciones_rutas: '🚫 Restricciones', horarios: '🕒 Horarios' };
+const MSJ_PANTALLAS = { despachos: '🚌 Despachos', restricciones_rutas: '🚫 Restricciones', horarios: '🕒 Horarios',
+  sonar_ingreso: '🛰️ Conductores para SONAR' };   // sql/264
 const MSJ_ROL = { admin: 'Administración', despachador: 'Despachador', auditor: 'Monitor', coordinador: 'Coordinador',
   afiliado: 'Afiliado', gestion_humana: 'Gestión Humana', gh_comunicaciones: 'Gestión Humana y Comunicaciones', vigilante: 'Portería', liquidaciones: 'Liquidaciones' };
 const msjRol = (r) => MSJ_ROL[String(r || '').toLowerCase()] || String(r || '');
@@ -44625,9 +44632,10 @@ async function msjArrancar() {
   msjBoton().hidden = false;
   const pend = data.filter((x) => !x.leida_en);
   msjContador(pend.length);
-  const urg = pend.filter((x) => x.urgente).slice(0, 3);
+  const pendOtros = pend.filter((x) => x.modulo !== 'sonar_ingreso');   // 🛰️ sql/264: esos los abre singArrancar en su ventana
+  const urg = pendOtros.filter((x) => x.urgente).slice(0, 3);
   urg.slice().reverse().forEach((x) => msjTarjeta(x));
-  if (pend.length > urg.length) msjTarjetaResumen(pend.length - urg.length, false);
+  if (pendOtros.length > urg.length) msjTarjetaResumen(pendOtros.length - urg.length, false);
   if (urg.length) msjSonido(true);
 }
 
@@ -44644,8 +44652,12 @@ async function msjDelLatido(data) {
     _msj.visto = Math.max(_msj.visto, ...nuevos.map((x) => +x.id));
     const ya = new Set(_msj.lista.map((x) => +x.id));
     _msj.lista = [...nuevos.filter((x) => !ya.has(+x.id)), ..._msj.lista].slice(0, 30);
-    const sinLeer = nuevos.filter((x) => !x.leida_en);
-    if (!sinLeer.length) return;
+    const todos = nuevos.filter((x) => !x.leida_en);
+    // 🛰️ sql/264: el conductor que hay que ingresar en SONAR tiene su propia ventana (con confirmación), no una ventanita
+    const sing = todos.filter((x) => x.modulo === 'sonar_ingreso');
+    if (sing.length) { _sing.luego = {}; singRevisar(true); if (document.hidden) msjDelSistema(sing[0], sing.length); }
+    const sinLeer = todos.filter((x) => x.modulo !== 'sonar_ingreso');
+    if (!sinLeer.length) { if (!msjPanel().hidden) msjPanelPintar(); return; }
     sinLeer.slice(0, 3).reverse().forEach((x) => msjTarjeta(x));
     if (sinLeer.length > 3) msjTarjetaResumen(sinLeer.length - 3, true);
     msjSonido(sinLeer.some((x) => x.urgente));
@@ -44718,6 +44730,7 @@ async function msjLeer(ids) {
 function msjIr(x) {
   if (!x.leida_en) msjLeer([+x.id]);
   msjPanel().hidden = true;
+  if (x.modulo === 'sonar_ingreso') { singIrDesdeMensaje(); return; }   // 🛰️ sql/264
   if (x.modulo && visibleTables().includes(x.modulo)) selectTable(x.modulo);
   else if (x.modulo) toast('Esa pantalla no está en tu menú.', 'err');
 }
@@ -47218,6 +47231,540 @@ async function bitExcel() {
       { name: 'Por proveedor', aoa: [['Proveedor', 'Ingresos', 'Costo'], ...(D.por_proveedor || []).map((x) => [x.proveedor, x.n, x.costo == null ? '' : x.costo])] },
       { name: 'Por bus', aoa: [['Móvil', 'Placa', 'Ingresos', 'Horas en taller', 'Costo'], ...(D.por_bus || []).map((x) => [x.movil || '', x.placa || '', x.n, x.horas == null ? '' : x.horas, x.costo == null ? '' : x.costo])] },
     ], `bitacora_taller_${F.desde}_a_${F.hasta}.xlsx`);
+  } catch (e) { toast('No se pudo generar el Excel: ' + (e.message || e), 'err'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
+}
+
+// ===================================================================================
+// 🛰️ CONDUCTOR QUE INGRESA → CONTROL LO INGRESA EN SONAR (sing-, sql/264, 21/12/2026)
+// Pedido: «cuando una persona ingrese, a Control se le genere una alerta con confirmación de que leyó e
+// ingresó el conductor a SONAR, eso es fundamental». Cada conductor que entra (ERP u hoja de personal) deja una
+// tarea. Al monitor le llega por el latido (mensaje con módulo 'sonar_ingreso') y se le abre esta ventana, que
+// no se cierra sola: los datos para SONAR, cómo está hoy en SONAR, la casilla y «✅ Ya está en SONAR». Queda
+// quién la vio y quién confirmó. «⏰ Lo hago en un momento» la esconde 15 minutos (queda la píldora 🛰️ arriba).
+// Al confirmar, la base vuelve a traer la lista de SONAR y lo comprueba; si no aparece, la tarea se reabre.
+// ===================================================================================
+const _sing = { filas: [], pedido: 0, sin: false, avisar: false, luego: {}, esperan: [], yo: {}, bloquearEsc: null,
+  f: null, d: null, tab: 'PENDIENTE', tok: 0, cargando: false, ej: null };   // ej: el ejemplo de administración (datos inventados)
+const SING_LUEGO_MS = 15 * 60000;
+const singPuedeVer = () => isAdmin() || isAuditor() || isCoordinador();
+const singPuedeConfirmar = () => isAdmin() || isAuditor();
+const SING_SONAR = {
+  NO_ESTA: ['🆕', 'No aparece en SONAR: hay que crearlo.', 'rojo', 'No está'],
+  DESHABILITADO: ['⏸️', 'Está en SONAR pero deshabilitado: hay que habilitarlo.', 'ambar', 'Deshabilitado'],
+  CODIGO_DISTINTO: ['✏️', 'Está habilitado en SONAR, pero con otro código: hay que cambiárselo.', 'ambar', 'Otro código'],
+  HABILITADO: ['✅', 'SONAR ya lo muestra habilitado con este código. Revise que los datos coincidan y confirme.', 'verde', 'Habilitado'],
+};
+const SING_ESTADO = {
+  PENDIENTE: ['⏳', 'Por ingresar en SONAR', 'chip-red'],
+  CONFIRMADO: ['☑️', 'Confirmado, falta verificar', 'chip-blue'],
+  VERIFICADO: ['✅', 'Verificado en SONAR', 'chip-green'],
+  ANULADO: ['⚪', 'Anulado', 'chip-gray'],
+};
+function singCuando(iso) {
+  if (!iso) return '';
+  const d = toDate(iso); if (isNaN(d)) return '';
+  const dia = (x) => x.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+  const h = d.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'America/Bogota' });
+  const hoy = dia(new Date()), ayer = dia(new Date(Date.now() - 86400000)), f = dia(d);
+  if (f === hoy) return `hoy ${h}`;
+  if (f === ayer) return `ayer ${h}`;
+  return `${f.slice(8, 10)}/${f.slice(5, 7)} ${h}`;
+}
+function singDur(min) {
+  const m = Math.round(min);
+  if (!isFinite(m) || m < 0) return '';
+  if (m < 60) return `${Math.max(1, m)} min`;
+  if (m < 48 * 60) return `${Math.round(m / 60)} h`;
+  return `${Math.round(m / 1440)} días`;
+}
+const singTardo = (a, b) => singDur((toDate(b) - toDate(a)) / 60000);
+function singFalta(e) {
+  const m = String((e && (e.message || e.details)) || e || '');
+  return /sonar_ingreso|Could not find the function|does not exist|PGRST202/i.test(m)
+    ? 'La base todavía no tiene la alerta de conductores para SONAR: falta aplicar sql/264.' : `No se pudo consultar: ${m}`;
+}
+
+// Lo pendiente (al entrar, con cada mensaje 🛰️ del latido y cada 1 a 5 minutos). Al monitor le abre la ventana.
+async function singRevisar(abrir) {
+  if (_sing.ej) { if (Date.now() - (_sing.ej.desde || 0) > 10 * 60000 && !$('sing-modal')) singEjemplo(false); return; }
+  if (!sessionUser || !singPuedeVer() || _sing.sin || _sing.cargando) return;
+  _sing.cargando = true; _sing.pedido = Date.now();
+  try {
+    const { data, error } = await sb.rpc('sonar_ingresos_pendientes');
+    if (error) { if (/sonar_ingresos_pendientes|PGRST202|Could not find/i.test(error.message || '')) _sing.sin = true; return; }
+    if (!data || !data.ok) return;
+    _sing.avisar = !!data.avisar;
+    _sing.filas = Array.isArray(data.filas) ? data.filas : [];
+  } catch (_) { return; } finally { _sing.cargando = false; }
+  singPildora();
+  if ($('sing-modal')) { singModalPintar(); return; }
+  if (abrir === false || !isAuditor()) return;
+  const ahora = Date.now();
+  if (_sing.filas.some((x) => !_sing.luego[x.id] || ahora - _sing.luego[x.id] >= SING_LUEGO_MS)) singModalAbrir();
+}
+// Al entrar: si hay pendientes, la ventana sale ANTES que las bienvenidas (es una instrucción) y se espera a que cierre
+async function singArrancar() {
+  try {
+    // otra cuenta en el mismo navegador: nada de lo de la anterior
+    _sing.filas = []; _sing.luego = {}; _sing.yo = {}; _sing.sin = false; _sing.pedido = 0; _sing.ej = null;
+    if ($('sing-modal')) singModalCerrar();
+    singPildora();
+    if (!singPuedeVer()) return;
+    await singRevisar(false);
+    if (isAuditor() && _sing.filas.length) await singModalAbrir();
+    if (isAdmin() && /[?&]probar=sonar\b/.test(location.search)) {
+      history.replaceState(null, '', location.pathname + location.hash);   // recargar no la repite
+      setTimeout(() => singProbarLlegada(5), 1500);
+    }
+  } catch (_) { /* nunca frena la entrada */ }
+}
+// Desde el mensaje de la bandeja 💬
+function singIrDesdeMensaje() {
+  if (isAuditor()) { _sing.luego = {}; singRevisar(true); } else openSonarIngresos();
+}
+
+// ---- la píldora de arriba y el número del menú ----
+function singPildora() {
+  const n = _sing.filas.length;
+  let b = $('sing-pill');
+  if (!b) {
+    if (!n) return;
+    const ref = $('user-email'); if (!ref) return;
+    b = document.createElement('button');
+    b.type = 'button'; b.id = 'sing-pill'; b.className = 'sing-pill';
+    b.addEventListener('click', () => { if (isAuditor() || _sing.ej) { _sing.luego = {}; singModalAbrir(); } else openSonarIngresos(); });
+    ref.parentElement.insertBefore(b, ref);
+  }
+  b.hidden = !n;
+  b.innerHTML = `🛰️ <b>${n}</b><span class="sing-pill-t"> por ingresar a SONAR</span>`;
+  b.title = `${n} ${n === 1 ? 'conductor' : 'conductores'} por ingresar en SONAR`;
+  b.setAttribute('aria-label', b.title);
+  const nav = $('nav-sing');
+  if (nav) nav.innerHTML = `<span>🛰️</span> Conductores para SONAR${n ? ` <span class="nav-badge">${n}</span>` : ''}`;
+}
+
+// ---- la ventana ----
+function singModalAbrir() {
+  return new Promise((resolve) => {
+    _sing.esperan.push(resolve);
+    if ($('sing-modal')) { singModalPintar(); return; }
+    if (!_sing.filas.length) { singModalCerrar(); return; }
+    const m = document.createElement('div');
+    m.id = 'sing-modal'; m.className = 'modal av-modal sing-modal';
+    m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); m.setAttribute('aria-labelledby', 'sing-tit');
+    // Sin botón de cerrar y sin cerrar al tocar afuera: como los avisos de obligatoria respuesta
+    m.innerHTML = `<div class="modal-card av-card sing-card">
+      <div class="av-head"><span class="av-ico">🛰️</span><h3 id="sing-tit"></h3></div>
+      <div class="av-body">
+        <p class="sing-lead">Gestión Humana registró el ingreso. <b>Sin el conductor en SONAR no se le puede asignar un viaje</b>:
+          ingréselo con estos datos y confirme aquí. Queda registrado quién lo vio y quién lo confirmó.</p>
+        ${_sing.ej ? '<p class="pf-aviso ambar sing-ej-nota">👁️ <b>Ejemplo con datos inventados</b>: así le sale al monitor. Lo que haga aquí no se guarda.</p>' : ''}
+        <div class="sing-lista"></div>
+      </div>
+      <div class="av-foot"><div class="av-acciones">
+        <span class="sing-nota">${isAuditor() || _sing.ej ? 'Si lo deja para después, le vuelve a salir en 15 minutos hasta que alguien de Control lo confirme.' : 'Vista de administración: así le sale a Control.'}</span>
+        <button type="button" class="btn" data-sing-luego>${isAuditor() || _sing.ej ? '⏰ Lo hago en un momento' : 'Cerrar'}</button>
+      </div></div></div>`;
+    document.body.appendChild(m);
+    _sing.bloquearEsc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); } };
+    document.addEventListener('keydown', _sing.bloquearEsc, true);
+    m.addEventListener('click', singModalClick);
+    m.addEventListener('change', (e) => {
+      const c = e.target.closest('[data-sing-chk]'); if (!c || !c.checked) return;
+      const card = c.closest('.sing-c');
+      card.querySelector('.av-chk').classList.remove('av-falta');
+      card.querySelector('.av-err').hidden = true;
+    });
+    singModalPintar();
+    try { msjSonido(true); } catch (_) { /* sin sonido */ }
+    m.hidden = false;
+  });
+}
+function singModalCerrar() {
+  const m = $('sing-modal');
+  if (m) m.remove();
+  if (_sing.bloquearEsc) { document.removeEventListener('keydown', _sing.bloquearEsc, true); _sing.bloquearEsc = null; }
+  const r = _sing.esperan; _sing.esperan = [];
+  r.forEach((f) => { try { f(); } catch (_) { /* nada */ } });
+}
+// Se pinta por tarjetas: las nuevas se agregan, las que ya confirmó alguien se quitan y la casilla marcada no se pierde
+function singModalPintar() {
+  const m = $('sing-modal'); if (!m) return;
+  const lista = m.querySelector('.sing-lista');
+  const ids = new Set(_sing.filas.map((x) => +x.id));
+  lista.querySelectorAll('.sing-c').forEach((c) => {
+    const id = +c.dataset.sing;
+    if (ids.has(id)) return;
+    c.remove();
+    if (!_sing.yo[id]) toast('🛰️ Un conductor ya quedó en SONAR (lo confirmó otra persona de Control o SONAR ya lo muestra): se quitó de la lista.', 'ok');
+  });
+  for (const x of _sing.filas) {
+    if (lista.querySelector(`[data-sing="${+x.id}"]`)) continue;
+    lista.insertAdjacentHTML('beforeend', singCardHtml(x));
+    if (isAuditor()) sb.rpc('sonar_ingreso_visto', { p_id: +x.id, p_pospuso: false }).then(() => {}, () => {});   // el «leyó»
+  }
+  const n = lista.querySelectorAll('.sing-c').length;
+  if (!n) { singModalCerrar(); return; }
+  const re = _sing.filas.some((x) => x.motivo);
+  m.querySelector('#sing-tit').textContent = (_sing.ej ? 'Ejemplo · ' : '') + (re && n === 1 ? 'SONAR no muestra a este conductor: revíselo'
+    : n === 1 ? (_sing.filas[0].tipo_ingreso === 'REINGRESO' ? 'Reingreso: habilite al conductor en SONAR' : 'Conductor nuevo: ingréselo en SONAR')
+      : `${n} conductores por ingresar en SONAR`);
+}
+// Lo que contestó SONAR (sql/265: se consulta por la cédula; si nunca contestó, la lista de la noche)
+function singSonarLinea(s) {
+  s = s || {};
+  const est = SING_SONAR[s.estado] || SING_SONAR.NO_ESTA;
+  const cuando = s.consultado_en ? `Consultado en SONAR ${singCuando(s.consultado_en)}`
+    : s.lista_en ? `Según la lista de SONAR de ${singCuando(s.lista_en)}` : '';
+  return `<div class="sing-sonar sing-s-${est[2]}"><span>${est[0]} ${esc(est[1])}</span>${cuando ? `<small>${esc(cuando)}</small>` : ''}</div>`;
+}
+// El vehículo del Perfil (móvil · placa) y, como información, el que tiene SONAR (no se exige para cerrar)
+function singVehiculo(p, s) {
+  p = p || {}; s = s || {};
+  const txt = p.movil ? `Móvil ${p.movil}${p.placa ? ' · ' + p.placa : ''}` : p.placa ? `Placa ${p.placa}` : '';
+  let nota = '';
+  if (s.consultado_en && s.estado && s.estado !== 'NO_ESTA') {
+    if (!s.movil_sonar) nota = 'En SONAR no tiene vehículo';
+    else if (p.movil && String(s.movil_sonar) === String(p.movil)) nota = 'En SONAR ya tiene este vehículo';
+    else nota = s.movil_sonar === 'otro' ? 'En SONAR tiene otro vehículo' : `En SONAR tiene el móvil ${s.movil_sonar}`;
+  }
+  return { txt, copiar: p.movil || p.placa || '', nota };
+}
+// Los 4 datos para SONAR en una línea (la notificación del sistema y el ejemplo)
+function singResumen(x) {
+  const p = (x && x.persona) || {}, v = singVehiculo(p, null);
+  return `Nombre: ${p.nombre || '—'} · Cédula: ${p.cedula || '—'} · Vehículo: ${v.txt || 'sin vehículo en el Perfil'} · Código: ${p.codigo || 'falta'}`;
+}
+// Lo mismo que contesta la base al confirmar si SONAR no lo muestra bien (para el ejemplo)
+function singRechazoTexto(s, p) {
+  s = s || {}; p = p || {};
+  if (s.estado === 'DESHABILITADO') return 'Consultamos SONAR ahora mismo: el conductor está, pero DESHABILITADO. Habilítelo y vuelva a confirmar.';
+  if (s.estado === 'CODIGO_DISTINTO') return `Consultamos SONAR ahora mismo: está habilitado, pero con el código ${s.codigo || '(vacío)'} y debe ser ${p.codigo || '?'} (va en el campo del teléfono).`;
+  return `Consultamos SONAR ahora mismo y no tiene a nadie con la cédula ${String(p.cedula || '').replace(/\D/g, '')}. Revise que quedó guardado con esa cédula.`;
+}
+function singCardHtml(x) {
+  const p = x.persona || {}, s = x.sonar || {};
+  const reing = x.tipo_ingreso === 'REINGRESO';
+  const dato = (l, v, copiar, nota, vacio) => ((v || vacio) ? `<div class="sing-dato${v ? '' : ' sing-dato-falta'}"><span class="sing-dato-l">${l}</span>
+      <span class="sing-dato-v">${esc(v || vacio)}${nota ? `<small>${esc(nota)}</small>` : ''}</span>
+      ${copiar && v ? `<button type="button" class="sing-copiar" data-sing-copiar="${esc(copiar === true ? v : copiar)}" title="Copiar ${l.toLowerCase()}" aria-label="Copiar ${l.toLowerCase()}">📋</button>` : ''}</div>` : '');
+  const veh = singVehiculo(p, s);
+  const lic = [p.licencia, p.licencia_vence ? 'vence el ' + fechaLegible(p.licencia_vence) : ''].filter(Boolean).join(' · ');
+  const notaCod = 'En SONAR va en el campo del teléfono' + (s.estado === 'CODIGO_DISTINTO' ? ` · hoy tiene ${s.codigo || 'el campo vacío'}` : '');
+  const quien = x.origen === 'HOJA' ? 'registrado en la hoja de personal' : `registrado en el ERP por ${x.registrado_por || 'Gestión Humana'}`;
+  const otros = dato('Celular', p.celular, true) + dato('Correo', p.correo, true) + dato('Licencia', lic, false);
+  return `<div class="sing-c" data-sing="${+x.id}">
+    <div class="sing-c-top"><b>${reing ? '🔁 Reingreso' : '🆕 Conductor nuevo'}</b>
+      <span>Ingresa el ${esc(fechaLegible(x.fecha_ingreso))} · ${esc(quien)} ${esc(singCuando(x.creado_en))}</span></div>
+    ${x.motivo ? `<div class="pf-aviso rojo sing-motivo">⚠️ ${esc(x.motivo)}</div>` : ''}
+    ${singSonarLinea(s)}
+    <div class="sing-para">Para ${reing ? 'habilitarlo' : 'ingresarlo'} en SONAR</div>
+    <div class="sing-datos sing-datos-4">
+      ${dato('Nombre', p.nombre, true, '', '(sin nombre en el Perfil)')}${dato('Cédula', p.cedula, true)}
+      ${dato('Vehículo', veh.txt, veh.copiar, veh.nota, 'Sin vehículo en el Perfil')}${dato('Código', p.codigo, true, notaCod, 'Falta: pídaselo a Gestión Humana')}
+    </div>
+    ${otros ? `<details class="sing-otros"><summary>Otros datos (celular, correo, licencia)</summary><div class="sing-datos">${otros}</div></details>` : ''}
+    ${singPuedeConfirmar() ? `<label class="av-chk sing-chk"><input type="checkbox" data-sing-chk>
+        <span>Leí el aviso y este conductor ya quedó ${reing ? 'habilitado' : 'ingresado'} en SONAR con su cédula y su código.</span></label>
+      <p class="av-err" hidden></p>
+      <div class="sing-c-pie"><small class="sing-pie-nota">Al confirmar se consulta SONAR por la cédula: si no lo muestra habilitado y con su código, no se acepta.</small>
+        <button type="button" class="btn btn-primary" data-sing-ok>✅ Ya está en SONAR</button></div>` : ''}
+  </div>`;
+}
+async function singModalClick(e) {
+  const cp = e.target.closest('[data-sing-copiar]');
+  if (cp) {
+    const v = cp.dataset.singCopiar;
+    try { await navigator.clipboard.writeText(v); toast('📋 Copiado', 'ok'); }
+    catch (_) { toast('No se pudo copiar: selecciónelo y cópielo a mano.', 'err'); }
+    return;
+  }
+  if (e.target.closest('[data-sing-luego]')) {
+    if (_sing.ej) {
+      singModalCerrar();
+      toast('⏰ (Ejemplo) Al monitor le vuelve a salir en 15 minutos; en este ejemplo, en 30 segundos. Arriba queda la marca 🛰️.', 'ok');
+      clearTimeout(_sing.ej.t);
+      _sing.ej.t = setTimeout(() => { if (_sing.ej && _sing.filas.length && !$('sing-modal')) { try { msjSonido(true); } catch (_) { /* sin sonido */ } singModalAbrir(); } }, 30000);
+      return;
+    }
+    const ahora = Date.now();
+    document.querySelectorAll('#sing-modal .sing-c').forEach((c) => {
+      const id = +c.dataset.sing;
+      _sing.luego[id] = ahora;
+      if (isAuditor()) sb.rpc('sonar_ingreso_visto', { p_id: id, p_pospuso: true }).then(() => {}, () => {});
+    });
+    singModalCerrar();
+    if (isAuditor()) toast('⏰ Le vuelve a salir en 15 minutos. Arriba queda 🛰️ para abrirla antes.', 'ok');
+    return;
+  }
+  const ok = e.target.closest('[data-sing-ok]');
+  if (!ok) return;
+  const card = ok.closest('.sing-c'), id = +card.dataset.sing;
+  const chk = card.querySelector('[data-sing-chk]'), err = card.querySelector('.av-err');
+  if (chk && !chk.checked) {
+    err.textContent = 'Marque la casilla para confirmar.'; err.hidden = false;
+    const caja = card.querySelector('.av-chk'); caja.classList.add('av-falta'); caja.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  // SONAR contestó y no lo muestra bien: la tarjeta sigue abierta con lo que falta (sql/265)
+  const rechazo = (sonar, msj) => {
+    const lin = card.querySelector('.sing-sonar');
+    if (lin && sonar) lin.outerHTML = singSonarLinea(sonar);
+    const x = _sing.filas.find((y) => +y.id === id);
+    if (x && sonar) x.sonar = sonar;
+    err.textContent = '🛰️ ' + msj; err.hidden = false;
+    ok.disabled = false; ok.textContent = '✅ Ya está en SONAR';
+    err.scrollIntoView({ block: 'nearest' });
+  };
+  if (_sing.ej) {   // 👁️ ejemplo: no se guarda nada, solo se muestra lo que pasaría
+    const x = _sing.ej.lista.filas.find((y) => +y.id === id);
+    if (x && x.sonar && x.sonar.estado !== 'HABILITADO' && !x._ejIntento) {
+      // 1.ª vez: así responde cuando todavía no está en SONAR; la 2.ª, como si ya lo hubieran ingresado
+      x._ejIntento = true;
+      const p = x.persona || {}, s = Object.assign({}, x.sonar, { consultado_en: new Date().toISOString() });
+      rechazo(s, singRechazoTexto(s, p) + ' (Ejemplo: toque otra vez «Ya está en SONAR» para ver cuando SONAR ya lo muestra bien.)');
+      return;
+    }
+    const p = (x && x.persona) || {};
+    if (x) Object.assign(x, { estado: 'VERIFICADO', confirmado_nombre: 'Usted (ejemplo)', confirmado_en: new Date().toISOString(), motivo: null,
+      verificado_en: new Date().toISOString(), verificado_por: 'CONFIRMACION',
+      sonar: { estado: 'HABILITADO', status: 'ENABLED', codigo: p.codigo, consultado_en: new Date().toISOString() } });
+    _sing.ej.lista.abiertas = _sing.ej.lista.filas.filter((y) => y.estado === 'PENDIENTE').length;
+    _sing.yo[id] = true;
+    toast('✅ (Ejemplo) SONAR lo muestra habilitado con su código: quedó verificado. No se guardó nada.', 'ok');
+    _sing.filas = _sing.filas.filter((y) => +y.id !== id);
+    card.remove(); singPildora(); singModalPintar();
+    if (currentView === 'sing') singPintar();
+    return;
+  }
+  ok.disabled = true; ok.textContent = '🛰️ Consultando SONAR…';
+  try {
+    const { data, error } = await sb.rpc('sonar_ingreso_confirmar', { p_id: id });
+    if (error) throw error;
+    if (data && data.no_en_sonar) { rechazo(data.sonar, data.error || 'SONAR todavía no lo muestra.'); return; }
+    if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo registrar.');
+    _sing.yo[id] = true;
+    if (data.ya) toast(data.por && /^SONAR/.test(data.por) ? '✅ Ya estaba: SONAR lo muestra y la alerta se cerró sola.'
+      : `Ya lo había confirmado ${data.por || 'otra persona de Control'}.`, 'ok');
+    else if (data.estado === 'VERIFICADO') toast('✅ Listo: consultamos SONAR y lo muestra habilitado con su código. Quedó verificado.', 'ok');
+    else toast('☑️ Confirmado. SONAR no respondió en este momento: en unos minutos se vuelve a consultar y, si no aparece, le vuelve a salir.', 'ok');
+    _sing.filas = _sing.filas.filter((x) => +x.id !== id);
+    card.remove();
+    singPildora();
+    singModalPintar();
+    if (currentView === 'sing') singCargar();
+  } catch (e2) {
+    ok.disabled = false; ok.textContent = '✅ Ya está en SONAR';
+    err.textContent = 'No se pudo guardar la confirmación: ' + (e2.message || e2); err.hidden = false;
+  }
+}
+
+// ---- la pantalla «🛰️ Conductores para SONAR» (Control, administración y coordinador) ----
+async function openSonarIngresos() {
+  if (!singPuedeVer()) return;
+  const h = hoyServidor();
+  if (!_sing.f) _sing.f = { desde: fechaMasDias(h, -29), hasta: h };
+  prvVista('sing', 'nav-sing', '🛰️ Conductores para SONAR');
+  await singCargar();
+}
+async function singCargar() {
+  if (_sing.ej) { ++_sing.tok; _sing.d = _sing.ej.lista; singPintar(); return; }
+  const body = $('pst-body'), tok = ++_sing.tok, F = _sing.f;
+  const vivo = () => _sing.tok === tok && currentView === 'sing';
+  body.innerHTML = '<div class="loading">Trayendo los ingresos de conductores…</div>';
+  try {
+    const { data, error } = await sb.rpc('sonar_ingresos_lista', { p_desde: F.desde, p_hasta: F.hasta });
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'sin respuesta');
+    _sing.d = data;
+    if (vivo()) singPintar();
+  } catch (e) { if (vivo()) body.innerHTML = `<div class="cump-empty">${esc(singFalta(e))}</div>`; }
+}
+$('perfilstats-view')?.addEventListener('click', (e) => {
+  if (currentView !== 'sing') return;
+  const b = e.target.closest('#pst-recargar, #pst-excel');
+  if (!b) return;
+  e.stopPropagation();   // los botones tienen su despachador general: este tablero responde primero
+  if (b.id === 'pst-recargar') singCargar(); else singExcel();
+}, true);
+
+function singPintar() {
+  const D = _sing.d, F = _sing.f, body = $('pst-body'), h = hoyServidor();
+  if (!D || currentView !== 'sing') return;
+  const filas = D.filas || [];
+  const cuenta = (k) => filas.filter((x) => x.estado === k).length;
+  const conf = filas.filter((x) => x.confirmado_en);
+  const mins = conf.map((x) => (toDate(x.confirmado_en) - toDate(x.creado_en)) / 60000).filter((m) => isFinite(m) && m >= 0).sort((a, b) => a - b);
+  const med = mins.length ? mins[Math.floor(mins.length / 2)] : null;
+  const reab = filas.filter((x) => x.reaperturas > 0).length;
+  const solos = filas.filter((x) => x.estado === 'VERIFICADO' && x.verificado_por === 'SONAR').length;
+  $('pst-sub').textContent = `Del ${fechaLegible(F.desde)} al ${fechaLegible(F.hasta)} (y todo lo que sigue pendiente)`
+    + ' · cada conductor se consulta en SONAR por su cédula';
+  const tile = (l, v, d) => `<div class="rcu-tile"><div class="rcu-tile-l">${l}</div><div class="rcu-tile-v">${v}</div><div class="rcu-tile-d">${d}</div></div>`;
+  const per = (t, d, a) => `<button type="button" class="${F.desde === d && F.hasta === a ? 'on' : ''}" data-sg-per="${d}|${a}">${t}</button>`;
+  const tabs = [['', 'Todos', filas.length], ...Object.keys(SING_ESTADO).map((k) => [k, SING_ESTADO[k][0] + ' ' + SING_ESTADO[k][1], cuenta(k)])];
+  const vis = filas.filter((x) => !_sing.tab || x.estado === _sing.tab);
+  const fila = (x) => {
+    const p = x.persona || {}, s = x.sonar || {}, e = SING_ESTADO[x.estado] || SING_ESTADO.PENDIENTE, so = SING_SONAR[s.estado] || SING_SONAR.NO_ESTA;
+    const vistos = (x.vistos || []).map((w) => `${esc(w.nombre || '—')} <small>${esc(singCuando(w.primera_vez))}${w.pospuso ? ` · ⏰×${+w.pospuso}` : ''}</small>`).join('<br>');
+    return `<tr>
+      <td>${esc(singCuando(x.creado_en))}<small>${x.origen === 'HOJA' ? 'Hoja de personal' : 'ERP · ' + esc(x.registrado_por || 'Gestión Humana')}</small></td>
+      <td><b>${esc(p.nombre || '—')}</b><small>${esc(p.cedula || '')}${p.codigo ? ' · código ' + esc(p.codigo) : ''}</small>
+        <small>${esc(singVehiculo(p, null).txt || 'Sin vehículo en el Perfil')}</small></td>
+      <td>${x.tipo_ingreso === 'REINGRESO' ? '🔁 Reingreso' : '🆕 Nuevo'}<small>Ingresa el ${esc(fechaLegible(x.fecha_ingreso))}</small></td>
+      <td><span class="sing-so sing-s-${so[2]}">${so[0]} ${esc(so[3])}</span>${s.estado === 'CODIGO_DISTINTO' ? `<small>En SONAR: ${esc(s.codigo || 'vacío')}</small>` : ''}
+        ${s.consultado_en ? `<small>Consultado ${esc(singCuando(s.consultado_en))}</small>` : ''}</td>
+      <td><span class="chip ${e[2]}">${e[0]} ${esc(e[1])}</span>${x.estado === 'PENDIENTE' && !x.avisado_en ? '<small>Consultando SONAR antes de avisar a Control</small>' : ''}${x.reaperturas ? `<small>Reabierta ${+x.reaperturas} ${x.reaperturas === 1 ? 'vez' : 'veces'}</small>` : ''}${x.motivo ? `<small class="sing-mot">${esc(x.motivo)}</small>` : ''}</td>
+      <td>${x.confirmado_nombre ? `${esc(x.confirmado_nombre)}<small>${esc(singCuando(x.confirmado_en))} · tardó ${esc(singTardo(x.creado_en, x.confirmado_en))}</small>`
+        : x.estado === 'VERIFICADO' && x.verificado_por === 'SONAR' ? `🛰️ SONAR ya lo tenía<small>Se cerró sola ${esc(singCuando(x.verificado_en))}</small>` : '—'}</td>
+      <td class="sing-vistos">${vistos || '<span class="rcu-nota">Nadie todavía</span>'}</td>
+      <td>${x.estado === 'PENDIENTE' && singPuedeConfirmar() ? '<button type="button" class="btn btn-sm" data-sg-abrir>Abrir la alerta</button>' : ''}</td></tr>`;
+  };
+  body.innerHTML = `<div class="rcu prv sing">
+    <div class="rcu-fil">
+      <div class="rcu-per" role="group" aria-label="Periodo">${per('Hoy', h, h)}${per('7 días', fechaMasDias(h, -6), h)}${per('30 días', fechaMasDias(h, -29), h)}${per('Este mes', h.slice(0, 8) + '01', h)}</div>
+      <span class="rcu-rango"><input type="date" data-sg-f="desde" value="${esc(F.desde)}" max="${esc(h)}" aria-label="Desde"> a <input type="date" data-sg-f="hasta" value="${esc(F.hasta)}" max="${esc(h)}" aria-label="Hasta"></span>
+      ${isAdmin() && !_sing.ej ? '<button type="button" class="btn btn-sm" data-sg-ej title="Ver la pantalla y la alerta con datos inventados">👁️ Ver un ejemplo</button>' : ''}
+      ${isAdmin() ? '<button type="button" class="btn btn-sm" data-sg-probar title="Le llega la alerta de ejemplo en 5 segundos, en la pantalla en que esté">🔔 Probar cómo le llega</button>' : ''}
+    </div>
+    ${_sing.ej ? `<div class="pf-aviso ambar sing-ej-nota">👁️ <b>Ejemplo con datos inventados</b>: así se ve la pantalla con conductores. Toque «Abrir la alerta» para ver la ventana
+      que le sale al monitor. Nada de esto se guarda. <button type="button" class="btn btn-sm" data-sg-ej-salir>✖ Salir del ejemplo</button></div>` : ''}
+    ${!D.avisar ? `<div class="pf-aviso ambar">El aviso a los monitores <b>todavía está apagado</b>: las tareas se crean desde el 21/12/2026 con cada
+      conductor que ingresa, pero a Control solo le empiezan a salir cuando se publique esta versión.${isAdmin() ? ' Mientras tanto, administración las ve aquí y puede abrir la alerta para ver cómo les sale.' : ''}</div>` : ''}
+    <div class="prv-kpis">
+      ${tile('⏳ Por ingresar en SONAR', pstNum(D.abiertas), 'Esperando a que Control confirme')}
+      ${tile('☑️ Confirmados sin verificar', pstNum(cuenta('CONFIRMADO')), 'SONAR no respondió al confirmar: se vuelve a consultar en minutos')}
+      ${tile('✅ Verificados en SONAR', pstNum(cuenta('VERIFICADO')), solos ? `Habilitados y con su código · ${pstNum(solos)} ya estaban en SONAR (a Control no le llegó nada)` : 'Habilitados y con su código')}
+      ${tile('⏱️ Tiempo hasta confirmar', med == null ? '—' : esc(singDur(med)), mins.length ? `La mitad se confirmó antes de eso (${pstNum(mins.length)} confirmados)` : 'Nadie ha confirmado en el periodo')}
+      ${tile('⚠️ Reabiertos', pstNum(reab), 'Se confirmaron pero SONAR no los mostraba bien')}
+    </div>
+    <div class="rcu-box">
+      <div class="prv-tabs" role="group" aria-label="Filtrar por estado">
+        ${tabs.map(([k, t, n]) => `<button type="button" class="rev-tab${_sing.tab === k ? ' on' : ''}" data-sg-tab="${k}">${t} <b>${pstNum(n)}</b></button>`).join('')}
+      </div>
+      <div class="rcu-wrap"><table class="pst-tabla sing-tabla"><thead><tr><th>Registrado</th><th>Conductor</th><th>Ingreso</th><th>SONAR hoy</th>
+        <th>Estado</th><th>Confirmó</th><th>Lo vieron</th><th></th></tr></thead>
+        <tbody>${vis.map(fila).join('') || `<tr><td colspan="8" class="prv-vacio">${filas.length ? 'Nada en este estado' : 'Ningún conductor ingresó en el periodo'}</td></tr>`}</tbody></table></div>
+      <div class="rcu-nota">«Lo vieron»: cuándo le salió la alerta a cada monitor; ⏰ cuántas veces la dejó para después. Cada conductor se consulta
+        en SONAR por su cédula: antes de avisar (si SONAR ya lo tiene, a Control no le llega nada), al confirmar (si SONAR no lo muestra habilitado y
+        con su código, no se acepta) y cada pocos minutos mientras siga pendiente (si alguien lo crea en SONAR, se cierra sola).</div>
+    </div></div>`;
+}
+$('perfilstats-view')?.addEventListener('click', (e) => {
+  if (currentView !== 'sing') return;
+  const per = e.target.closest('[data-sg-per]');
+  if (per) { const [d, a] = per.dataset.sgPer.split('|'); _sing.f = { desde: d, hasta: a }; singCargar(); return; }
+  const tab = e.target.closest('[data-sg-tab]');
+  if (tab) { _sing.tab = tab.dataset.sgTab; singPintar(); return; }
+  if (e.target.closest('[data-sg-ej]')) { singEjemplo(true); return; }
+  if (e.target.closest('[data-sg-probar]')) { singProbarLlegada(5); return; }
+  if (e.target.closest('[data-sg-ej-salir]')) { singEjemplo(false); return; }
+  if (e.target.closest('[data-sg-abrir]')) {
+    _sing.luego = {};
+    if (_sing.ej) { _sing.filas = _sing.ej.lista.filas.filter((x) => x.estado === 'PENDIENTE'); singPildora(); singModalAbrir(); return; }
+    singRevisar(false).then(() => singModalAbrir());
+  }
+});
+$('perfilstats-view')?.addEventListener('change', (e) => {
+  if (currentView !== 'sing') return;
+  const i = e.target.closest('[data-sg-f]'); if (!i || !i.value) return;
+  _sing.f = Object.assign({}, _sing.f, { [i.dataset.sgF]: i.value });
+  if (_sing.f.hasta < _sing.f.desde) return toast('La fecha final va después de la inicial.', 'err');
+  singCargar();
+});
+// 👁️ Ejemplo para administración: la pantalla y la alerta con datos inventados (no toca la base)
+function singEjemploDatos() {
+  const h = hoyServidor(), hace = (min) => new Date(Date.now() - min * 60000).toISOString();
+  const per = (n, nom, ced, cod, extra) => Object.assign({ nombre: nom, cedula: ced, codigo: cod, celular: '300000000' + n,
+    correo: `conductor${n}@ejemplo.invalid`, placa: null, movil: null, licencia: 'C2', licencia_vence: fechaMasDias(h, 900) }, extra || {});
+  const visto = (nom, min, pos) => ({ nombre: nom, primera_vez: hace(min), ultima_vez: hace(Math.max(0, min - 5)), veces: 1 + (pos || 0), pospuso: pos || 0 });
+  const filas = [
+    { id: -1, estado: 'PENDIENTE', tipo_ingreso: 'NUEVO', origen: 'ERP', registrado_por: 'Gestión Humana (ejemplo)', creado_en: hace(8),
+      fecha_ingreso: fechaMasDias(h, 1), reaperturas: 0, motivo: null,
+      persona: per(1, 'CONDUCTOR DE EJEMPLO UNO', '99000111001', '9901', { placa: 'EJE001', movil: '9999' }),
+      avisado_en: hace(7), sonar: { estado: 'NO_ESTA', encontrados: 0, consultado_en: hace(3) }, vistos: [visto('Monitor de ejemplo A', 7)] },
+    { id: -2, estado: 'PENDIENTE', tipo_ingreso: 'REINGRESO', origen: 'HOJA', registrado_por: null, creado_en: hace(55),
+      fecha_ingreso: h, reaperturas: 1, motivo: `Monitor de ejemplo B lo confirmó a las ${prvHora(hace(40))}, pero en SONAR tiene el código 1450 y el del ERP es 9902.`,
+      persona: per(2, 'CONDUCTORA DE EJEMPLO DOS', '99000111002', '9902', { licencia: 'C1' }),
+      avisado_en: hace(54), sonar: { estado: 'CODIGO_DISTINTO', status: 'ENABLED', codigo: '1450', encontrados: 1, movil_sonar: '9997', consultado_en: hace(2) },
+      vistos: [visto('Monitor de ejemplo A', 50, 1), visto('Monitor de ejemplo B', 45)] },
+    { id: -3, estado: 'VERIFICADO', tipo_ingreso: 'NUEVO', origen: 'ERP', registrado_por: 'Gestión Humana (ejemplo)', creado_en: hace(26 * 60),
+      fecha_ingreso: fechaMasDias(h, -1), reaperturas: 0, motivo: null, confirmado_nombre: 'Monitor de ejemplo B', confirmado_en: hace(26 * 60 - 35),
+      verificado_en: hace(26 * 60 - 35), verificado_por: 'CONFIRMACION', avisado_en: hace(26 * 60 - 2),
+      persona: per(3, 'CONDUCTOR DE EJEMPLO TRES', '99000111003', '9903', { placa: 'EJE003', movil: '9998' }),
+      sonar: { estado: 'HABILITADO', status: 'ENABLED', codigo: '9903', encontrados: 1, movil_sonar: '9998', consultado_en: hace(26 * 60 - 35) },
+      vistos: [visto('Monitor de ejemplo A', 26 * 60 - 2), visto('Monitor de ejemplo B', 26 * 60 - 20)] },
+    { id: -5, estado: 'VERIFICADO', tipo_ingreso: 'NUEVO', origen: 'ERP', registrado_por: 'Gestión Humana (ejemplo)', creado_en: hace(2 * 24 * 60),
+      fecha_ingreso: fechaMasDias(h, -2), reaperturas: 0, motivo: null, verificado_en: hace(2 * 24 * 60 - 2), verificado_por: 'SONAR',
+      persona: per(5, 'CONDUCTORA DE EJEMPLO CINCO', '99000111005', '9904', { placa: 'EJE005', movil: '9996' }),
+      sonar: { estado: 'HABILITADO', status: 'ENABLED', codigo: '9904', encontrados: 1, consultado_en: hace(2 * 24 * 60 - 2) }, vistos: [] },
+    { id: -4, estado: 'ANULADO', tipo_ingreso: 'NUEVO', origen: 'HOJA', registrado_por: null, creado_en: hace(3 * 24 * 60),
+      fecha_ingreso: fechaMasDias(h, -3), reaperturas: 0, motivo: 'Se retiró antes de quedar en SONAR', avisado_en: hace(3 * 24 * 60 - 2),
+      persona: per(4, 'CONDUCTOR DE EJEMPLO CUATRO', '99000111004', '9900'), sonar: { estado: 'NO_ESTA', encontrados: 0, consultado_en: hace(3 * 24 * 60 - 2) },
+      vistos: [visto('Monitor de ejemplo A', 3 * 24 * 60 - 10, 2)] },
+  ];
+  return { ok: true, avisar: true, abiertas: 2, lista_en: hace(12), filas };
+}
+function singEjemplo(on) {
+  if (on) {
+    if (!isAdmin() || _sing.ej) return;
+    _sing.ej = { real: _sing.filas, lista: singEjemploDatos(), desde: Date.now(), t: null };
+    _sing.filas = _sing.ej.lista.filas.filter((x) => x.estado === 'PENDIENTE');
+    _sing.tab = 'PENDIENTE';
+  } else {
+    if (!_sing.ej) return;
+    clearTimeout(_sing.ej.t);
+    const real = _sing.ej.real;
+    _sing.ej = null;
+    if ($('sing-modal')) singModalCerrar();
+    _sing.filas = real;
+  }
+  singPildora();
+  if (currentView === 'sing') singCargar();
+  if (!on) singRevisar(false);
+}
+// 🔔 Prueba de cómo le llega la alerta a un monitor: a los `seg` segundos, encima de la pantalla en que esté, con sonido
+// y la marca 🛰️ arriba. Solo administración y con los datos inventados del ejemplo (no toca la base).
+function singProbarLlegada(seg) {
+  if (!isAdmin()) return;
+  if (!_sing.ej) _sing.ej = { real: _sing.filas, lista: singEjemploDatos(), desde: Date.now(), t: null };
+  _sing.ej.desde = Date.now();
+  if ($('sing-modal')) singModalCerrar();
+  _sing.filas = []; _sing.yo = {};
+  singPildora();
+  if (currentView === 'sing') singCargar();
+  toast(`🔔 En ${seg} segundos le llega la alerta como a un monitor. Puede irse a cualquier pantalla.`, 'ok');
+  clearTimeout(_sing.ej.t);
+  _sing.ej.t = setTimeout(() => {
+    if (!_sing.ej) return;
+    _sing.filas = _sing.ej.lista.filas.filter((x) => x.estado === 'PENDIENTE');
+    _sing.luego = {};
+    singPildora();
+    if (document.hidden && _sing.filas[0]) msjDelSistema({ id: 'sing-ej', urgente: true, titulo: '🛰️ Conductor nuevo: ingréselo en SONAR', texto: '(Ejemplo) ' + singResumen(_sing.filas[0]) }, 1);
+    singModalAbrir();
+  }, seg * 1000);
+}
+async function singExcel() {
+  const D = _sing.d, F = _sing.f;
+  if (!D || !(D.filas || []).length) return toast('No hay ingresos para descargar.', 'err');
+  const btn = $('pst-excel'), prev = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Generando…'; }
+  try {
+    await _xlsxDescargar([{ name: 'Conductores para SONAR', filtro: true, aoa: [['Registrado: fecha', 'Registrado: hora', 'Por dónde', 'Registró', 'Conductor', 'Cédula', 'Código',
+      'Móvil', 'Placa', 'Tipo de ingreso', 'Fecha de ingreso', 'SONAR hoy', 'Código en SONAR', 'Consultado en SONAR', 'Estado', 'Cómo se cerró', 'Reabierta (veces)', 'Motivo',
+      'Confirmó', 'Confirmó: fecha', 'Confirmó: hora', 'Minutos hasta confirmar', 'Verificado: fecha', 'Lo vieron'],
+    ...D.filas.map((x) => {
+      const p = x.persona || {}, s = x.sonar || {};
+      const m = x.confirmado_en ? Math.round((toDate(x.confirmado_en) - toDate(x.creado_en)) / 60000) : '';
+      const cerro = x.estado !== 'VERIFICADO' ? '' : x.verificado_por === 'SONAR' ? 'SONAR ya lo tenía (se cerró sola)' : 'Confirmó Control y SONAR lo muestra';
+      return [prvDia(x.creado_en), prvHora(x.creado_en), x.origen === 'HOJA' ? 'Hoja de personal' : 'ERP', x.origen === 'HOJA' ? '' : (x.registrado_por || ''),
+        p.nombre || '', p.cedula || '', p.codigo || '', p.movil || '', p.placa || '', x.tipo_ingreso === 'REINGRESO' ? 'Reingreso' : 'Nuevo', fechaLegible(x.fecha_ingreso),
+        (SING_SONAR[s.estado] || SING_SONAR.NO_ESTA)[3], s.codigo || '', s.consultado_en ? `${prvDia(s.consultado_en)} ${prvHora(s.consultado_en)}` : '',
+        (SING_ESTADO[x.estado] || ['', x.estado])[1], cerro, x.reaperturas || 0, x.motivo || '',
+        x.confirmado_nombre || '', prvDia(x.confirmado_en), prvHora(x.confirmado_en), m, prvDia(x.verificado_en),
+        (x.vistos || []).map((w) => `${w.nombre || ''} (${prvDia(w.primera_vez)} ${prvHora(w.primera_vez)}${w.pospuso ? `, lo dejó para después ${w.pospuso} ${w.pospuso === 1 ? 'vez' : 'veces'}` : ''})`).join('; ')];
+    })] }], `conductores_para_sonar_${F.desde}_a_${F.hasta}.xlsx`);
   } catch (e) { toast('No se pudo generar el Excel: ' + (e.message || e), 'err'); }
   finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
 }

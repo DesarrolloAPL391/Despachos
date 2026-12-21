@@ -6071,3 +6071,57 @@ body:has(#msj-panel:not([hidden])) #msj-pila { display: none; }
   .edit-form .fpe-grid { grid-template-columns: 1fr; }
   .edit-form .fpe-grid .fpe-doble { grid-column: auto; }
 }
+
+/* 🛰️ Conductor que ingresa → Control lo ingresa en SONAR (sing-, sql/264, 21/12/2026) */
+.sing-modal { z-index: 2500; }
+body:has(#sing-modal) .toast { z-index: 2600; }
+.sing-card { max-width: 640px; }
+.sing-lead { color: #3f3f3c; }
+.sing-lista { display: grid; gap: 12px; padding-bottom: 6px; }
+.sing-c { border: 2px solid #fca5a5; border-radius: 12px; padding: 12px 14px; display: grid; gap: 10px; background: #fff; }
+.sing-c-top { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.sing-c-top b { font-size: 15px; }
+.sing-c-top span { font-size: 12.5px; color: var(--muted); }
+.sing-motivo { margin: 0; }
+.sing-sonar { display: grid; gap: 2px; padding: 9px 12px; border-radius: 10px; font-size: 13.5px; font-weight: 600; border: 1px solid transparent; }
+.sing-sonar small { font-weight: 400; font-size: 11.5px; opacity: .85; }
+.sing-s-rojo { background: #fee2e2; color: #991b1b; border-color: #fecaca; }
+.sing-s-ambar { background: #fef3c7; color: #92400e; border-color: #fde68a; }
+.sing-s-verde { background: #dcfce7; color: #166534; border-color: #bbf7d0; }
+.sing-datos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
+.sing-dato { display: grid; grid-template-columns: 70px minmax(0, 1fr) auto; gap: 6px; align-items: start; font-size: 13.5px;
+  padding: 5px 0; border-bottom: 1px dashed var(--border); }
+.sing-dato-l { color: var(--muted); font-size: 12px; padding-top: 1px; }
+.sing-dato-v { font-weight: 600; overflow-wrap: anywhere; }
+.sing-dato-v small { display: block; font-weight: 400; font-size: 11.5px; color: var(--muted); }
+.sing-copiar { border: 1px solid var(--border); background: #fff; border-radius: 8px; padding: 2px 6px; font-size: 13px; cursor: pointer; line-height: 1.3; }
+.sing-copiar:hover { background: #f4f4f5; }
+.sing-chk { margin: 0; }
+.sing-c-pie { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px 12px; }
+.sing-c-pie .btn { font-size: 15px; padding: 10px 18px; }
+.sing-pie-nota { flex: 1 1 220px; font-size: 12px; color: var(--muted); }
+/* sql/265: los 4 datos para SONAR arriba (nombre, cédula, vehículo, código) y lo demás plegado */
+.sing-para { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: #1e3a8a; margin-bottom: -4px; }
+.sing-datos-4 { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 6px 12px; }
+.sing-datos-4 .sing-dato-v { font-size: 15px; }
+.sing-datos-4 .sing-dato { border-bottom-color: #bfdbfe; }
+.sing-dato-falta .sing-dato-v { color: #92400e; font-style: italic; }
+.sing-otros { font-size: 13px; }
+.sing-otros summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 2px 0; }
+.sing-otros .sing-datos { margin-top: 6px; }
+.sing-nota { flex: 1 1 220px; font-size: 12.5px; color: var(--muted); align-self: center; }
+.sing-pill { border: 0; border-radius: 999px; background: #dc2626; color: #fff; font-weight: 600; font-size: 13px; padding: 6px 12px;
+  cursor: pointer; white-space: nowrap; box-shadow: 0 0 0 0 rgba(220,38,38,.6); animation: sing-latido 2s infinite; }
+.sing-pill b { font-size: 14px; }
+@keyframes sing-latido { 0% { box-shadow: 0 0 0 0 rgba(220,38,38,.55); } 70% { box-shadow: 0 0 0 9px rgba(220,38,38,0); } 100% { box-shadow: 0 0 0 0 rgba(220,38,38,0); } }
+@media (prefers-reduced-motion: reduce) { .sing-pill { animation: none; } }
+.sing-so { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.pst-tabla.sing-tabla th, .pst-tabla.sing-tabla td { text-align: left; vertical-align: top; }
+.sing-tabla td small { display: block; font-size: 11.5px; color: var(--muted); }
+.sing-tabla td small.sing-mot { color: #991b1b; white-space: normal; min-width: 200px; max-width: 280px; }
+.sing-vistos { font-size: 12.5px; min-width: 150px; }
+@media (max-width: 600px) {
+  .sing-pill { padding: 5px 9px; }
+  .sing-pill-t { display: none; }
+  .sing-datos { grid-template-columns: 1fr; }
+}
