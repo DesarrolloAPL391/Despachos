@@ -20,6 +20,9 @@
     Llegada: el bus (número o placa), quién lo trae (cédula → nombre; si no está, a mano), kilometraje, qué le pasa y
     fotos con la cámara. LA FECHA Y LA HORA LAS PONE EL SERVIDOR; si el bus entró hace un rato se escoge «hace N min»
     (máximo 2 horas) y la hora real del registro queda aparte.
+    El conductor, en la llegada y en la salida, también por el CARNET (sql/276): «🪪 Escanear el carnet» abre la cámara y
+    lee el QR (el lector del celular o jsQR); la base lo busca y devuelve solo el nombre. Al registrar viaja el texto leído
+    y la base lo vuelve a buscar, así la cédula no pasa por el celular. En el caso queda si fue por carnet, cédula o a mano.
     Salida: solo de un bus que el jefe de mantenimiento dejó «listo para salir».
     Lo registrado queda como un caso en 🔧 Casos del taller del ERP, donde sigue el diagnóstico y la orden de trabajo.
   -->
@@ -70,6 +73,20 @@
     .bus b { font-size: 26px; display: block; line-height: 1.1; }
     .bus span { color: #334155; font-size: 14px; }
     .ok-nom { display: flex; gap: 8px; align-items: center; background: var(--okbg); color: #14532d; border-radius: 12px; padding: 11px 13px; margin-top: 8px; font-weight: 700; }
+    .ok-nom .via { margin-left: auto; background: #fff; color: #166534; border-radius: 99px; padding: 2px 9px; font-size: 12.5px; white-space: nowrap; }
+    .btn-carnet { margin-top: 0; }
+    .o-ced { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13.5px; margin: 12px 0 8px; }
+    .o-ced::before, .o-ced::after { content: ''; flex: 1; border-top: 1px solid var(--borde); }
+    /* lector del carnet */
+    .qr-capa { position: fixed; inset: 0; z-index: 50; background: rgba(15,15,15,.88); display: flex; align-items: center; justify-content: center; padding: 14px; }
+    .qr-caja { background: #fff; border-radius: 18px; padding: 16px; width: 100%; max-width: 460px; }
+    .qr-vista { position: relative; width: 100%; max-width: 56vh; aspect-ratio: 1; margin: 0 auto; border-radius: 14px; overflow: hidden; background: #111; }
+    .qr-vista video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .qr-marco { position: absolute; inset: 16%; border: 3px solid rgba(255,255,255,.92); border-radius: 16px; box-shadow: 0 0 0 999px rgba(0,0,0,.30); }
+    .qr-msg { text-align: center; font-size: 15px; font-weight: 600; margin: 12px 0 0; min-height: 42px; line-height: 1.35; color: #334155; }
+    .qr-msg.mal { color: var(--mal); }
+    .qr-msg.ok { color: var(--ok); }
+    .qr-caja .btn { margin-top: 10px; }
     .aviso { border-radius: 12px; padding: 11px 13px; font-size: 14px; line-height: 1.42; margin-top: 12px; }
     .aviso.am { background: #fffbeb; border: 1px solid #fcd34d; color: #78350f; }
     .aviso.az { background: #eff6ff; border: 1px solid #c8ddfd; color: #1e3a8a; }
@@ -188,9 +205,11 @@
       <div class="err" id="g-bus-err" role="alert"></div>
 
       <div id="g-resto" hidden>
-        <label class="l" for="g-ced"><span class="paso">2</span>Conductor que lo trae</label>
+        <span class="l"><span class="paso">2</span>Conductor que lo trae</span>
+        <button class="btn btn-azul btn-carnet" id="g-carnet">🪪 Escanear el carnet</button>
+        <p class="o-ced">o con la cédula</p>
         <div class="num-fila">
-          <input type="tel" id="g-ced" inputmode="numeric" autocomplete="off" maxlength="15" placeholder="Cédula" />
+          <input type="tel" id="g-ced" inputmode="numeric" autocomplete="off" maxlength="15" placeholder="Cédula" aria-label="Cédula del conductor" />
           <button class="btn" id="g-ced-btn">Buscar</button>
         </div>
         <div id="g-cond-res"></div>
@@ -198,7 +217,7 @@
           <label class="l" for="g-nom" style="margin-top:10px">Nombre del conductor</label>
           <input type="text" id="g-nom" autocomplete="off" maxlength="120" />
         </div>
-        <button class="btn-link" id="g-sin-ced">No tiene la cédula: escribir el nombre</button>
+        <button class="btn-link" id="g-sin-ced">No tiene carnet ni cédula: escribir el nombre</button>
 
         <label class="l" for="g-km"><span class="paso">3</span>Kilometraje <span class="hint">(lo que marca el tablero)</span></label>
         <input type="text" id="g-km" inputmode="numeric" autocomplete="off" maxlength="11" placeholder="Ej.: 412.580" />
@@ -232,9 +251,11 @@
       </div>
       <div id="s-form" hidden>
         <div class="bus" id="s-bus"></div>
-        <label class="l" for="s-ced">Conductor que se lo lleva</label>
+        <span class="l">Conductor que se lo lleva</span>
+        <button class="btn btn-azul btn-carnet" id="s-carnet">🪪 Escanear el carnet</button>
+        <p class="o-ced">o con la cédula</p>
         <div class="num-fila">
-          <input type="tel" id="s-ced" inputmode="numeric" autocomplete="off" maxlength="15" placeholder="Cédula" />
+          <input type="tel" id="s-ced" inputmode="numeric" autocomplete="off" maxlength="15" placeholder="Cédula" aria-label="Cédula del conductor" />
           <button class="btn" id="s-ced-btn">Buscar</button>
         </div>
         <div id="s-cond-res"></div>
@@ -242,7 +263,7 @@
           <label class="l" for="s-nom" style="margin-top:10px">Nombre del conductor</label>
           <input type="text" id="s-nom" autocomplete="off" maxlength="120" />
         </div>
-        <button class="btn-link" id="s-sin-ced">No tiene la cédula: escribir el nombre</button>
+        <button class="btn-link" id="s-sin-ced">No tiene carnet ni cédula: escribir el nombre</button>
 
         <label class="l" for="s-km">Kilometraje <span class="hint">(lo que marca el tablero)</span></label>
         <input type="text" id="s-km" inputmode="numeric" autocomplete="off" maxlength="11" />
@@ -274,6 +295,16 @@
     </section>
   </main>
 
+  <!-- Lector del carnet del conductor -->
+  <div id="qr-capa" class="qr-capa" hidden role="dialog" aria-modal="true" aria-labelledby="qr-tit">
+    <div class="qr-caja">
+      <h3 id="qr-tit">🪪 Carnet del conductor</h3>
+      <div class="qr-vista"><video id="qr-video" playsinline muted autoplay></video><div class="qr-marco" aria-hidden="true"></div></div>
+      <p class="qr-msg" id="qr-msg" role="status" aria-live="polite">Abriendo la cámara…</p>
+      <button class="btn btn-sec" id="qr-cerrar">Cancelar</button>
+    </div>
+  </div>
+
   <script type="module">
     import { SUPABASE_URL, SUPABASE_ANON_KEY } from './js/config.js';
 
@@ -285,7 +316,8 @@
     const MAX_FOTOS = 6;
 
     let TOK = null, INI = null, OFS = 0, BUS = null, CASO = null, KM_OK = false;
-    const COND = { g: null, s: null };          // { ced, nombre } de quien trae / se lleva el bus
+    const COND = { g: null, s: null };          // { ced, nombre } o { carnet, nombre } de quien trae / se lleva el bus
+    const LECTOR = { ses: null, stream: null, timer: 0 };   // el lector del carnet abierto (uno solo)
     const FOTOS = { g: [], s: [] };             // [{ k, url, blob, id, estado: 'sube' | 'ok' | 'mal' }]
 
     // ---------- La base ----------
@@ -317,6 +349,7 @@
     const PANT = ['p-login', 'p-clave', 'p-inicio', 'p-llegada', 'p-salida', 'p-listo'];
     let PANTALLA = '';
     function ver(id) {
+      if (LECTOR.ses) cerrarLector();
       PANT.forEach((p) => { $(p).hidden = p !== id; });
       $(id).classList.remove('anim'); void $(id).offsetWidth; $(id).classList.add('anim');
       PANTALLA = id;
@@ -440,22 +473,36 @@
       sinSesion('Salió de la cuenta.');
     });
 
-    // ---------- Conductor por la cédula (sirve para la llegada 'g' y la salida 's') ----------
+    // ---------- Conductor por el carnet o por la cédula (sirve para la llegada 'g' y la salida 's') ----------
     function condReset(p) {
       COND[p] = null;
       $(p + '-ced').value = ''; $(p + '-nom').value = '';
       $(p + '-cond-res').innerHTML = ''; $(p + '-nom-w').hidden = true; $(p + '-sin-ced').hidden = false;
+      $(p + '-carnet').textContent = '🪪 Escanear el carnet';
+    }
+    // lo que había quedado (carnet o cédula) se borra cuando cambian de camino
+    function condSoltar(p) {
+      COND[p] = null; $(p + '-cond-res').innerHTML = ''; $(p + '-sin-ced').hidden = false;
+      $(p + '-carnet').textContent = '🪪 Escanear el carnet';
+    }
+    function condCarnet(p, texto, nombre) {
+      COND[p] = { carnet: texto, ced: '', nombre };
+      $(p + '-ced').value = ''; $(p + '-nom').value = '';
+      $(p + '-cond-res').innerHTML = `<div class="ok-nom">✅ ${esc(nombre)}<span class="via">🪪 Carnet</span></div>`;
+      $(p + '-nom-w').hidden = true; $(p + '-sin-ced').hidden = true;
+      $(p + '-carnet').textContent = '🪪 Escanear otro carnet';
+      err(p + '-err', '');
     }
     async function buscarCed(p) {
       const ced = $(p + '-ced').value.replace(/\D/g, ''), res = $(p + '-cond-res'), b = $(p + '-ced-btn');
-      COND[p] = null; res.innerHTML = '';
+      condSoltar(p);
       if (ced.length < 5) { res.innerHTML = '<p class="err">Escriba la cédula completa (solo números).</p>'; return; }
       b.disabled = true;
       try {
         const d = await rpc('tport_conductor', { p_token: TOK, p_cedula: ced });
         if (d.ok) {
           COND[p] = { ced, nombre: d.nombre };
-          res.innerHTML = `<div class="ok-nom">✅ ${esc(d.nombre)}</div>`;
+          res.innerHTML = `<div class="ok-nom">✅ ${esc(d.nombre)}<span class="via">Cédula</span></div>`;
           $(p + '-nom-w').hidden = true; $(p + '-sin-ced').hidden = true;
         } else {
           COND[p] = d.no_esta ? { ced, nombre: null } : null;
@@ -468,19 +515,151 @@
     ['g', 's'].forEach((p) => {
       $(p + '-ced-btn').addEventListener('click', () => buscarCed(p));
       $(p + '-ced').addEventListener('keydown', (e) => { if (e.key === 'Enter') buscarCed(p); });
-      $(p + '-ced').addEventListener('input', () => { if (COND[p]) { COND[p] = null; $(p + '-cond-res').innerHTML = ''; $(p + '-sin-ced').hidden = false; } });
+      $(p + '-ced').addEventListener('input', () => { if (COND[p]) condSoltar(p); });
       $(p + '-sin-ced').addEventListener('click', () => {
-        COND[p] = null; $(p + '-ced').value = ''; $(p + '-cond-res').innerHTML = '';
+        condSoltar(p); $(p + '-ced').value = '';
         $(p + '-nom-w').hidden = false; $(p + '-sin-ced').hidden = true; $(p + '-nom').focus();
       });
+      $(p + '-carnet').addEventListener('click', () => leerCarnet(p));
     });
-    // Lo que se manda: la cédula (si la dio) y el nombre (el de la base manda; si no está, el escrito)
+    // Lo que se manda: el carnet leído (la base lo vuelve a buscar), o la cédula (si la dio) y el nombre (el de la base
+    // manda; si no está, el escrito)
     function condDatos(p) {
       const c = COND[p], nom = $(p + '-nom').value.trim().replace(/\s+/g, ' ');
-      if (c && c.nombre) return { cedula: c.ced, conductor: c.nombre };
-      if (!$(p + '-nom-w').hidden && nom.length >= 3) return { cedula: c ? c.ced : '', conductor: nom };
+      if (c && c.carnet) return { carnet: c.carnet, cedula: '', conductor: c.nombre };
+      if (c && c.nombre) return { carnet: '', cedula: c.ced, conductor: c.nombre };
+      if (!$(p + '-nom-w').hidden && nom.length >= 3) return { carnet: '', cedula: c ? c.ced : '', conductor: nom };
       return null;
     }
+
+    // ---------- Lector del carnet (QR) ----------
+    // El QR del carnet trae el nombre del conductor (es el mismo carnet que se lee en el despacho). Se lee con el lector del
+    // celular (BarcodeDetector, en Android) o con jsQR si no lo hay. La base lo busca (tport_carnet) y devuelve solo el nombre.
+    let jsqrCarga = null;
+    function cargarJsQR() {
+      if (window.jsQR) return Promise.resolve();
+      if (!jsqrCarga) {
+        jsqrCarga = new Promise((res, rej) => {
+          const s = document.createElement('script');
+          s.src = 'js/jsqr.min.js';
+          s.onload = () => res();
+          s.onerror = () => { jsqrCarga = null; s.remove(); rej(new Error('jsqr')); };
+          document.head.appendChild(s);
+        });
+      }
+      return jsqrCarga;
+    }
+    async function crearLector() {
+      if ('BarcodeDetector' in window) {
+        try {
+          const f = await window.BarcodeDetector.getSupportedFormats();
+          if (f.includes('qr_code')) {
+            const det = new window.BarcodeDetector({ formats: ['qr_code'] });
+            return async (v) => { const c = await det.detect(v); return c && c.length ? c[0].rawValue : null; };
+          }
+        } catch (e) { /* sigue con jsQR */ }
+      }
+      await cargarJsQR();
+      const cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
+      return async (v) => {
+        const k = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight));
+        cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k);
+        ctx.drawImage(v, 0, 0, cv.width, cv.height);
+        const r = window.jsQR(ctx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
+        if (!r) return null;
+        if (r.data && r.data.indexOf('\uFFFD') < 0) return r.data;
+        // jsQR solo entiende UTF-8: un QR en Latin-1 (la Ñ, las tildes) le sale vacío. Entonces se lee de los bytes.
+        const b = new Uint8Array(r.binaryData || []);
+        if (!b.length) return r.data || null;
+        try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { return new TextDecoder('windows-1252').decode(b); }
+      };
+    }
+    function lectorMsg(t, cls) { const m = $('qr-msg'); m.textContent = t; m.className = 'qr-msg' + (cls ? ' ' + cls : ''); }
+    function cerrarLector() {
+      clearTimeout(LECTOR.timer); LECTOR.timer = 0; LECTOR.ses = null;
+      if (LECTOR.stream) { LECTOR.stream.getTracks().forEach((t) => t.stop()); LECTOR.stream = null; }
+      $('qr-video').srcObject = null;
+      $('qr-capa').hidden = true;
+    }
+    // Lo que contesta la base por un texto leído. fijo = la base ya contestó (no se le vuelve a preguntar por ese texto).
+    async function carnetBuscar(t) {
+      if (t.length > 300) return { ok: false, fijo: true, error: 'Ese código no es el de un carnet de conductor.' };
+      try {
+        const d = await rpc('tport_carnet', { p_token: TOK, p_qr: t });
+        if (d.ok) return { ok: true, nombre: d.nombre };
+        return { ok: false, fijo: true, error: d.error || 'No se reconoció ese carnet.' };
+      } catch (e) {
+        if (e.message === 'SESION') return { ok: false, sesion: true };
+        return { ok: false, error: e.message };
+      }
+    }
+    async function leerCarnet(p) {
+      if (LECTOR.ses) return;
+      const ses = { p }, vivo = () => LECTOR.ses === ses;
+      LECTOR.ses = ses;
+      $('qr-capa').hidden = false; lectorMsg('Abriendo la cámara…');
+      $('qr-cerrar').focus();
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        lectorMsg('Este celular no deja abrir la cámara aquí. Toque Cancelar y busque por la cédula.', 'mal'); return;
+      }
+      let st;
+      try {
+        st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+      } catch (e) {
+        if (vivo()) lectorMsg('No se pudo abrir la cámara. Dele permiso a la cámara en el celular, o toque Cancelar y busque por la cédula.', 'mal');
+        return;
+      }
+      if (!vivo()) { st.getTracks().forEach((t) => t.stop()); return; }   // cancelaron mientras abría
+      LECTOR.stream = st;
+      const v = $('qr-video');
+      v.srcObject = st;
+      try { await v.play(); } catch (e) { /* arranca solo (autoplay) */ }
+      let leer;
+      try { leer = await crearLector(); } catch (e) {
+        if (vivo()) lectorMsg('No se pudo cargar el lector del QR. Revise la señal, o toque Cancelar y busque por la cédula.', 'mal');
+        return;
+      }
+      if (!vivo()) return;
+      lectorMsg('Apunte la cámara al código QR del carnet…');
+      const malos = new Map();   // textos que la base ya dijo que no son: no se vuelven a preguntar
+      let espera = 0;
+      const tick = async () => {
+        if (!vivo()) return;
+        if (v.readyState >= 2 && v.videoWidth && Date.now() >= espera) {
+          let t = null;
+          try { t = await leer(v); } catch (e) { t = null; }
+          t = t ? String(t).trim() : '';
+          if (!vivo()) return;
+          if (t && malos.has(t)) lectorMsg(malos.get(t), 'mal');
+          else if (t) {
+            lectorMsg('Buscando al conductor…');
+            const r = await carnetBuscar(t);
+            if (!vivo()) return;
+            if (r.sesion) { cerrarLector(); return; }
+            if (r.ok) {
+              lectorMsg('✅ ' + r.nombre, 'ok');
+              try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) { /* sin vibración */ }
+              condCarnet(p, t, r.nombre);
+              LECTOR.timer = setTimeout(() => { if (vivo()) { cerrarLector(); $(p + '-km').focus(); } }, 700);
+              return;
+            }
+            if (r.fijo) malos.set(t, r.error);
+            lectorMsg(r.error, 'mal');
+            espera = Date.now() + 1500;
+          }
+        }
+        LECTOR.timer = setTimeout(tick, 150);
+      };
+      tick();
+    }
+    $('qr-cerrar').addEventListener('click', () => {
+      const p = LECTOR.ses && LECTOR.ses.p;
+      cerrarLector();
+      if (p) $(p + '-carnet').focus();
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && LECTOR.ses) $('qr-cerrar').click(); });
+    // si se va a otra aplicación, la cámara se apaga (se vuelve a abrir con el botón)
+    document.addEventListener('visibilitychange', () => { if (document.hidden && LECTOR.ses) cerrarLector(); });
     // Kilometraje con puntos de mil mientras se escribe
     ['g-km', 's-km'].forEach((id) => $(id).addEventListener('input', (e) => {
       const d = e.target.value.replace(/\D/g, '').slice(0, 9);
@@ -602,7 +781,7 @@
         $('g-km-hint').hidden = !d.km_ultimo;
         if (d.km_ultimo) $('g-km-hint').textContent = `Último kilometraje anotado de este bus: ${miles(d.km_ultimo)} km.`;
         $('g-resto').hidden = false;
-        $('g-ced').focus();
+        $('g-carnet').focus();
       } catch (e) { fallo('g-bus-err', e); }
       finally { b.disabled = false; }
     }
@@ -616,7 +795,7 @@
       err('g-err', ''); $('g-km-conf').hidden = true;
       if (!BUS) return err('g-err', 'Primero busque el bus.');
       const cond = condDatos('g');
-      if (!cond) return err('g-err', 'Falta quién trae el bus: busque la cédula o escriba el nombre.');
+      if (!cond) return err('g-err', 'Falta quién trae el bus: escanee el carnet, busque la cédula o escriba el nombre.');
       const km = $('g-km').value.replace(/\D/g, '');
       if (!km || +km < 1) return err('g-err', 'Escriba el kilometraje del bus.');
       const rel = $('g-rel').value.trim();
@@ -625,7 +804,7 @@
       if (f) return err('g-err', f);
       const b = $('g-btn'); b.disabled = true; b.textContent = 'Registrando…';
       try {
-        const d = await rpc('tport_llegada', { p_token: TOK, p: { movil: BUS.movil, cedula: cond.cedula, conductor: cond.conductor, km, km_ok: KM_OK,
+        const d = await rpc('tport_llegada', { p_token: TOK, p: { movil: BUS.movil, carnet: cond.carnet, cedula: cond.cedula, conductor: cond.conductor, km, km_ok: KM_OK,
           relato: rel, hace_min: $('g-hace').value, fotos: FOTOS.g.map((x) => x.id) } });
         if (!d.ok) {
           if (d.km_bajo) {
@@ -640,7 +819,7 @@
         fotosReset('g');
         listo('✅', d.repetido ? 'Esta llegada ya estaba registrada' : 'Llegada registrada', `<b>Bus ${esc(d.movil)}</b> · ${esc(d.placa || '')}<br>
           📅 Entró el ${esc(fechaLarga(d.en))} a las <b>${esc(hora(d.en))}</b><br>
-          👤 ${esc(d.conductor || cond.conductor)}<br>
+          👤 ${esc(d.conductor || cond.conductor)}${cond.carnet ? ' · 🪪 carnet' : ''}<br>
           🛞 ${esc(miles(km))} km${n ? ` · 📸 ${n} ${n === 1 ? 'foto' : 'fotos'}` : ''}<br>
           <span class="hint">El jefe de mantenimiento ya lo ve para diagnosticarlo.</span>`, true);
       } catch (e) { fallo('g-err', e); }
@@ -681,27 +860,27 @@
         if (CASO !== c || !d.ok || !d.adentro || !d.adentro.km) return;
         $('s-km-hint').textContent = `Llegó con ${miles(d.adentro.km)} km.`; $('s-km-hint').hidden = false;
       }).catch(() => {});
-      setTimeout(() => $('s-ced').focus(), 300);
+      setTimeout(() => $('s-carnet').focus(), 300);
     }
     $('s-volver').addEventListener('click', () => { if (CASO && !$('s-form').hidden) abrirSalida(); else irInicio(); });
     $('s-btn').addEventListener('click', async () => {
       err('s-err', '');
       if (!CASO) return;
       const cond = condDatos('s');
-      if (!cond) return err('s-err', 'Falta quién se lleva el bus: busque la cédula o escriba el nombre.');
+      if (!cond) return err('s-err', 'Falta quién se lleva el bus: escanee el carnet, busque la cédula o escriba el nombre.');
       const km = $('s-km').value.replace(/\D/g, '');
       if (!km || +km < 1) return err('s-err', 'Escriba el kilometraje del bus.');
       const f = fotosListas('s');
       if (f) return err('s-err', f);
       const b = $('s-btn'); b.disabled = true; b.textContent = 'Registrando…';
       try {
-        const d = await rpc('tport_salida', { p_token: TOK, p: { caso: String(CASO.id), cedula: cond.cedula, conductor: cond.conductor, km,
+        const d = await rpc('tport_salida', { p_token: TOK, p: { caso: String(CASO.id), carnet: cond.carnet, cedula: cond.cedula, conductor: cond.conductor, km,
           obs: $('s-obs').value.trim(), fotos: FOTOS.s.map((x) => x.id) } });
         if (!d.ok) return err('s-err', d.error);
         fotosReset('s');
         listo('🏁', d.repetido ? 'Esta salida ya estaba registrada' : 'Salida registrada', `<b>Bus ${esc(d.movil)}</b> · ${esc(d.placa || '')}<br>
           📅 Salió el ${esc(fechaLarga(d.en))} a las <b>${esc(hora(d.en))}</b><br>
-          👤 ${esc(d.conductor || cond.conductor)}<br>🛞 ${esc(miles(km))} km<br>
+          👤 ${esc(d.conductor || cond.conductor)}${cond.carnet ? ' · 🪪 carnet' : ''}<br>🛞 ${esc(miles(km))} km<br>
           <span class="hint">Estuvo en el taller ${esc(dur(Date.parse(d.en) - Date.parse(CASO.llegada_en)))}.</span>`, false);
       } catch (e) { fallo('s-err', e); }
       finally { b.disabled = false; b.textContent = '🏁 Registrar la salida'; }

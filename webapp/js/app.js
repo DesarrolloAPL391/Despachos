@@ -47316,6 +47316,9 @@ const TC_SIS = { FRENOS: 'Frenos', SUSPENSION: 'Suspensión', CARROCERIA: 'Carro
   MOTOR: 'Motor', AIRE: 'Aire', REFRIGERACION: 'Refrigeración', INYECCION: 'Inyección', DIRECCION: 'Dirección', RODAMIENTO: 'Rodamiento' };
 const TC_REV = { MECANICO: 'Mecánico', SINIESTRO: 'Siniestro', PREOPERACIONAL: 'Preoperacional' };
 const TC_TIPO = { PREVENTIVO: 'Preventivo', CORRECTIVO: 'Correctivo', COLISION: 'Colisión o siniestro', OTRO: 'Otro' };
+// Cómo identificó portería al conductor en su link (sql/276): con el carnet (QR), con la cédula o escrito a mano
+const TC_COND_POR = { CARNET: '🪪 con el carnet', CEDULA: 'con la cédula', A_MANO: '✍️ escrito a mano' };
+const tcCondPor = (x) => (x && TC_COND_POR[x] ? ` <small class="rcu-nota">· ${TC_COND_POR[x]}</small>` : '');
 const tcSist = (s) => TC_SIS[s] || String(s || '');
 // Fecha y hora de Colombia (UTC-5, sin horario de verano) como la pide un <input type="datetime-local">
 const tcLocal = (iso) => { const d = iso ? toDate(iso) : new Date(); return isNaN(d) ? '' : new Date(d.getTime() - 5 * 3600000).toISOString().slice(0, 16); };
@@ -47411,9 +47414,9 @@ function tcSemilla() {
   const t = (id, texto, sistema, hecho) => ({ id, texto, sistema, hecho: hecho || null });
   _tc.ej = { n: 3, ot: 3, tid: 10, casos: [
     { id: 1, origen: 'ERP', movil: '9903', placa: 'EJE103', conductor: TC_COND[0], km: 412580, relato: 'Los frenos chillan y el pedal se va al fondo', fotos: 1,
-      llegada: { en: tcAhora(40), por: TC_YO.PORTERIA } },
+      llegada: { en: tcAhora(40), por: TC_YO.PORTERIA, conductor_por: 'CARNET' } },
     { id: 2, origen: 'ERP', movil: '9905', placa: 'EJE105', conductor: TC_COND[1], km: 388120, relato: 'Bota aceite por debajo del motor', fotos: 2,
-      llegada: { en: tcAhora(185), por: TC_YO.PORTERIA },
+      llegada: { en: tcAhora(185), por: TC_YO.PORTERIA, conductor_por: 'CEDULA' },
       diag: { revision: 'MECANICO', tipo: 'CORRECTIVO', sistemas: ['MOTOR', 'LUBRICACION'], diagnostico: 'Empaque del cárter roto: pierde aceite', estimada: hoyServidor(), por: TC_YO.JEFE, en: tcAhora(160) },
       ot: { numero: 'OT-00002', mecanico: TC_MEC[0], obs: '', por: TC_YO.JEFE, en: tcAhora(150),
         trabajos: [t(1, 'Cambiar el empaque del cárter', 'MOTOR'), t(2, 'Cambio de aceite', 'LUBRICACION')],
@@ -47747,7 +47750,7 @@ function tcFicha(id) {
     <div><span class="tc-etapa tc-e-${tcEtapa(c)}">${TC_ETAPA[tcEtapa(c)].join(' ')}</span> <span class="rcu-nota">${esc(origen)}${c.correcciones ? ` · ✏️ ${c.correcciones} ${c.correcciones === 1 ? 'corrección' : 'correcciones'}` : ''}</span></div>
     <div class="tc-tiempos">${tiempos.map(([l, v]) => `<div><small>${l}</small><b>${esc(v)}</b></div>`).join('')}</div>
     ${acc ? `<div class="prv-acc">${acc}</div>` : ''}
-    ${sec('🚪', '1. Llegada (portería)', true, `<div class="prv-datos">${dato('Llegó', esc(prvFH(c.llegada.en)))}${tarde ? dato('Lo registró', esc(prvFH(tarde))) : ''}${dato('Conductor', esc(c.conductor || ''))}
+    ${sec('🚪', '1. Llegada (portería)', true, `<div class="prv-datos">${dato('Llegó', esc(prvFH(c.llegada.en)))}${tarde ? dato('Lo registró', esc(prvFH(tarde))) : ''}${dato('Conductor', esc(c.conductor || '') + tcCondPor(c.llegada.conductor_por))}
       ${c.cedula ? dato('Cédula', esc(c.cedula)) : ''}${dato('Kilometraje', c.km != null ? pstNum(c.km) + ' km' : '')}${dato('Fotos', c.fotos ? `${c.fotos} 📷` : '')}</div>${texto('Lo que cuenta el conductor', c.relato)}${fotosHtml(FL)}${llegPor}`)}
     ${PRE.length ? sec('⚠️', 'Incidencias del preoperacional', true, PRE.map((i) => `<div class="bit-texto"><span>Preoperacional ${esc(prvFH(i.en || i.fecha))}${i.conductor ? ' · ' + esc(i.conductor) : ''}</span>${tpreFallas(i)}</div>
       ${texto('Comentario', i.comentario)}<p class="bit-quien">✍️ Lo mandó al taller ${esc((i.decidio && i.decidio.nombre) || '')}${i.decidio ? ' · ' + esc(prvFH(i.decidio.en)) : ''} · ${i.cerrada_en ? '✅ quedó atendida al salir el bus' : 'queda atendida cuando el bus salga'}</p>`).join('')) : ''}
@@ -47762,7 +47765,7 @@ function tcFicha(id) {
       ${ot.entrega ? `<div class="prv-datos">${dato('Entregados', esc(prvFH(ot.entrega.en)))}${dato('Los recibió', esc(ot.entrega.recibe))}</div>${quien({ por: ot.entrega.por, en: ot.entrega.anotado })}${corr('ENTREGA', 'Corregir la entrega')}` : '<p class="rcu-nota">Pedidos, todavía no se entregan.</p>'}` : '',
       !ot ? 'Todavía no hay orden de trabajo.' : !(ot.repuestos || []).length ? 'La orden no necesita repuestos.' : 'Todavía no se ha anotado el pedido.')}
     ${sec('✅', '5. Listo para salir (jefe de mantenimiento)', !!c.listo, c.listo ? `${texto('Trabajo realizado', c.listo.obs)}${quien(c.listo)}` : '', 'Falta terminar los trabajos.')}
-    ${sec('⬅️', '6. Salida (portería)', !!c.salida, c.salida ? `<div class="prv-datos">${dato('Salió', esc(prvFH(c.salida.en)))}${dato('Se lo llevó', esc(c.salida.conductor))}
+    ${sec('⬅️', '6. Salida (portería)', !!c.salida, c.salida ? `<div class="prv-datos">${dato('Salió', esc(prvFH(c.salida.en)))}${dato('Se lo llevó', esc(c.salida.conductor) + tcCondPor(c.salida.conductor_por))}
       ${c.salida.cedula ? dato('Cédula', esc(c.salida.cedula)) : ''}${dato('Kilometraje', c.salida.km ? pstNum(c.salida.km) + ' km' : '')}</div>${texto('Observación', c.salida.obs)}${fotosHtml(FS)}${quien(c.salida)}` : '', 'Todavía no ha salido.')}
   </div>`;
   m.hidden = false;

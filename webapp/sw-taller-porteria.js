@@ -2,10 +2,11 @@
 //
 // Va aparte del de la aplicación (sw.js), como el de proveedores: portería no tiene por qué descargar
 // el ERP, y con scope 'taller-porteria.html' (más estrecho que el de sw.js) manda solo en esa página. Chrome exige manifiesto + service worker con manejador de fetch para ofrecer "Instalar".
-const CACHE = 'tport-apl-v1';
+const CACHE = 'tport-apl-v2';   // v2 (sql/276): + el lector del carnet (jsQR)
 const SHELL = [
   'taller-porteria.html',
   'js/config.js',
+  'js/jsqr.min.js',
   'taller-porteria.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo.png',
 ];
