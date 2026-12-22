@@ -895,6 +895,8 @@ function buildSidebar() {
   // preoperacionales en Seguridad vial). Si a la cuenta no le toca nada, el grupo no sale.
   const gTa = addNavGroup(nav, '🛠️', 'Taller', 'taller');
   if (puedeVerTaller()) addNavAction(gTa, '🛠️', `Mantenimiento en CloudFleet${TALLER_FUERA ? ` <span class="nav-badge">${TALLER_FUERA}</span>` : ''}`, () => openTaller(), 'nav-taller');
+  // 🔧 Casos del taller (sql/271, 22/12): cada llegada nueva y su proceso (portería → jefe → compras → mecánico → portería). Solo administración.
+  if (efIsAdmin()) { addNavAction(gTa, '🔧', 'Casos del taller', () => openTallerCasos(), 'nav-tallercasos'); if (currentView === 'tallercasos') $('nav-tallercasos')?.classList.add('active'); }
   // 📒 Bitácora de taller (sql/261 + sql/269): la hoja de ingresos del taller, ordenada por el proceso. Por ahora solo administración.
   if (efIsAdmin()) { addNavAction(gTa, '📒', 'Bitácora de taller', () => openBitacora(), 'nav-bitacora'); if (currentView === 'bitacora') $('nav-bitacora')?.classList.add('active'); }
   // Preoperacional: la tabla (quien la veía en Seguridad vial) y, para seguridad vial, el control del día y el envío del enlace
@@ -47103,7 +47105,8 @@ function bitPintar() {
     </div>
     ${soloLlegada ? `<div class="pf-aviso ambar bit-aviso">Desde el <b>9 de septiembre de 2026</b> la hoja solo trae la <b>llegada</b> del bus (fecha, hora, bus, conductor y lo que contó):
       el diagnóstico, los repuestos, las entregas y la salida ya no se anotan, por eso esos ingresos quedan en «pendiente de revisión» y sin salida${nSolo ? ` (${pstNum(nSolo)} en este periodo)` : ''}.
-      Hasta el 8 de septiembre todos los ingresos tenían su diagnóstico.</div>` : ''}
+      Hasta el 8 de septiembre todos los ingresos tenían su diagnóstico. Desde el 22 de diciembre cada llegada nueva sigue su proceso en
+      <button type="button" class="btn btn-sm" data-ir-casos>🔧 Casos del taller</button> (sql/271).</div>` : ''}
     <div class="prv-kpis">
       ${tile('🚌 Ingresos al taller', pstNum(R.ingresos), `${pstNum(R.buses)} buses distintos`)}
       ${tile('🔧 Sin salida registrada', pstNum(R.en_taller), pct(R.en_taller, R.ingresos) + ' de los ingresos: la hoja no tiene la salida')}
@@ -47272,6 +47275,653 @@ async function bitExcel() {
   finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
 }
 
+// ===================================================================================
+// 🔧 CASOS DEL TALLER (tc-, sql/271, 22/12/2026, solo administración por ahora)
+// Pedido: «dividir la aplicación de la bitácora para que desde la portería registren el vehículo, después pase al
+// diagnóstico y después ya pase para órdenes de trabajo» y «que la información esté en Supabase y que podamos
+// anexarle más». Cada llegada NUEVA de la hoja del taller (desde el 22/12/2026) se vuelve un caso en la base
+// (taller_casos_tablero la trae) y el resto del proceso se anota aquí (taller_caso_anotar):
+//   portería: llegada → jefe de mantenimiento: diagnóstico y orden de trabajo (trabajos, mecánico, repuestos) →
+//   compras: pedido y entrega de repuestos → mecánico: trabajos hechos → jefe: listo para salir → portería: salida.
+// Los ingresos viejos de la hoja se quedan como están en la 📒 Bitácora de taller («no hay que cerrar ningún caso»).
+// «🧪 Ver un ejemplo» recorre lo mismo con datos inventados, solo en memoria: no llama a la base.
+// Portería del taller registra la llegada y la salida desde su LINK (taller-porteria.html, sql/272) con usuario y clave
+// propios que se crean en «🔑 Portería: link y cuentas»; el resto lo hace administración. Cuando haya cuentas de jefe,
+// compras y mecánicos se abre por rol (en la base basta cambiar _tcaso_puede) y cada uno ve su pestaña de «Ver como».
+// ===================================================================================
+const TC_SIS = { FRENOS: 'Frenos', SUSPENSION: 'Suspensión', CARROCERIA: 'Carrocería', ELECTRICO: 'Eléctrico', LUBRICACION: 'Lubricación', TRANSMISION: 'Transmisión',
+  MOTOR: 'Motor', AIRE: 'Aire', REFRIGERACION: 'Refrigeración', INYECCION: 'Inyección', DIRECCION: 'Dirección', RODAMIENTO: 'Rodamiento' };
+const TC_REV = { MECANICO: 'Mecánico', SINIESTRO: 'Siniestro', PREOPERACIONAL: 'Preoperacional' };
+const TC_TIPO = { PREVENTIVO: 'Preventivo', CORRECTIVO: 'Correctivo', COLISION: 'Colisión o siniestro', OTRO: 'Otro' };
+const tcSist = (s) => TC_SIS[s] || String(s || '');
+// Fecha y hora de Colombia (UTC-5, sin horario de verano) como la pide un <input type="datetime-local">
+const tcLocal = (iso) => { const d = iso ? toDate(iso) : new Date(); return isNaN(d) ? '' : new Date(d.getTime() - 5 * 3600000).toISOString().slice(0, 16); };
+const TC_ROL = { TODO: ['👁️', 'Todo el proceso'], PORTERIA: ['🚪', 'Portería del taller'], JEFE: ['🧑‍🔧', 'Jefe de mantenimiento'], COMPRAS: ['🧩', 'Compras'], MECANICO: ['🔧', 'Mecánico'] };
+const TC_ETAPA = {
+  POR_DIAGNOSTICAR: ['🔍', 'Por diagnosticar'],
+  POR_ORDEN: ['🧾', 'Por armar la orden'],
+  REPUESTOS: ['🧩', 'Esperando repuestos'],
+  REPARACION: ['🔧', 'En reparación'],
+  LISTO: ['✅', 'Listo para salir'],
+  SALIO: ['⬅️', 'Salió'],
+};
+const TC_PASOS = [
+  ['🚪', 'Portería', 'Registra la llegada'], ['🔍', 'Jefe de mantenimiento', 'Diagnostica'], ['🧾', 'Jefe de mantenimiento', 'Arma la orden de trabajo'],
+  ['🧩', 'Compras', 'Pide y entrega los repuestos'], ['🔧', 'Mecánico', 'Hace los trabajos'], ['✅', 'Jefe de mantenimiento', 'Lo deja listo para salir'],
+  ['🚪', 'Portería', 'Registra la salida'],
+];
+// Datos del EJEMPLO: todo inventado (nunca buses, conductores ni proveedores reales)
+const TC_BUSES = ['9901', '9902', '9903', '9904', '9905', '9906', '9907', '9908'].map((m, i) => [m, 'EJE1' + String(i + 1).padStart(2, '0')]);
+const TC_COND = ['Conductor de ejemplo A', 'Conductor de ejemplo B', 'Conductor de ejemplo C', 'Conductor de ejemplo D'];
+const TC_MEC = ['Mecánico de ejemplo 1', 'Mecánico de ejemplo 2', 'Mecánico de ejemplo 3'];
+const TC_PROV = [{ p: 'REPUESTOS DE EJEMPLO S.A.S.', nit: '900000001' }, { p: 'LUBRICANTES DE EJEMPLO LTDA', nit: '900000002' }];
+const TC_YO = { PORTERIA: 'Portería del taller (ejemplo)', JEFE: 'Jefe de mantenimiento (ejemplo)', COMPRAS: 'Compras (ejemplo)' };
+const _tc = { D: null, tok: 0, dias: 7, ver: 'TODO', mec: '', demo: false, ej: null, fotos: 0 };
+const tcAhora = (min) => new Date(Date.now() - (min || 0) * 60000).toISOString();
+const tcDur = (a, b) => (a && b ? bitTiempo((toDate(b).getTime() - toDate(a).getTime()) / 3600000) : '');
+const tcLista = () => (_tc.demo ? (_tc.ej ? _tc.ej.casos : []) : ((_tc.D && _tc.D.casos) || []));
+const tcCaso = (id) => tcLista().find((c) => String(c.id) === String(id));
+const tcTrabPend = (c) => (c.ot ? (c.ot.trabajos || []).filter((t) => !t.hecho) : []);
+function tcEtapa(c) {
+  if (c.salida) return 'SALIO';
+  if (c.listo) return 'LISTO';
+  if (!c.diag) return 'POR_DIAGNOSTICAR';
+  if (!c.ot) return 'POR_ORDEN';
+  if ((c.ot.repuestos || []).length && !c.ot.entrega) return 'REPUESTOS';
+  return 'REPARACION';
+}
+const tcPuedeListo = (c) => tcEtapa(c) === 'REPARACION' && !tcTrabPend(c).length;
+// ¿Se puede corregir el paso? (igual que en la base: mientras el siguiente no esté hecho)
+function tcCorregible(c, paso) {
+  if (c.salida) return false;
+  const ot = c.ot;
+  if (paso === 'DIAGNOSTICO') return !!c.diag && !ot;
+  if (paso === 'OT') return !!ot && !ot.pedido && !(ot.trabajos || []).some((t) => t.hecho);
+  if (paso === 'PEDIDO') return !!(ot && ot.pedido) && !ot.entrega;
+  if (paso === 'ENTREGA') return !!(ot && ot.entrega) && !c.listo;
+  return false;
+}
+function tcFalta(e) {
+  const m = String((e && (e.message || e.details)) || e || '');
+  return /Could not find the function|PGRST202/i.test(m) ? 'La base todavía no tiene los casos del taller: falta aplicar sql/271.' : m || 'No se pudo consultar.';
+}
+
+function tcSemilla() {
+  const t = (id, texto, sistema, hecho) => ({ id, texto, sistema, hecho: hecho || null });
+  _tc.ej = { n: 3, ot: 3, tid: 10, casos: [
+    { id: 1, origen: 'ERP', movil: '9903', placa: 'EJE103', conductor: TC_COND[0], km: 412580, relato: 'Los frenos chillan y el pedal se va al fondo', fotos: 1,
+      llegada: { en: tcAhora(40), por: TC_YO.PORTERIA } },
+    { id: 2, origen: 'ERP', movil: '9905', placa: 'EJE105', conductor: TC_COND[1], km: 388120, relato: 'Bota aceite por debajo del motor', fotos: 2,
+      llegada: { en: tcAhora(185), por: TC_YO.PORTERIA },
+      diag: { revision: 'MECANICO', tipo: 'CORRECTIVO', sistemas: ['MOTOR', 'LUBRICACION'], diagnostico: 'Empaque del cárter roto: pierde aceite', estimada: hoyServidor(), por: TC_YO.JEFE, en: tcAhora(160) },
+      ot: { numero: 'OT-00002', mecanico: TC_MEC[0], obs: '', por: TC_YO.JEFE, en: tcAhora(150),
+        trabajos: [t(1, 'Cambiar el empaque del cárter', 'MOTOR'), t(2, 'Cambio de aceite', 'LUBRICACION')],
+        repuestos: [{ texto: 'Empaque de cárter', cant: 1 }, { texto: 'Aceite 15W40 (galón)', cant: 4 }],
+        pedido: { proveedor: TC_PROV[0].p, nit: TC_PROV[0].nit, orden_tm: 'TM-EJ-118', precio: 420000, por: TC_YO.COMPRAS, en: tcAhora(120) }, entrega: null } },
+    { id: 3, origen: 'ERP', movil: '9908', placa: 'EJE108', conductor: TC_COND[2], km: 501330, relato: 'Le toca el mantenimiento preventivo', fotos: 0,
+      llegada: { en: tcAhora(300), por: TC_YO.PORTERIA },
+      diag: { revision: 'MECANICO', tipo: 'PREVENTIVO', sistemas: ['FRENOS', 'SUSPENSION'], diagnostico: 'Preventivo: ajuste de frenos y engrase de la suspensión', estimada: hoyServidor(), por: TC_YO.JEFE, en: tcAhora(280) },
+      ot: { numero: 'OT-00003', mecanico: TC_MEC[1], obs: '', por: TC_YO.JEFE, en: tcAhora(270), repuestos: [], pedido: null, entrega: null,
+        trabajos: [t(3, 'Ajustar los frenos', 'FRENOS', { por: TC_MEC[1], en: tcAhora(200) }), t(4, 'Engrasar la suspensión', 'SUSPENSION')] } },
+  ] };
+  _tc.mec = '';
+}
+
+function openTallerCasos() {
+  if (!efIsAdmin()) return;
+  prvVista('tallercasos', 'nav-tallercasos', _tc.demo ? '🧪 Casos del taller · ejemplo' : '🔧 Casos del taller');
+  const xl = $('pst-excel'); if (xl) xl.hidden = true;
+  if (_tc.demo) tcPintar(); else tcCargar();
+}
+async function tcCargar() {
+  if (_tc.demo) { tcPintar(); return; }
+  const tok = ++_tc.tok, body = $('pst-body');
+  if (!_tc.D) { body.innerHTML = '<div class="cump-empty">Cargando los casos del taller…</div>'; $('pst-sub').textContent = ''; }
+  try {
+    const hasta = hoyServidor(), desde = fechaMasDias(hasta, -(_tc.dias - 1));
+    const { data, error } = await sb.rpc('taller_casos_tablero', { p_desde: desde, p_hasta: hasta });
+    if (tok !== _tc.tok || currentView !== 'tallercasos' || _tc.demo) return;
+    if (error) throw error;
+    if (!data || data.ok === false) throw new Error((data && data.error) || 'La base no respondió.');
+    _tc.D = data;
+    tcPintar();
+  } catch (e) {
+    if (tok === _tc.tok && currentView === 'tallercasos' && !_tc.demo) {
+      if (_tc.D) toast(tcFalta(e), 'err'); else body.innerHTML = `<div class="cump-empty">${esc(tcFalta(e))}</div>`;
+    }
+  }
+}
+$('perfilstats-view')?.addEventListener('click', (e) => {
+  if (currentView === 'bitacora' && e.target.closest('[data-ir-casos]')) { openTallerCasos(); return; }
+  if (currentView !== 'tallercasos') return;
+  const b = e.target.closest('#pst-recargar, #pst-excel');
+  if (!b) return;
+  e.stopPropagation();   // los botones tienen su despachador general: esta vista responde primero
+  if (b.id === 'pst-recargar') tcCargar();
+}, true);
+
+// Los botones de lo que le toca a cada persona en un caso
+function tcAcciones(c, rol) {
+  const e = tcEtapa(c), R = (r) => rol === r || rol === 'TODO', out = [];
+  const b = (acc, t, prim) => `<button type="button" class="btn btn-sm${prim ? ' btn-primary' : ''}" data-tc-acc="${acc}" data-id="${esc(c.id)}">${t}</button>`;
+  if (R('JEFE') && e === 'POR_DIAGNOSTICAR') out.push(b('DIAGNOSTICO', '🔍 Diagnosticar', true));
+  if (R('JEFE') && e === 'POR_ORDEN') out.push(b('OT', '🧾 Armar la orden de trabajo', true));
+  if (R('COMPRAS') && e === 'REPUESTOS') out.push(c.ot.pedido ? b('ENTREGA', '📦 Entregar los repuestos', true) : b('PEDIDO', '🧩 Anotar el pedido', true));
+  if (R('MECANICO') && (e === 'REPUESTOS' || e === 'REPARACION') && tcTrabPend(c).length) out.push(b('TRABAJOS', `🔧 Trabajos (${tcTrabPend(c).length} por hacer)`, rol === 'MECANICO'));
+  if (R('JEFE') && tcPuedeListo(c)) out.push(b('LISTO', '✅ Listo para salir', true));
+  if (R('PORTERIA') && e === 'LISTO') out.push(b('SALIDA', '⬅️ Registrar la salida', true));
+  return out.join('');
+}
+function tcCard(c, rol) {
+  const e = tcEtapa(c), E = TC_ETAPA[e], ot = c.ot, acc = rol ? tcAcciones(c, rol) : '';
+  const hechos = ot ? (ot.trabajos || []).filter((t) => t.hecho).length : 0;
+  const rep = ot && (ot.repuestos || []).length ? ` · repuestos ${ot.entrega ? 'entregados' : ot.pedido ? 'pedidos' : 'por pedir'}` : '';
+  const ahora = new Date().toISOString();
+  return `<div class="tc-card tc-c-${e}" data-tc-ficha="${esc(c.id)}" tabindex="0" title="Ver todo el caso">
+    <div class="tc-card-top"><b>🚌 ${esc(c.movil || '¿bus?')}</b><small>${esc(c.placa || '')}</small>${c.origen === 'HOJA' ? '<small class="tc-hoja" title="La llegada la trajo la hoja del taller">📄 hoja</small>' : c.origen === 'PORTERIA' ? '<small class="tc-hoja tc-port-chip" title="La llegada la registró portería desde su link">🚪 portería</small>' : ''}<span class="tc-etapa tc-e-${e}">${E[0]} ${esc(E[1])}</span></div>
+    <div class="tc-card-l">${c.salida ? `Salió ${esc(prvFH(c.salida.en))} · estuvo ${esc(tcDur(c.llegada.en, c.salida.en))}` : `Llegó ${esc(prvFH(c.llegada.en))} · hace ${esc(tcDur(c.llegada.en, ahora))}`}</div>
+    <div class="tc-card-l tc-txt">${esc((c.diag ? c.diag.diagnostico : c.relato) || 'Sin descripción')}</div>
+    ${ot ? `<div class="tc-card-l">🧾 ${esc(ot.numero)} · ${esc(ot.mecanico)} · trabajos ${hechos}/${(ot.trabajos || []).length}${rep}</div>` : ''}
+    ${c.en_hoja === false ? '<div class="tc-card-l tc-ojo">⚠️ Esta llegada ya no está en la hoja</div>' : ''}
+    ${acc ? `<div class="prv-acc tc-acc">${acc}</div>` : ''}</div>`;
+}
+
+function tcPintar() {
+  if (currentView !== 'tallercasos') return;
+  const body = $('pst-body'), C = tcLista(), V = _tc.ver, D = _tc.D || {};
+  const tit = $('pst-title'); if (tit) tit.textContent = _tc.demo ? '🧪 Casos del taller · ejemplo' : '🔧 Casos del taller';
+  const de = (...et) => C.filter((c) => et.includes(tcEtapa(c)));
+  const abiertos = C.filter((c) => !c.salida).length;
+  $('pst-sub').textContent = _tc.demo ? 'Ejemplo con datos inventados: nada se guarda en la base.'
+    : `${pstNum(abiertos)} ${abiertos === 1 ? 'bus en el taller' : 'buses en el taller'} · llegadas de la hoja desde el ${bitDia(D.desde_hoja)}`;
+  const mecs = [...new Set(C.filter((c) => c.ot && c.ot.mecanico).map((c) => c.ot.mecanico))].sort();
+  if (_tc.mec && !mecs.includes(_tc.mec)) _tc.mec = '';
+  const delMec = (c) => !_tc.mec || (c.ot && c.ot.mecanico === _tc.mec);
+  const pend = {
+    PORTERIA: de('LISTO').length,
+    JEFE: de('POR_DIAGNOSTICAR', 'POR_ORDEN').length + C.filter(tcPuedeListo).length,
+    COMPRAS: de('REPUESTOS').length,
+    MECANICO: de('REPUESTOS', 'REPARACION').filter((c) => tcTrabPend(c).length).length,
+  };
+  const cards = (lista, rol) => lista.map((c) => tcCard(c, rol)).join('');
+  const secc = (t, lista, rol, vacio, nota, extra) => `<div class="rcu-box tc-sec"><h4>${t} <span class="tc-n">${lista.length}</span>${extra || ''}</h4>${nota ? `<div class="rcu-nota">${nota}</div>` : ''}
+    <div class="tc-cards">${cards(lista, rol) || `<p class="rcu-nota">${vacio}</p>`}</div></div>`;
+  const periodo = _tc.demo ? '' : ` <select class="tc-dias" data-tc-dias aria-label="Periodo de las salidas">${[[7, 'últimos 7 días'], [30, 'últimos 30 días'], [90, 'últimos 90 días']]
+    .map(([v, l]) => `<option value="${v}"${_tc.dias === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  const salieron = () => secc('⬅️ Salieron', de('SALIO'), '', _tc.demo ? 'Todavía no ha salido ninguno.' : 'Ninguno salió en este periodo.', '', periodo);
+  let cuerpo = '';
+  if (V === 'TODO') {
+    const col = (k) => `<div class="tc-col"><h4>${TC_ETAPA[k][0]} ${esc(TC_ETAPA[k][1])} <span class="tc-n">${de(k).length}</span></h4>${cards(de(k), 'TODO') || '<p class="rcu-nota">Ninguno</p>'}</div>`;
+    cuerpo = `<div class="tc-board">${['POR_DIAGNOSTICAR', 'POR_ORDEN', 'REPUESTOS', 'REPARACION', 'LISTO'].map(col).join('')}</div>${salieron()}`;
+  } else if (V === 'PORTERIA') {
+    cuerpo = `<div class="rcu-box tc-sec tc-port"><h4>🚪 Llega un bus al taller</h4><div class="rcu-nota">${_tc.demo ? 'Desde el celular: bus, conductor, kilometraje, qué le pasa y fotos. La hora queda sola.'
+        : 'Portería las registra desde su link en el celular (🔑 Portería: link y cuentas, arriba). Registre aquí solo una llegada que se haya quedado sin registrar: la hora queda sola.'}</div>
+        <div class="prv-acc"><button type="button" class="btn btn-primary" data-tc-acc="LLEGADA">➕ Registrar una llegada</button></div></div>
+      ${secc('✅ Listos para salir', de('LISTO'), 'PORTERIA', 'Ninguno está listo para salir.', 'El jefe de mantenimiento ya los dejó listos: registre la salida cuando el bus pase por la portería.')}
+      ${secc('🔧 En el taller ahora', de('POR_DIAGNOSTICAR', 'POR_ORDEN', 'REPUESTOS', 'REPARACION'), '', 'No hay buses en el taller.', 'Todavía no pueden salir.')}
+      ${salieron()}`;
+  } else if (V === 'JEFE') {
+    cuerpo = `${secc('🔍 Por diagnosticar', de('POR_DIAGNOSTICAR'), 'JEFE', 'Ningún bus esperando diagnóstico.', 'Llegaron por portería: revíselos y anote el diagnóstico.')}
+      ${secc('🧾 Por armar la orden de trabajo', de('POR_ORDEN'), 'JEFE', 'Ningún diagnóstico sin orden.')}
+      ${secc('✅ Trabajos terminados: déjelos listos para salir', C.filter(tcPuedeListo), 'JEFE', 'Ninguna orden con todos los trabajos hechos.')}
+      ${secc('🔧 Órdenes abiertas', de('REPUESTOS', 'REPARACION').filter((c) => !tcPuedeListo(c)), 'JEFE', 'No hay órdenes abiertas.', 'Esperando repuestos o con trabajos por hacer.')}`;
+  } else if (V === 'COMPRAS') {
+    cuerpo = `${secc('🧩 Repuestos por pedir', de('REPUESTOS').filter((c) => !c.ot.pedido), 'COMPRAS', 'Ningún pedido por anotar.', 'El jefe de mantenimiento los pidió en la orden de trabajo.')}
+      ${secc('📦 Pedidos por entregar', de('REPUESTOS').filter((c) => c.ot.pedido), 'COMPRAS', 'Ningún pedido por entregar.')}`;
+  } else {
+    const mis = de('REPUESTOS', 'REPARACION').filter((c) => tcTrabPend(c).length && delMec(c));
+    cuerpo = `<div class="rcu-fil"><label class="rcu-ruta">Mecánico <select data-tc-mec><option value="">Todos</option>${mecs.map((m) => `<option${_tc.mec === m ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></label></div>
+      ${secc('🔧 Órdenes con trabajos por hacer', mis, 'MECANICO', 'No hay trabajos pendientes.', 'Marque cada trabajo cuando lo termine. Los que necesitan repuestos esperan a que compras los entregue.')}`;
+  }
+  const aviso = _tc.demo
+    ? `<div class="pf-aviso ambar tc-ej"><span class="tc-ej-txt">🧪 <b>Ejemplo con datos inventados.</b> Así funciona la bitácora dividida en pasos: cada persona ve solo lo que le toca.
+        Nada se guarda en la base.</span> <span class="prv-acc"><button type="button" class="btn btn-sm btn-primary" data-tc-nuevo>➕ Empezar con un caso nuevo</button>
+        <button type="button" class="btn btn-sm" data-tc-reiniciar>↺ Reiniciar el ejemplo</button><button type="button" class="btn btn-sm" data-tc-real>↩ Volver a los casos reales</button></span></div>`
+    : `<div class="pf-aviso tc-ej tc-info"><span class="tc-ej-txt">🚪 Portería del taller registra cada llegada y cada salida desde <b>su link en el celular</b> (bus, conductor, kilometraje,
+        qué le pasa y fotos; la fecha y la hora las pone el sistema). Mientras el taller siga anotando en la hoja, esas llegadas también entran aquí solas desde el
+        <b>${esc(bitDia(D.desde_hoja))}</b> (cada hora, de 6:20 a. m. a 7:20 p. m.); si es la misma llegada, se junta con la de portería. Los ingresos de antes se
+        quedan como están en la 📒 Bitácora de taller.</span>
+        <span class="prv-acc"><button type="button" class="btn btn-sm btn-primary" data-tc-port>🔑 Portería: link y cuentas</button><button type="button" class="btn btn-sm" data-tc-ejemplo>🧪 Ver un ejemplo</button></span></div>`;
+  body.innerHTML = `<div class="rcu prv tc">${aviso}
+    <div class="tc-proceso">${TC_PASOS.map((p, i) => `<div class="tc-p"><span class="tc-p-n">${i + 1}</span><b>${p[0]} ${esc(p[2])}</b><small>${esc(p[1])}</small></div>`).join('')}</div>
+    <div class="prv-tabs tc-ver" role="group" aria-label="Ver como">${Object.keys(TC_ROL).map((r) => `<button type="button" class="rev-tab${V === r ? ' on' : ''}" data-tc-ver="${r}">${TC_ROL[r][0]} ${esc(TC_ROL[r][1])}${pend[r] ? ` <b>${pend[r]}</b>` : ''}</button>`).join('')}</div>
+    ${!_tc.demo && !C.length ? `<div class="cump-empty tc-vacio">Todavía no hay casos: el primero aparece cuando la hoja del taller traiga una llegada desde el ${esc(bitDia(D.desde_hoja))}, o cuando portería registre una desde su link.</div>` : ''}
+    ${cuerpo}</div>`;
+  const w = body.querySelector('.tc');
+  w.addEventListener('click', (e) => {
+    const t = (s) => e.target.closest(s);
+    let x;
+    if ((x = t('[data-tc-ver]'))) { _tc.ver = x.dataset.tcVer; tcPintar(); return; }
+    if (t('[data-tc-ejemplo]')) { _tc.demo = true; if (!_tc.ej) tcSemilla(); _tc.ver = 'TODO'; tcPintar(); return; }
+    if (t('[data-tc-port]')) { tcPorteria(); return; }
+    if (t('[data-tc-real]')) { _tc.demo = false; _tc.ver = 'TODO'; _tc.mec = ''; if (_tc.D) tcPintar(); tcCargar(); return; }
+    if (t('[data-tc-nuevo]')) { _tc.ver = 'PORTERIA'; tcPintar(); tcForm('LLEGADA'); return; }
+    if (t('[data-tc-reiniciar]')) { if (confirm('¿Volver a empezar el ejemplo? Se pierde lo que haya hecho en él.')) { tcSemilla(); tcPintar(); } return; }
+    if ((x = t('[data-tc-acc]'))) { tcForm(x.dataset.tcAcc, x.dataset.id); return; }
+    if ((x = t('[data-tc-ficha]'))) tcFicha(x.dataset.tcFicha);
+  });
+  w.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-tc-ficha]')) tcFicha(e.target.dataset.tcFicha); });
+  w.addEventListener('change', (e) => {
+    if (e.target.matches('[data-tc-mec]')) { _tc.mec = e.target.value; tcPintar(); }
+    if (e.target.matches('[data-tc-dias]')) { _tc.dias = Number(e.target.value) || 7; tcCargar(); }
+  });
+}
+
+// La ficha del caso: todo lo que pasó, quién lo hizo y cuánto tardó cada paso
+function tcFicha(id) {
+  const c = tcCaso(id);
+  if (!c) return;
+  const m = dcModal('tc-ficha', `🚌 Bus ${c.movil || '¿?'}${c.placa ? ' · ' + c.placa : ''}`, 'prv-card');
+  if (!m.dataset.tc) {
+    m.dataset.tc = '1';
+    m.querySelector('.iv-modal-body').addEventListener('click', (e) => { const b = e.target.closest('[data-tc-acc]'); if (b) tcForm(b.dataset.tcAcc, b.dataset.id); });
+  }
+  m.dataset.id = c.id;
+  m.querySelector('[data-ok]').hidden = true; m.querySelector('[data-err]').hidden = true;
+  const dato = (l, v) => `<div class="prv-dato"><span>${l}</span><b>${v || '<span class="muted">—</span>'}</b></div>`;
+  const texto = (l, v) => (v ? `<div class="bit-texto"><span>${l}</span><p>${esc(v)}</p></div>` : '');
+  const quien = (r) => (r && r.por ? `<p class="bit-quien">✍️ ${esc(r.por)} · ${esc(prvFH(r.en))}</p>` : '');
+  const corr = (paso, t) => (tcCorregible(c, paso) ? `<div class="prv-acc"><button type="button" class="btn btn-sm" data-tc-acc="${paso}" data-id="${esc(c.id)}">✏️ ${t}</button></div>` : '');
+  const sec = (ico, t, hay, cuerpo, vacio) => `<section class="bit-f-paso${hay ? '' : ' vacio'}"><h4>${ico} ${t}</h4>${hay ? cuerpo : `<p class="rcu-nota">${vacio}</p>`}</section>`;
+  const d = c.diag, ot = c.ot, ahora = new Date().toISOString();
+  const tiempos = [
+    ['Esperó el diagnóstico', tcDur(c.llegada.en, d ? d.en : '')],
+    ['Del diagnóstico a la orden', d && ot ? tcDur(d.en, ot.en) : ''],
+    ['Esperó los repuestos', ot && ot.entrega ? tcDur(ot.en, ot.entrega.en) : ''],
+    ['De la orden a listo para salir', ot && c.listo ? tcDur(ot.en, c.listo.en) : ''],
+    [c.salida ? 'Total en el taller' : 'Lleva en el taller', tcDur(c.llegada.en, c.salida ? c.salida.en : ahora)],
+  ].filter((x) => x[1]);
+  const acc = tcAcciones(c, 'TODO');
+  const origen = _tc.demo ? 'Ejemplo con datos inventados'
+    : c.origen === 'HOJA' ? `La llegada la trajo la hoja del taller${c.en_hoja === false ? ' · ⚠️ ya no está en la hoja' : ''}`
+    : c.origen === 'PORTERIA' ? `Llegada registrada por portería desde su link${c.bit_key ? ' · también la anotaron en la hoja' : ''}` : 'Llegada registrada en el ERP';
+  const llegPor = c.origen === 'HOJA' && !_tc.demo ? '<p class="bit-quien">📄 De la hoja del taller</p>' : quien({ por: c.llegada.por, en: c.llegada.anotado || c.llegada.en });
+  // si portería escogió «entró hace N minutos», la hora en que lo registró
+  const tarde = c.llegada.anotado && Math.abs(toDate(c.llegada.anotado) - toDate(c.llegada.en)) > 120000 ? c.llegada.anotado : '';
+  const FL = (c.fotos_lista || []).filter((f) => f.etapa === 'LLEGADA'), FS = (c.fotos_lista || []).filter((f) => f.etapa === 'SALIDA');
+  const fotosHtml = (L) => (L.length ? `<div class="tc-fotos">${L.map((f) => `<a class="tc-foto" data-tc-foto-path="${esc(f.path)}" target="_blank" rel="noopener"><span>Cargando…</span></a>`).join('')}</div>` : '');
+  m.querySelector('.iv-modal-body').innerHTML = `<div class="prv-ficha bit-ficha">
+    <div><span class="tc-etapa tc-e-${tcEtapa(c)}">${TC_ETAPA[tcEtapa(c)].join(' ')}</span> <span class="rcu-nota">${esc(origen)}${c.correcciones ? ` · ✏️ ${c.correcciones} ${c.correcciones === 1 ? 'corrección' : 'correcciones'}` : ''}</span></div>
+    <div class="tc-tiempos">${tiempos.map(([l, v]) => `<div><small>${l}</small><b>${esc(v)}</b></div>`).join('')}</div>
+    ${acc ? `<div class="prv-acc">${acc}</div>` : ''}
+    ${sec('🚪', '1. Llegada (portería)', true, `<div class="prv-datos">${dato('Llegó', esc(prvFH(c.llegada.en)))}${tarde ? dato('Lo registró', esc(prvFH(tarde))) : ''}${dato('Conductor', esc(c.conductor || ''))}
+      ${c.cedula ? dato('Cédula', esc(c.cedula)) : ''}${dato('Kilometraje', c.km != null ? pstNum(c.km) + ' km' : '')}${dato('Fotos', c.fotos ? `${c.fotos} 📷` : '')}</div>${texto('Lo que cuenta el conductor', c.relato)}${fotosHtml(FL)}${llegPor}`)}
+    ${sec('🔍', '2. Diagnóstico (jefe de mantenimiento)', !!d, d ? `<div class="prv-datos">${dato('Por qué se revisó', esc(TC_REV[d.revision] || ''))}${dato('Tipo', esc(TC_TIPO[d.tipo] || d.tipo || ''))}
+      ${dato('Sistemas', esc((d.sistemas || []).map(tcSist).join(', ')))}${dato('Salida estimada', esc(bitDia(d.estimada)))}</div>${texto('Diagnóstico', d.diagnostico)}${quien(d)}${corr('DIAGNOSTICO', 'Corregir el diagnóstico')}` : '', 'Todavía no se ha diagnosticado.')}
+    ${sec('🧾', `3. Orden de trabajo${ot ? ' ' + esc(ot.numero) : ''}`, !!ot, ot ? `<div class="prv-datos">${dato('Mecánico', esc(ot.mecanico))}</div>
+      <div class="bit-texto"><span>Trabajos</span><ul class="tc-lista">${(ot.trabajos || []).map((t) => `<li>${t.hecho ? '✅' : '⏳'} ${esc(t.texto)}${t.sistema ? ` <small>(${esc(tcSist(t.sistema))})</small>` : ''}${t.hecho ? ` <small>· ${esc(t.hecho.por)}, ${esc(prvFH(t.hecho.en))}</small>` : ''}</li>`).join('')}</ul></div>
+      <div class="bit-texto"><span>Repuestos</span>${(ot.repuestos || []).length ? `<ul class="tc-lista">${ot.repuestos.map((r) => `<li>${esc(r.texto)} <small>× ${pstNum(r.cant)}</small></li>`).join('')}</ul>` : '<p>No necesita repuestos.</p>'}</div>
+      ${texto('Observación', ot.obs)}${quien(ot)}${corr('OT', 'Corregir la orden')}` : '', 'Todavía no hay orden de trabajo.')}
+    ${sec('🧩', '4. Repuestos (compras)', !!(ot && (ot.repuestos || []).length && ot.pedido), ot && ot.pedido ? `<div class="prv-datos">${dato('Proveedor', esc(ot.pedido.proveedor) + (ot.pedido.nit ? ` <small>NIT ${esc(ot.pedido.nit)}</small>` : ''))}
+      ${dato('Orden TM', esc(ot.pedido.orden_tm))}${dato('Precio', esc(bitPesos(ot.pedido.precio)))}</div>${quien(ot.pedido)}${corr('PEDIDO', 'Corregir el pedido')}
+      ${ot.entrega ? `<div class="prv-datos">${dato('Entregados', esc(prvFH(ot.entrega.en)))}${dato('Los recibió', esc(ot.entrega.recibe))}</div>${quien({ por: ot.entrega.por, en: ot.entrega.anotado })}${corr('ENTREGA', 'Corregir la entrega')}` : '<p class="rcu-nota">Pedidos, todavía no se entregan.</p>'}` : '',
+      !ot ? 'Todavía no hay orden de trabajo.' : !(ot.repuestos || []).length ? 'La orden no necesita repuestos.' : 'Todavía no se ha anotado el pedido.')}
+    ${sec('✅', '5. Listo para salir (jefe de mantenimiento)', !!c.listo, c.listo ? `${texto('Trabajo realizado', c.listo.obs)}${quien(c.listo)}` : '', 'Falta terminar los trabajos.')}
+    ${sec('⬅️', '6. Salida (portería)', !!c.salida, c.salida ? `<div class="prv-datos">${dato('Salió', esc(prvFH(c.salida.en)))}${dato('Se lo llevó', esc(c.salida.conductor))}
+      ${c.salida.cedula ? dato('Cédula', esc(c.salida.cedula)) : ''}${dato('Kilometraje', c.salida.km ? pstNum(c.salida.km) + ' km' : '')}</div>${texto('Observación', c.salida.obs)}${fotosHtml(FS)}${quien(c.salida)}` : '', 'Todavía no ha salido.')}
+  </div>`;
+  m.hidden = false;
+  tcFotosCargar(m);
+}
+// Las fotos del caso (depósito privado 'taller-casos', sql/272): enlaces firmados de 10 minutos
+async function tcFotosCargar(m) {
+  const A = [...m.querySelectorAll('[data-tc-foto-path]')];
+  if (!A.length || _tc.demo) return;
+  const mal = (a) => { a.innerHTML = '<span>No se pudo cargar</span>'; };
+  try {
+    const { data, error } = await sb.storage.from('taller-casos').createSignedUrls(A.map((a) => a.dataset.tcFotoPath), 600);
+    if (error) throw error;
+    const U = {};
+    (data || []).forEach((x) => { if (x && x.signedUrl && x.path) U[x.path] = x.signedUrl; });
+    A.forEach((a) => {
+      const u = U[a.dataset.tcFotoPath];
+      if (!u) return mal(a);
+      a.href = u;
+      a.innerHTML = `<img src="${esc(u)}" alt="Foto del bus" loading="lazy">`;
+    });
+  } catch (e) { A.forEach(mal); }
+}
+
+// 🔑 PORTERÍA DEL TALLER (sql/272): el link y las cuentas. Portería no tiene cuenta del ERP: entra al link
+// taller-porteria.html con el usuario y la clave temporal que se crean aquí (la cambia al entrar). Solo administración.
+const _tport = { d: null, cred: null, nuevo: false };
+async function tcPorteria(cred) {
+  if (!efIsAdmin()) return;
+  const m = dcModal('tc-port', '🔑 Portería del taller: link y cuentas', 'prv-card');
+  const b = m.querySelector('.iv-modal-body');
+  m.querySelector('[data-ok]').hidden = true; m.querySelector('[data-err]').hidden = true;
+  if (!m.dataset.tc) { m.dataset.tc = '1'; b.addEventListener('click', tcPorteriaClick); }
+  _tport.cred = cred || null;
+  if (!cred) b.innerHTML = '<div class="cump-empty">Cargando…</div>';
+  m.hidden = false;
+  try {
+    const { data, error } = await sb.rpc('tport_admin_listar');
+    if (error) throw error;
+    if (!data || data.ok === false) throw new Error((data && data.error) || 'La base no respondió.');
+    _tport.d = data;
+  } catch (e) {
+    const t = /Could not find the function|PGRST202/i.test(String((e && (e.message || e.details)) || e)) ? 'La base todavía no tiene el link de portería: falta aplicar sql/272.' : tcFalta(e);
+    b.innerHTML = `<div class="cump-empty">${esc(t)}</div>`;
+    return;
+  }
+  tcPorteriaPintar();
+}
+function tcPorteriaPintar() {
+  const m = $('tc-port');
+  if (!m) return;
+  const b = m.querySelector('.iv-modal-body'), D = _tport.d || {}, U = D.porteros || [], A = D.accesos || [], url = prvUrl('taller-porteria.html'), cred = _tport.cred;
+  const MOT = { CLAVE: 'Clave equivocada', INACTIVO: 'Cuenta inactiva', NO_EXISTE: 'Usuario no existe' };
+  b.innerHTML = `<div class="prv-ficha tc-pt">
+    <div class="pf-aviso tc-info">🚪 Portería del taller registra <b>la llegada</b> (bus, conductor, kilometraje, qué le pasa y fotos) y <b>la salida</b> de los buses desde este link en el celular.
+      La fecha y la hora las pone el sistema. La salida solo se puede registrar cuando el jefe de mantenimiento deja el bus listo para salir.
+      Cada persona entra con su usuario y su clave; la clave que se le da aquí es temporal y la cambia al entrar.</div>
+    <div class="tc-pt-link"><code>${esc(url)}</code><span class="prv-acc"><button type="button" class="btn btn-sm" data-pt-copiar>📋 Copiar el link</button><a class="btn btn-sm" href="${esc(url)}" target="_blank" rel="noopener">↗ Abrir</a></span></div>
+    ${cred ? `<div class="prv-cred" role="status"><div><b>🔑 Entréguele estos datos a ${esc(cred.nombre || 'la persona de portería')}</b> (la clave no se vuelve a mostrar):</div>
+      <div>Link: <code>${esc(url)}</code></div>
+      <div>Usuario: <code>${esc(cred.usuario)}</code> · Clave temporal: <code>${esc(cred.clave)}</code></div>
+      <button type="button" class="btn btn-sm" data-pt-copiar-cred>📋 Copiar todo</button></div>` : ''}
+    <h4>👤 Cuentas de portería <span class="tc-n">${U.length}</span></h4>
+    ${U.length ? `<div class="rcu-wrap"><table class="pst-tabla prv-tabla"><thead><tr><th>Persona</th><th>Estado</th><th>Último ingreso</th><th>Últimos 30 días</th><th></th></tr></thead><tbody>
+      ${U.map((u) => `<tr><td>${esc(u.nombre)}<br><code class="tc-pt-usr">${esc(u.usuario)}</code></td>
+        <td>${u.activo ? (u.debe_cambiar ? '🔑 Con clave temporal' : '✅ Activa') : '⏸ Inactiva'}</td><td>${esc(prvFH(u.ultimo_ingreso)) || '—'}</td>
+        <td>${pstNum(u.llegadas_30 || 0)} llegadas<br>${pstNum(u.salidas_30 || 0)} salidas</td>
+        <td class="prv-acc-td tc-pt-acc"><button type="button" class="btn btn-sm" data-pt-clave="${esc(u.id)}" data-usr="${esc(u.usuario)}" data-nom="${esc(u.nombre)}">🔑 Clave nueva</button>
+          <button type="button" class="btn btn-sm" data-pt-act="${esc(u.id)}" data-v="${u.activo ? '0' : '1'}">${u.activo ? '⏸ Desactivar' : '▶ Activar'}</button></td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="rcu-nota">Todavía no hay cuentas. Cree una por cada persona que esté en la portería del taller.</p>'}
+    ${_tport.nuevo ? `<div class="rcu-box bit-form"><h4>➕ Cuenta nueva</h4><div class="prv-ed">
+        <label class="field"><span>Nombre de la persona *</span><input type="text" data-pt="nombre" maxlength="80" autocomplete="off"></label>
+        <label class="field"><span>Usuario *</span><input type="text" data-pt="usuario" maxlength="60" autocomplete="off" spellcheck="false" placeholder="porteria.nombre"></label>
+        <label class="field"><span>Clave temporal *</span><input type="text" data-pt="clave" value="${prvClaveTemporal()}" maxlength="72" spellcheck="false"></label></div>
+      <p class="rcu-nota">La primera vez que entre, el link le pide cambiar la clave temporal por una suya.</p>
+      <div class="prv-acc"><button type="button" class="btn btn-sm btn-primary" data-pt-crear>Crear la cuenta</button><button type="button" class="btn btn-sm" data-pt-nuevo="0">Cancelar</button></div></div>`
+      : '<div class="prv-acc"><button type="button" class="btn btn-sm btn-primary" data-pt-nuevo="1">➕ Crear una cuenta</button></div>'}
+    ${A.length ? `<h4>🔐 Últimos ingresos al link</h4><div class="rcu-wrap"><table class="pst-tabla prv-tabla"><thead><tr><th>Cuándo</th><th>Usuario</th><th>Resultado</th></tr></thead><tbody>
+      ${A.map((a) => `<tr><td>${esc(prvFH(a.en))}</td><td><code>${esc(a.usuario || '')}</code></td><td>${a.ok ? '✅ Entró' : `❌ ${esc(MOT[a.motivo] || a.motivo || '')}`}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  </div>`;
+  const n = b.querySelector('[data-pt="nombre"]');
+  if (n) {
+    const u = b.querySelector('[data-pt="usuario"]');
+    n.oninput = () => { if (!u.dataset.tocado) u.value = n.value.trim() ? 'porteria.' + prvUsuarioSugerido(n.value).split('.')[0] : ''; };
+    u.oninput = () => { u.dataset.tocado = '1'; };
+    n.focus();
+  }
+}
+async function tcPorteriaClick(e) {
+  const t = (s) => e.target.closest(s);
+  let x;
+  const rpcOk = async (fn, args, okMsg) => {
+    const { data, error } = await sb.rpc(fn, args);
+    if (error) throw error;
+    if (!data || !data.ok) { toast((data && data.error) || 'No se pudo.', 'err'); return null; }
+    if (okMsg) toast(okMsg, 'ok');
+    return data;
+  };
+  try {
+    if ((x = t('[data-pt-copiar]'))) { prvCopiar(prvUrl('taller-porteria.html'), 'Link copiado'); return; }
+    if ((x = t('[data-pt-copiar-cred]'))) { prvCopiar(x.closest('.prv-cred').innerText.replace(/📋 Copiar todo/, '').trim(), 'Datos copiados'); return; }
+    if ((x = t('[data-pt-nuevo]'))) { _tport.nuevo = x.dataset.ptNuevo === '1'; _tport.cred = null; tcPorteriaPintar(); return; }
+    if ((x = t('[data-pt-crear]'))) {
+      const v = {};
+      $('tc-port').querySelectorAll('[data-pt]').forEach((i) => { v[i.dataset.pt] = i.value.trim(); });
+      x.disabled = true;
+      const d = await rpcOk('tport_admin_crear', { p_usuario: v.usuario, p_nombre: v.nombre, p_clave: v.clave }, 'Cuenta creada');
+      if (d) { _tport.nuevo = false; await tcPorteria({ usuario: d.usuario, clave: v.clave, nombre: v.nombre }); } else x.disabled = false;
+      return;
+    }
+    if ((x = t('[data-pt-clave]'))) {
+      const usr = x.dataset.usr, nom = x.dataset.nom;
+      if (!(await confirmAction({ title: '🔑 Clave temporal nueva', lead: `${nom} · usuario «${usr}»`,
+        message: 'Se cierra su sesión en el link y, al volver a entrar con la clave temporal, tendrá que cambiarla por una suya.', okLabel: 'Dar clave nueva' }))) return;
+      const clave = prvClaveTemporal();
+      x.disabled = true;
+      if (await rpcOk('tport_admin_clave', { p_id: Number(x.dataset.ptClave), p_clave: clave }, 'Clave temporal nueva')) await tcPorteria({ usuario: usr, clave, nombre: nom });
+      else x.disabled = false;
+      return;
+    }
+    if ((x = t('[data-pt-act]'))) {
+      const act = x.dataset.v === '1';
+      x.disabled = true;
+      if (await rpcOk('tport_admin_activo', { p_id: Number(x.dataset.ptAct), p_activo: act }, act ? 'Cuenta activa' : 'Cuenta desactivada: se cerró su sesión')) await tcPorteria();
+      else x.disabled = false;
+    }
+  } catch (ex) { toast(tcFalta(ex), 'err'); if (x) x.disabled = false; }
+}
+
+// Lee y revisa el formulario de un paso; devuelve { err } o { datos } (lo que recibe taller_caso_anotar)
+function tcLeer(acc, c, b) {
+  const q = (s) => b.querySelector(s), val = (k) => ((q(`[data-f="${k}"]`) || {}).value || '').trim();
+  const num = (v) => String(v || '').replace(/\D/g, '');
+  const filas = (k) => [...b.querySelectorAll(`[data-tc-lista="${k}"] .tc-fila`)].map((f) => ({ texto: f.querySelector('[data-t="texto"]').value.trim(),
+    sistema: (f.querySelector('[data-t="sistema"]') || {}).value || '', cant: (f.querySelector('[data-t="cant"]') || {}).value || '' })).filter((x) => x.texto);
+  if (acc === 'LLEGADA') {
+    const movil = val('movil').replace(/\s+/g, ''), km = num(val('km')), buses = _tc.demo ? TC_BUSES : ((_tc.D && _tc.D.catalogo && _tc.D.catalogo.buses) || []);
+    if (!movil) return { err: 'Escriba el número del bus.' };
+    if (buses.length && !buses.some((x) => String(x[0]) === movil)) return { err: 'Ese número de bus no está en el parque automotor.' };
+    const abierto = tcLista().find((k) => k.movil === movil && !k.salida);
+    if (abierto) return { err: `El bus ${movil} ya está en el taller (caso ${abierto.id}): primero se registra su salida.` };
+    if (val('conductor').length < 3) return { err: 'Escriba el conductor que lo trae.' };
+    if (!km || km.length > 7 || +km > 2000000) return { err: 'Escriba el kilometraje.' };
+    if (val('relato').length < 3) return { err: 'Escriba qué le pasa al bus.' };
+    return { datos: { movil, conductor: val('conductor'), km, relato: val('relato') } };
+  }
+  if (acc === 'DIAGNOSTICO') {
+    const rev = (q('input[name="rev"]:checked') || {}).value, tipo = (q('input[name="tipo"]:checked') || {}).value;
+    const sis = [...b.querySelectorAll('input[name="sis"]:checked')].map((i) => i.value);
+    if (!rev) return { err: 'Elija por qué se revisa.' };
+    if (!tipo) return { err: 'Elija el tipo de mantenimiento.' };
+    if (!sis.length) return { err: 'Marque al menos un sistema.' };
+    if (val('diagnostico').length < 3) return { err: 'Escriba el diagnóstico.' };
+    return { datos: { revision: rev, tipo, sistemas: sis, diagnostico: val('diagnostico'), estimada: val('estimada') || null } };
+  }
+  if (acc === 'OT') {
+    const trab = filas('trab'), rep = filas('rep');
+    if (val('mecanico').length < 3) return { err: 'Escriba el mecánico asignado.' };
+    if (!trab.length) return { err: 'Escriba al menos un trabajo.' };
+    if (trab.some((t) => t.texto.length < 3)) return { err: 'Cada trabajo debe tener al menos 3 letras.' };
+    if (rep.some((r) => !(Number(r.cant) >= 1 && Number(r.cant) <= 9999))) return { err: 'Revise la cantidad de los repuestos (de 1 a 9.999).' };
+    return { datos: { mecanico: val('mecanico'), obs: val('obs'), trabajos: trab.map((t) => ({ texto: t.texto, sistema: t.sistema })),
+      repuestos: rep.map((r) => ({ texto: r.texto, cant: String(Number(r.cant)) })) } };
+  }
+  if (acc === 'PEDIDO') {
+    if (val('proveedor').length < 2) return { err: 'Escriba el proveedor.' };
+    if (!val('orden_tm')) return { err: 'Escriba la orden TM.' };
+    if (num(val('precio')) === '') return { err: 'Escriba el precio (0 si no tuvo costo).' };
+    if (+num(val('precio')) > 100000000) return { err: 'El precio pasa de 100 millones: revíselo.' };
+    return { datos: { proveedor: val('proveedor'), nit: val('nit'), orden_tm: val('orden_tm'), precio: num(val('precio')) } };
+  }
+  if (acc === 'ENTREGA') {
+    const v = val('en'), en = v ? new Date(v + ':00-05:00') : null;
+    if (!en || isNaN(en)) return { err: 'Escriba la fecha y la hora de la entrega.' };
+    if (en.getTime() > Date.now() + 600000) return { err: 'La fecha y hora no pueden ser en el futuro.' };
+    if (en.getTime() < toDate(c.ot.pedido.en).getTime() - 60000) return { err: 'La entrega no puede ser antes del pedido.' };
+    if (val('recibe').length < 3) return { err: 'Escriba quién recibe los repuestos.' };
+    return { datos: { en: v, recibe: val('recibe') } };
+  }
+  if (acc === 'TRABAJOS') {
+    const hechos = [...b.querySelectorAll('input[data-trab]:checked:not(:disabled)')].map((i) => i.dataset.trab);
+    if (!hechos.length) return { err: 'Marque al menos un trabajo terminado.' };
+    return { datos: { hechos } };
+  }
+  if (acc === 'LISTO') {
+    if (!tcPuedeListo(c)) return { err: 'Todavía hay trabajos sin terminar o repuestos sin entregar.' };
+    if (val('obs').length < 3) return { err: 'Escriba el trabajo realizado.' };
+    return { datos: { obs: val('obs') } };
+  }
+  if (acc === 'SALIDA') {
+    const km = num(val('km'));
+    if (val('conductor').length < 3) return { err: 'Escriba el conductor que se lo lleva.' };
+    if (km && (km.length > 7 || +km > 2000000)) return { err: 'El kilometraje no es válido.' };
+    if (km && c.km != null && +km < c.km) return { err: `El kilometraje no puede ser menor que el de la llegada (${pstNum(c.km)}).` };
+    return { datos: { conductor: val('conductor'), km, obs: val('obs') } };
+  }
+  return { err: 'Paso desconocido.' };
+}
+
+// En el EJEMPLO: aplica el paso en memoria (igual que la base) y devuelve el caso
+function tcDemo(acc, c, x) {
+  const E = _tc.ej, ahora = new Date().toISOString();
+  if (acc === 'LLEGADA') {
+    const bus = TC_BUSES.find((z) => z[0] === x.movil);
+    const n = { id: ++E.n, origen: 'ERP', movil: x.movil, placa: bus ? bus[1] : '', conductor: x.conductor, km: +x.km, relato: x.relato, fotos: _tc.fotos,
+      llegada: { en: ahora, por: TC_YO.PORTERIA } };
+    E.casos.push(n);
+    return n;
+  }
+  if (acc === 'DIAGNOSTICO') c.diag = { revision: x.revision, tipo: x.tipo, sistemas: x.sistemas, diagnostico: x.diagnostico, estimada: x.estimada, por: TC_YO.JEFE, en: ahora };
+  if (acc === 'OT') {
+    c.ot = { numero: c.ot ? c.ot.numero : 'OT-' + String(++E.ot).padStart(5, '0'), mecanico: x.mecanico, obs: x.obs, por: TC_YO.JEFE, en: ahora, pedido: null, entrega: null,
+      trabajos: x.trabajos.map((t) => ({ id: ++E.tid, texto: t.texto, sistema: t.sistema, hecho: null })), repuestos: x.repuestos.map((r) => ({ texto: r.texto, cant: Number(r.cant) })) };
+  }
+  if (acc === 'PEDIDO') c.ot.pedido = { proveedor: x.proveedor.toUpperCase(), nit: x.nit, orden_tm: x.orden_tm, precio: +x.precio, por: TC_YO.COMPRAS, en: ahora };
+  if (acc === 'ENTREGA') c.ot.entrega = { en: new Date(x.en + ':00-05:00').toISOString(), recibe: x.recibe, por: TC_YO.COMPRAS, anotado: ahora };
+  if (acc === 'TRABAJOS') c.ot.trabajos.forEach((t) => { if (x.hechos.includes(String(t.id)) && !t.hecho) t.hecho = { por: c.ot.mecanico, en: ahora }; });
+  if (acc === 'LISTO') c.listo = { obs: x.obs, por: TC_YO.JEFE, en: ahora };
+  if (acc === 'SALIDA') c.salida = { conductor: x.conductor, km: x.km ? +x.km : null, obs: x.obs, por: TC_YO.PORTERIA, en: ahora };
+  return c;
+}
+function tcAviso(acc, c, corrige) {
+  if (corrige) return 'Corrección guardada. Lo de antes queda en el historial del caso.';
+  if (acc === 'LLEGADA') return `Llegada registrada: el bus ${c.movil} queda por diagnosticar. Al jefe de mantenimiento le aparece en su bandeja.`;
+  if (acc === 'DIAGNOSTICO') return `Diagnóstico guardado: falta armar la orden de trabajo del bus ${c.movil}.`;
+  if (acc === 'OT') return `Orden ${c.ot.numero} creada: le aparece a ${c.ot.mecanico}${(c.ot.repuestos || []).length ? ' y a compras le llega el pedido de repuestos' : ''}.`;
+  if (acc === 'PEDIDO') return 'Pedido anotado. Cuando lleguen los repuestos, entréguelos desde «Pedidos por entregar».';
+  if (acc === 'ENTREGA') return `Repuestos entregados: ${c.ot.mecanico} ya puede terminar los trabajos.`;
+  if (acc === 'TRABAJOS') { const p = tcTrabPend(c).length; return p ? `${p === 1 ? 'Queda 1 trabajo' : `Quedan ${p} trabajos`} por hacer.` : 'Todos los trabajos hechos: el jefe de mantenimiento ya puede dejarlo listo para salir.'; }
+  if (acc === 'LISTO') return `El bus ${c.movil} está listo para salir: a portería le aparece para registrar la salida.`;
+  if (acc === 'SALIDA') return `Salida registrada: el bus ${c.movil} estuvo ${tcDur(c.llegada.en, c.salida.en)} en el taller.`;
+  return 'Guardado.';
+}
+
+// Formularios de cada paso. acc: LLEGADA | DIAGNOSTICO | OT | PEDIDO | ENTREGA | TRABAJOS | LISTO | SALIDA
+// Si el paso ya está hecho y se puede corregir, el formulario sale con lo anotado.
+function tcForm(acc, id) {
+  const c = id ? tcCaso(id) : null;
+  if (acc !== 'LLEGADA' && !c) return;
+  const corrige = !!c && !!((acc === 'DIAGNOSTICO' && c.diag) || (acc === 'OT' && c.ot) || (acc === 'PEDIDO' && c.ot && c.ot.pedido) || (acc === 'ENTREGA' && c.ot && c.ot.entrega));
+  const TIT = { LLEGADA: '🚪 Llega un bus al taller', DIAGNOSTICO: '🔍 Diagnóstico', OT: '🧾 Orden de trabajo', PEDIDO: '🧩 Pedido de repuestos', ENTREGA: '📦 Entrega de repuestos',
+    TRABAJOS: '🔧 Trabajos de la orden', LISTO: '✅ Listo para salir', SALIDA: '⬅️ Salida del taller' };
+  const QUIEN = { LLEGADA: 'Portería del taller', DIAGNOSTICO: 'Jefe de mantenimiento', OT: 'Jefe de mantenimiento', PEDIDO: 'Compras', ENTREGA: 'Compras', TRABAJOS: 'Mecánico (o el jefe por él)', LISTO: 'Jefe de mantenimiento', SALIDA: 'Portería del taller' };
+  const m = dcModal('tc-form', `${corrige ? '✏️ Corregir · ' : ''}${TIT[acc]}${c ? ` · bus ${c.movil || '¿?'}` : ''}`, 'prv-card');
+  document.body.appendChild(m);
+  const b = m.querySelector('.iv-modal-body'), ok = m.querySelector('[data-ok]'), er = m.querySelector('[data-err]');
+  er.hidden = true; ok.hidden = false; ok.disabled = false;
+  ok.textContent = corrige ? '💾 Guardar la corrección' : acc === 'SALIDA' || acc === 'LLEGADA' ? '🚪 Registrar' : '💾 Guardar';
+  const D = _tc.D || {}, cat = D.catalogo || {};
+  const campo = (l, html) => `<label class="field"><span>${l}</span>${html}</label>`;
+  const grupo = (l, html) => `<div class="field"><span>${l}</span>${html}</div>`;
+  const opc = (name, opts, sel, tipo) => `<div class="bit-opc">${Object.entries(opts).map(([v, l]) => `<label><input type="${tipo || 'radio'}" name="${name}" value="${v}"${(Array.isArray(sel) ? sel.includes(v) : sel === v) ? ' checked' : ''}> ${esc(l)}</label>`).join('')}</div>`;
+  const lista = (id2, items) => `<datalist id="${id2}">${items.map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>`;
+  const txt = (k, v, extra) => `<input type="text" data-f="${k}" value="${esc(v == null ? '' : v)}" ${extra || ''}>`;
+  const sisOpts = (v) => `<option value="">Sistema</option>${Object.entries(TC_SIS).map(([k, l]) => `<option value="${k}"${v === k ? ' selected' : ''}>${l}</option>`).join('')}`;
+  const filaTrab = (t) => `<div class="tc-fila"><input type="text" maxlength="300" data-t="texto" placeholder="Qué hay que hacer" value="${esc((t && t.texto) || '')}"><select data-t="sistema">${sisOpts(t && t.sistema)}</select><button type="button" class="icon-btn" data-tc-quitar aria-label="Quitar">✕</button></div>`;
+  const filaRep = (r) => `<div class="tc-fila"><input type="text" maxlength="300" data-t="texto" placeholder="Repuesto" value="${esc((r && r.texto) || '')}"><input type="number" min="1" max="9999" value="${esc((r && r.cant) || 1)}" data-t="cant" class="tc-cant" aria-label="Cantidad"><button type="button" class="icon-btn" data-tc-quitar aria-label="Quitar">✕</button></div>`;
+  const resumen = c ? `<p class="rcu-nota bit-a-cab">🚌 ${esc(c.movil || '')} ${esc(c.placa || '')} · llegó ${esc(prvFH(c.llegada.en))}${c.conductor ? ' · ' + esc(c.conductor) : ''}${c.diag && acc !== 'DIAGNOSTICO' ? `<br>🔍 ${esc(c.diag.diagnostico)}` : c.relato ? `<br>💬 ${esc(c.relato)}` : ''}</p>` : '';
+  let html = '';
+  if (acc === 'LLEGADA') {
+    const buses = _tc.demo ? TC_BUSES.filter((x) => !tcLista().some((k) => k.movil === x[0] && !k.salida)) : (cat.buses || []);
+    _tc.fotos = 0;
+    html = `${campo('Bus * <small>(número interno)</small>', txt('movil', '', 'inputmode="numeric" list="tc-buses" autocomplete="off" maxlength="10"'))}
+      ${lista('tc-buses', buses.map((x) => x[0]))}<p class="rcu-nota" data-tc-placa></p>
+      ${campo('Conductor que lo trae *', txt('conductor', '', `maxlength="120" autocomplete="off"${_tc.demo ? ' list="tc-conds"' : ''}`))}${_tc.demo ? lista('tc-conds', TC_COND) : ''}
+      ${campo('Kilometraje *', txt('km', '', 'inputmode="numeric" maxlength="11"'))}
+      ${campo('¿Qué le pasa al bus? (lo que cuenta el conductor) *', '<textarea rows="3" maxlength="1000" data-f="relato"></textarea>')}
+      ${_tc.demo ? grupo('Fotos del daño', '<div class="prv-acc"><button type="button" class="btn btn-sm" data-tc-foto>📷 Tomar foto</button><span class="rcu-nota" data-tc-fotos>Sin fotos</span></div><small class="rcu-nota">En el ejemplo no se abre la cámara; en la app real se toman con el celular.</small>')
+        : '<p class="rcu-nota">Las fotos se toman con el celular desde el link de portería.</p>'}`;
+  } else if (acc === 'DIAGNOSTICO') {
+    const d = c.diag || {};
+    html = `${resumen}${grupo('¿Por qué se revisa? *', opc('rev', TC_REV, d.revision))}
+      ${grupo('Tipo de mantenimiento *', opc('tipo', TC_TIPO, d.tipo))}
+      ${grupo('Sistemas del vehículo * <small>(uno o varios)</small>', opc('sis', TC_SIS, d.sistemas || [], 'checkbox'))}
+      ${campo('Diagnóstico: qué tiene el bus *', `<textarea rows="3" maxlength="2000" data-f="diagnostico">${esc(d.diagnostico || '')}</textarea>`)}
+      <div class="prv-ed">${campo('Salida estimada', `<input type="date" data-f="estimada" value="${esc(d.estimada || '')}" min="${esc(tcLocal(c.llegada.en).slice(0, 10))}">`)}</div>`;
+  } else if (acc === 'OT') {
+    const o = c.ot || {}, mecs = _tc.demo ? TC_MEC : (cat.mecanicos || []);
+    html = `${resumen}${campo('Mecánico asignado *', txt('mecanico', o.mecanico, 'list="tc-mecs" maxlength="120" autocomplete="off"'))}${lista('tc-mecs', mecs)}
+      ${grupo('Trabajos a hacer * <small>(uno por renglón)</small>', `<div data-tc-lista="trab">${(o.trabajos && o.trabajos.length ? o.trabajos : [null]).map(filaTrab).join('')}</div><div><button type="button" class="btn btn-sm" data-tc-mas="trab">➕ Agregar otro trabajo</button></div>`)}
+      ${grupo('Repuestos que se necesitan <small>(si no necesita, déjelo vacío)</small>', `<div data-tc-lista="rep">${(o.repuestos || []).map(filaRep).join('')}</div><div><button type="button" class="btn btn-sm" data-tc-mas="rep">➕ Agregar un repuesto</button></div>`)}
+      ${campo('Observación', `<textarea rows="2" maxlength="1000" data-f="obs">${esc(o.obs || '')}</textarea>`)}
+      <p class="rcu-nota">Al guardar, la orden le aparece al mecánico y, si lleva repuestos, a compras.</p>`;
+  } else if (acc === 'PEDIDO') {
+    const p = c.ot.pedido || {}, provs = _tc.demo ? TC_PROV : (cat.proveedores || []);
+    html = `${resumen}<div class="bit-texto"><span>Repuestos que pidió el jefe de mantenimiento (${esc(c.ot.numero)})</span><ul class="tc-lista">${c.ot.repuestos.map((r) => `<li>${esc(r.texto)} <small>× ${pstNum(r.cant)}</small></li>`).join('')}</ul></div>
+      <div class="prv-ed">${campo('Proveedor *', txt('proveedor', p.proveedor, 'list="tc-provs" maxlength="150" autocomplete="off"'))}
+        ${campo('NIT', txt('nit', p.nit, 'maxlength="20"'))}
+        ${campo('Orden TM *', txt('orden_tm', p.orden_tm, 'maxlength="40"'))}
+        ${campo('Precio total *', txt('precio', p.precio, 'inputmode="numeric" maxlength="14" placeholder="0 si no tuvo costo"'))}</div>
+      ${lista('tc-provs', provs.map((x) => x.p))}`;
+  } else if (acc === 'ENTREGA') {
+    const en = c.ot.entrega || {};
+    html = `${resumen}<p class="rcu-nota">Pedido a ${esc(c.ot.pedido.proveedor)} · orden TM ${esc(c.ot.pedido.orden_tm)} · ${esc(bitPesos(c.ot.pedido.precio))}</p>
+      <div class="prv-ed">${campo('Fecha y hora de la entrega *', `<input type="datetime-local" data-f="en" value="${tcLocal(en.en)}">`)}
+        ${campo('Los recibe *', txt('recibe', en.recibe, 'list="tc-recibe" maxlength="120" autocomplete="off"'))}</div>
+      ${lista('tc-recibe', [c.ot.mecanico, 'Jefe de mantenimiento'])}`;
+  } else if (acc === 'TRABAJOS') {
+    html = `${resumen}<p class="rcu-nota">${esc(c.ot.numero)} · ${esc(c.ot.mecanico)}. Marque lo que ya terminó.</p>
+      ${!c.ot.entrega && (c.ot.repuestos || []).length ? '<div class="pf-aviso ambar">Los repuestos todavía no han llegado: marque solo lo que pudo hacer sin ellos.</div>' : ''}
+      <div class="tc-checks">${c.ot.trabajos.map((t) => `<label class="tc-check${t.hecho ? ' hecho' : ''}"><input type="checkbox" data-trab="${esc(t.id)}"${t.hecho ? ' checked disabled' : ''}>
+        <span>${esc(t.texto)}${t.sistema ? ` <small>(${esc(tcSist(t.sistema))})</small>` : ''}${t.hecho ? `<small> · hecho por ${esc(t.hecho.por)}, ${esc(prvFH(t.hecho.en))}</small>` : ''}</span></label>`).join('')}</div>`;
+  } else if (acc === 'LISTO') {
+    html = `${resumen}<p>Todos los trabajos de la ${esc(c.ot.numero)} están hechos${(c.ot.repuestos || []).length ? ' y los repuestos se entregaron' : ''}. Al guardar, a portería le aparece para registrar la salida.</p>
+      ${campo('Trabajo realizado *', `<textarea rows="3" maxlength="2000" data-f="obs">${esc(c.ot.trabajos.map((t) => t.texto).join('. '))}</textarea>`)}`;
+  } else if (acc === 'SALIDA') {
+    html = `${resumen}<p class="rcu-nota">El jefe de mantenimiento lo dejó listo ${esc(prvFH(c.listo.en))}. La hora de salida queda sola.</p>
+      <div class="prv-ed">${campo('Conductor que se lo lleva *', txt('conductor', c.conductor, 'maxlength="120" autocomplete="off"'))}
+        ${campo('Kilometraje', txt('km', '', 'inputmode="numeric" maxlength="11"'))}</div>
+      ${campo('Observación', '<textarea rows="2" maxlength="500" data-f="obs"></textarea>')}`;
+  }
+  b.innerHTML = `<div class="bit-form"><p class="tc-quien">Lo hace: <b>${QUIEN[acc]}</b>${_tc.demo ? ' · <span class="rcu-nota">ejemplo, no se guarda</span>' : ''}</p>${html}</div>`;
+  const q = (s) => b.querySelector(s);
+  b.onclick = (e) => {
+    const x = e.target.closest('[data-tc-mas], [data-tc-quitar], [data-tc-foto]');
+    if (!x) return;
+    if (x.matches('[data-tc-foto]')) { _tc.fotos++; q('[data-tc-fotos]').textContent = '📷'.repeat(Math.min(_tc.fotos, 8)) + ` ${_tc.fotos} foto${_tc.fotos === 1 ? '' : 's'}`; return; }
+    if (x.matches('[data-tc-quitar]')) { x.closest('.tc-fila').remove(); return; }
+    const l = q(`[data-tc-lista="${x.dataset.tcMas}"]`);
+    l.insertAdjacentHTML('beforeend', x.dataset.tcMas === 'trab' ? filaTrab() : filaRep());
+    l.lastElementChild.querySelector('input').focus();
+  };
+  const alCambiar = (e) => {
+    const k = e.target.dataset.f;
+    if (k === 'proveedor') {
+      const provs = _tc.demo ? TC_PROV : (cat.proveedores || []);
+      const p = provs.find((z) => z.p === e.target.value.trim().toUpperCase()), nit = q('[data-f="nit"]');
+      if (p && p.nit && nit && !nit.value.trim()) nit.value = p.nit;
+    }
+    if (k === 'movil') {
+      const buses = _tc.demo ? TC_BUSES : (cat.buses || []), v = e.target.value.replace(/\s+/g, ''), bus = buses.find((z) => String(z[0]) === v), pl = q('[data-tc-placa]');
+      if (pl) pl.textContent = !v ? '' : bus ? `Placa ${bus[1] || '—'}` : 'Ese número no está en el parque automotor.';
+    }
+  };
+  b.onchange = alCambiar; b.oninput = (e) => { if (e.target.dataset.f === 'movil') alCambiar(e); };
+  ok.onclick = async () => {
+    const falla = (t) => { er.textContent = t; er.hidden = false; };
+    er.hidden = true;
+    const r = tcLeer(acc, c, b);
+    if (r.err) return falla(r.err);
+    let caso;
+    if (_tc.demo) caso = tcDemo(acc, c, r.datos);
+    else {
+      const prev = ok.textContent;
+      ok.disabled = true; ok.textContent = 'Guardando…';
+      try {
+        const { data, error } = await sb.rpc('taller_caso_anotar', { p_id: c ? c.id : null, p_paso: acc, p_datos: r.datos });
+        if (error) throw error;
+        if (!data || data.ok === false) { falla((data && data.error) || 'No se pudo guardar.'); return; }
+        caso = data.caso;
+        const L = (_tc.D && _tc.D.casos) || [], i = L.findIndex((k) => String(k.id) === String(caso.id));
+        if (i >= 0) L[i] = caso; else L.unshift(caso);
+      } catch (e) { falla(tcFalta(e)); return; }
+      finally { ok.disabled = false; ok.textContent = prev; }
+    }
+    m.hidden = true;
+    toast((_tc.demo ? '🧪 ' : '✅ ') + tcAviso(acc, caso, corrige), 'ok');
+    tcPintar();
+    const f = $('tc-ficha');
+    if (f && !f.hidden) { if (c) tcFicha(caso.id); else f.hidden = true; }
+    if (!_tc.demo) tcCargar();
+  };
+  m.hidden = false;
+}
 // ===================================================================================
 // 🛰️ CONDUCTOR QUE INGRESA → CONTROL LO INGRESA EN SONAR (sing-, sql/264, 21/12/2026)
 // Pedido: «cuando una persona ingrese, a Control se le genere una alerta con confirmación de que leyó e

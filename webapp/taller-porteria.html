@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#ED1C24" />
+  <link rel="manifest" href="taller-porteria.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Portería taller APL" />
+  <title>Portería del taller · Autobuses El Poblado</title>
+  <link rel="icon" href="icons/icon-192.png" />
+  <!--
+    LINK DE PORTERÍA DEL TALLER (sql/272, 22/12/2026). Pedido: «la portería es la que hace el primer registro inicial
+    de toda la información del vehículo, del conductor, a qué hora, qué fecha y qué horas entró… por un link».
+    Portería NO tiene cuenta del ERP: entra con el usuario y la clave que le da administración, y la base le entrega un
+    código de sesión (30 días, se renueva con el uso) que viaja en cada llamada. Todo pasa por las funciones tport_* de
+    la base, que validan ese código por dentro; no lee ninguna tabla.
+    Llegada: el bus (número o placa), quién lo trae (cédula → nombre; si no está, a mano), kilometraje, qué le pasa y
+    fotos con la cámara. LA FECHA Y LA HORA LAS PONE EL SERVIDOR; si el bus entró hace un rato se escoge «hace N min»
+    (máximo 2 horas) y la hora real del registro queda aparte.
+    Salida: solo de un bus que el jefe de mantenimiento dejó «listo para salir».
+    Lo registrado queda como un caso en 🔧 Casos del taller del ERP, donde sigue el diagnóstico y la orden de trabajo.
+  -->
+  <style>
+    :root { --rojo: #ED1C24; --txt: #1c1c1c; --muted: #6b6b6b; --borde: #e6dada; --fondo: #f6f5f5;
+            --ok: #16a34a; --okbg: #e9f8ee; --mal: #dc2626; --azul: #1d4ed8; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background: var(--fondo);
+           color: var(--txt); font-size: 16px; overflow-x: hidden; }
+    header { background: linear-gradient(135deg, #ED1C24 0%, #D5141B 55%, #B70E14 100%); color: #fff;
+             padding: 18px 16px 50px; text-align: center; }
+    header img { width: 54px; height: 54px; border-radius: 14px; background: #fff; padding: 6px; }
+    header h1 { font-size: 19px; margin: 8px 0 3px; }
+    header p { margin: 0; opacity: .92; font-size: 14px; }
+    main { max-width: 640px; margin: -36px auto 40px; padding: 0 14px; }
+    .card { background: #fff; border-radius: 16px; box-shadow: 0 10px 30px rgba(237,28,36,.10); padding: 18px; margin-bottom: 14px; }
+    h2 { font-size: 18px; margin: 0 0 4px; }
+    h3 { font-size: 15px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+    h3 .n { background: #fde8e9; color: #b70e14; border-radius: 99px; padding: 1px 9px; font-size: 13px; }
+    .sub { color: var(--muted); font-size: 14px; margin: 0 0 14px; line-height: 1.4; }
+    label.l, .l { display: block; font-weight: 700; font-size: 14.5px; margin: 16px 0 6px; }
+    .l .paso { display: inline-flex; width: 22px; height: 22px; border-radius: 99px; background: var(--rojo); color: #fff; font-size: 12.5px;
+               align-items: center; justify-content: center; margin-right: 6px; vertical-align: 1px; }
+    input[type=text], input[type=password], input[type=tel], select, textarea {
+      width: 100%; padding: 13px; border: 1px solid var(--borde); border-radius: 12px; font-size: 17px;
+      font-family: inherit; background: #fff; color: var(--txt); }
+    textarea { resize: vertical; min-height: 84px; }
+    input:focus, select:focus, textarea:focus { outline: 2px solid var(--rojo); outline-offset: 1px; }
+    .btn { width: 100%; padding: 15px; border: 0; border-radius: 14px; font-size: 17px; font-weight: 800; cursor: pointer;
+           background: var(--rojo); color: #fff; margin-top: 14px; }
+    .btn:disabled { opacity: .5; }
+    .btn-sec { background: #fff; color: var(--txt); border: 1px solid var(--borde); font-weight: 600; }
+    .btn-azul { background: var(--azul); }
+    .btn-mini { width: auto; padding: 10px 14px; font-size: 14px; margin: 0; border-radius: 10px; }
+    .btn-link { background: none; border: 0; color: var(--azul); font-size: 14.5px; font-weight: 600; padding: 8px 0 0; cursor: pointer; text-decoration: underline; }
+    .grandes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .grandes .btn { margin: 0; padding: 20px 10px; font-size: 18px; line-height: 1.25; }
+    .grandes .btn small { display: block; font-size: 13px; font-weight: 600; opacity: .9; margin-top: 3px; }
+    .reloj { text-align: center; font-size: 15px; color: #334155; margin: 0 0 14px; font-weight: 600; }
+    .reloj b { display: block; font-size: 28px; color: var(--txt); letter-spacing: .3px; }
+    .err { color: var(--mal); font-size: 14.5px; margin-top: 10px; min-height: 18px; font-weight: 600; line-height: 1.35; }
+    .err:empty { min-height: 0; margin: 0; }
+    .hint { color: var(--muted); font-size: 13px; margin-top: 6px; line-height: 1.4; font-weight: 400; }
+    .num-fila { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+    .num-fila .btn { margin: 0; width: auto; padding: 0 18px; }
+    .bus { display: flex; gap: 14px; align-items: center; background: #f3f6fb; border: 1px solid #dde6f3; border-radius: 14px; padding: 12px 14px; margin-top: 10px; }
+    .bus .ic { font-size: 34px; }
+    .bus b { font-size: 26px; display: block; line-height: 1.1; }
+    .bus span { color: #334155; font-size: 14px; }
+    .ok-nom { display: flex; gap: 8px; align-items: center; background: var(--okbg); color: #14532d; border-radius: 12px; padding: 11px 13px; margin-top: 8px; font-weight: 700; }
+    .aviso { border-radius: 12px; padding: 11px 13px; font-size: 14px; line-height: 1.42; margin-top: 12px; }
+    .aviso.am { background: #fffbeb; border: 1px solid #fcd34d; color: #78350f; }
+    .aviso.az { background: #eff6ff; border: 1px solid #c8ddfd; color: #1e3a8a; }
+    .aviso .btn { margin-top: 10px; }
+    .parecidos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .parecidos button { border: 2px solid var(--borde); background: #fff; border-radius: 99px; padding: 8px 13px; font-size: 15px; font-weight: 700; cursor: pointer; }
+    /* fotos */
+    .fotos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 4px; }
+    .fotos:empty { display: none; }
+    .foto { position: relative; border-radius: 12px; overflow: hidden; aspect-ratio: 1; background: #eee; border: 1px solid var(--borde); }
+    .foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .foto .est { position: absolute; left: 6px; bottom: 6px; background: rgba(0,0,0,.65); color: #fff; font-size: 12px; font-weight: 700; border-radius: 99px; padding: 2px 8px; }
+    .foto .est.mal { background: var(--mal); }
+    .foto .x { position: absolute; right: 5px; top: 5px; width: 30px; height: 30px; border-radius: 99px; border: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 15px; cursor: pointer; }
+    .foto button.re { position: absolute; inset: 0; background: rgba(220,38,38,.35); border: 0; color: #fff; font-weight: 800; font-size: 14px; cursor: pointer; }
+    /* listas */
+    .lista { border: 1px solid var(--borde); border-radius: 12px; overflow: hidden; }
+    .item { display: flex; gap: 10px; align-items: center; padding: 12px 13px; border-top: 1px solid #f1eaea; }
+    .item:first-child { border-top: 0; }
+    .item .t { flex: 1; min-width: 0; }
+    .item b { font-size: 16px; }
+    .item small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; line-height: 1.35; }
+    .item.elegible { cursor: pointer; }
+    .item.no { opacity: .62; }
+    .vacio { color: var(--muted); font-size: 14px; padding: 6px 2px; }
+    .estado { font-size: 12px; font-weight: 800; border-radius: 99px; padding: 2px 9px; white-space: nowrap; display: inline-block; margin-top: 3px; }
+    .e-ADENTRO { background: #eff6ff; color: var(--azul); }
+    .e-LISTO { background: var(--okbg); color: #15803d; }
+    .e-SALIO { background: #f1f1f1; color: #52514e; }
+    .mov-ic { font-size: 22px; }
+    .listo { text-align: center; padding: 26px 18px; }
+    .listo .ic { font-size: 54px; }
+    .listo h2 { font-size: 21px; margin: 8px 0 6px; }
+    .resumen { text-align: left; background: #f7f7f7; border-radius: 12px; padding: 12px 14px; margin: 12px 0 0; font-size: 15px; line-height: 1.6; }
+    .resumen b { font-weight: 700; }
+    .menu-pie { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 4px; }
+    .menu-pie button { background: none; border: 0; color: #52514e; font-size: 14px; font-weight: 600; padding: 8px 10px; cursor: pointer; text-decoration: underline; }
+    @keyframes entra { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+    .anim { animation: entra .25s ease both; }
+    @media (prefers-reduced-motion: reduce) { .anim { animation: none; } }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="icons/logo.png" alt="Autobuses El Poblado" />
+    <h1>Portería del taller</h1>
+    <p id="hd-sub">Autobuses El Poblado</p>
+  </header>
+
+  <main>
+    <!-- Entrar -->
+    <section id="p-login" class="card" hidden>
+      <h2>Ingresar</h2>
+      <p class="sub">Con el usuario y la clave que le entregó administración de APL.</p>
+      <label class="l" for="l-usr">Usuario</label>
+      <input type="text" id="l-usr" autocomplete="username" autocapitalize="none" spellcheck="false" />
+      <label class="l" for="l-clave">Clave</label>
+      <input type="password" id="l-clave" autocomplete="current-password" />
+      <div class="err" id="l-err" role="alert"></div>
+      <button class="btn" id="l-btn">Entrar</button>
+      <p class="hint">¿Olvidó la clave? Pídale a administración una nueva.</p>
+    </section>
+
+    <!-- Cambiar la clave -->
+    <section id="p-clave" class="card" hidden>
+      <h2>Cambie la clave</h2>
+      <p class="sub" id="c-sub">La clave que le dieron es temporal. Escriba una nueva que solo usted conozca.</p>
+      <label class="l" for="c-actual" id="c-actual-l">Clave actual</label>
+      <input type="password" id="c-actual" autocomplete="current-password" />
+      <label class="l" for="c-nueva">Clave nueva <span class="hint">(mínimo 8, con letras y números)</span></label>
+      <input type="password" id="c-nueva" autocomplete="new-password" />
+      <label class="l" for="c-otra">Repita la clave nueva</label>
+      <input type="password" id="c-otra" autocomplete="new-password" />
+      <div class="err" id="c-err" role="alert"></div>
+      <button class="btn" id="c-btn">Guardar la clave</button>
+      <button class="btn btn-sec" id="c-volver" hidden>Volver</button>
+    </section>
+
+    <!-- Inicio -->
+    <section id="p-inicio" hidden>
+      <div class="card">
+        <p class="reloj" aria-live="off"><b id="i-hora">—</b><span id="i-fecha"></span></p>
+        <div class="grandes">
+          <button class="btn" id="i-llegada">🚌 Llegó un bus<small>Registrar la llegada</small></button>
+          <button class="btn btn-azul" id="i-salida">🏁 Sale un bus<small>Registrar la salida</small></button>
+        </div>
+        <div class="err" id="i-err" role="alert"></div>
+      </div>
+      <div class="card">
+        <h3>🔧 En el taller <span class="n" id="i-n-adentro">0</span></h3>
+        <div id="i-adentro"></div>
+      </div>
+      <div class="card">
+        <h3>📋 Hoy <span class="n" id="i-n-hoy">0</span></h3>
+        <div id="i-hoy"></div>
+      </div>
+      <div class="menu-pie">
+        <button id="i-actualizar">🔄 Actualizar</button>
+        <button id="i-clave">🔑 Cambiar la clave</button>
+        <button id="i-salir">↩ Salir</button>
+      </div>
+    </section>
+
+    <!-- Llegada -->
+    <section id="p-llegada" class="card" hidden>
+      <h2>🚌 Registrar la llegada</h2>
+      <p class="sub">La fecha y la hora las pone el sistema al registrar.</p>
+
+      <label class="l" for="g-bus"><span class="paso">1</span>Bus <span class="hint">(número interno o placa)</span></label>
+      <div class="num-fila">
+        <input type="text" id="g-bus" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="10" placeholder="Número o placa" />
+        <button class="btn" id="g-buscar">Buscar</button>
+      </div>
+      <div id="g-bus-res"></div>
+      <div class="err" id="g-bus-err" role="alert"></div>
+
+      <div id="g-resto" hidden>
+        <label class="l" for="g-ced"><span class="paso">2</span>Conductor que lo trae</label>
+        <div class="num-fila">
+          <input type="tel" id="g-ced" inputmode="numeric" autocomplete="off" maxlength="15" placeholder="Cédula" />
+          <button class="btn" id="g-ced-btn">Buscar</button>
+        </div>
+        <div id="g-cond-res"></div>
+        <div id="g-nom-w" hidden>
+          <label class="l" for="g-nom" style="margin-top:10px">Nombre del conductor</label>
+          <input type="text" id="g-nom" autocomplete="off" maxlength="120" />
+        </div>
+        <button class="btn-link" id="g-sin-ced">No tiene la cédula: escribir el nombre</button>
+
+        <label class="l" for="g-km"><span class="paso">3</span>Kilometraje <span class="hint">(lo que marca el tablero)</span></label>
+        <input type="text" id="g-km" inputmode="numeric" autocomplete="off" maxlength="11" placeholder="Ej.: 412.580" />
+        <p class="hint" id="g-km-hint" hidden></p>
+
+        <label class="l" for="g-rel"><span class="paso">4</span>¿Qué le pasa al bus? <span class="hint">(lo que cuenta el conductor)</span></label>
+        <textarea id="g-rel" maxlength="1000" rows="3" placeholder="Ej.: los frenos chillan, bota aceite, le toca el preventivo…"></textarea>
+
+        <span class="l"><span class="paso">5</span>Fotos del bus <span class="hint">(recomendado: el frente, los dos lados y el daño)</span></span>
+        <div class="fotos" id="g-fotos"></div>
+        <button class="btn btn-sec" id="g-foto" style="margin-top:8px">📸 Tomar una foto</button>
+        <input type="file" id="g-file" accept="image/*" capture="environment" hidden />
+
+        <label class="l" for="g-hace"><span class="paso">6</span>¿A qué hora entró?</label>
+        <select id="g-hace"></select>
+        <p class="hint">Si el bus entró hace un rato, escoja cuánto (máximo 2 horas). La hora en que usted lo registra también queda guardada.</p>
+
+        <div class="err" id="g-err" role="alert"></div>
+        <div class="aviso am" id="g-km-conf" hidden></div>
+        <button class="btn" id="g-btn">✅ Registrar la llegada</button>
+      </div>
+      <button class="btn btn-sec" id="g-volver">Cancelar</button>
+    </section>
+
+    <!-- Salida -->
+    <section id="p-salida" class="card" hidden>
+      <h2>🏁 Registrar la salida</h2>
+      <div id="s-elegir">
+        <p class="sub">Escoja el bus que sale. Solo pueden salir los que el jefe de mantenimiento dejó <b>listos para salir</b>.</p>
+        <div id="s-lista"></div>
+      </div>
+      <div id="s-form" hidden>
+        <div class="bus" id="s-bus"></div>
+        <label class="l" for="s-ced">Conductor que se lo lleva</label>
+        <div class="num-fila">
+          <input type="tel" id="s-ced" inputmode="numeric" autocomplete="off" maxlength="15" placeholder="Cédula" />
+          <button class="btn" id="s-ced-btn">Buscar</button>
+        </div>
+        <div id="s-cond-res"></div>
+        <div id="s-nom-w" hidden>
+          <label class="l" for="s-nom" style="margin-top:10px">Nombre del conductor</label>
+          <input type="text" id="s-nom" autocomplete="off" maxlength="120" />
+        </div>
+        <button class="btn-link" id="s-sin-ced">No tiene la cédula: escribir el nombre</button>
+
+        <label class="l" for="s-km">Kilometraje <span class="hint">(lo que marca el tablero)</span></label>
+        <input type="text" id="s-km" inputmode="numeric" autocomplete="off" maxlength="11" />
+        <p class="hint" id="s-km-hint" hidden></p>
+
+        <label class="l" for="s-obs">Observación <span class="hint">(opcional)</span></label>
+        <textarea id="s-obs" maxlength="500" rows="2"></textarea>
+
+        <span class="l">Fotos <span class="hint">(opcional)</span></span>
+        <div class="fotos" id="s-fotos"></div>
+        <button class="btn btn-sec" id="s-foto" style="margin-top:8px">📸 Tomar una foto</button>
+        <input type="file" id="s-file" accept="image/*" capture="environment" hidden />
+
+        <p class="hint">La fecha y la hora de salida las pone el sistema al registrar.</p>
+        <div class="err" id="s-err" role="alert"></div>
+        <button class="btn btn-azul" id="s-btn">🏁 Registrar la salida</button>
+      </div>
+      <div class="err" id="s-lista-err" role="alert"></div>
+      <button class="btn btn-sec" id="s-volver">Cancelar</button>
+    </section>
+
+    <!-- Listo -->
+    <section id="p-listo" class="card listo" hidden>
+      <div class="ic" id="k-ic">✅</div>
+      <h2 id="k-tit">Listo</h2>
+      <div class="resumen" id="k-txt"></div>
+      <button class="btn" id="k-otra" hidden>🚌 Registrar otra llegada</button>
+      <button class="btn btn-sec" id="k-btn">Volver al inicio</button>
+    </section>
+  </main>
+
+  <script type="module">
+    import { SUPABASE_URL, SUPABASE_ANON_KEY } from './js/config.js';
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const err = (id, m) => { $(id).textContent = m || ''; };
+    const H = { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + SUPABASE_ANON_KEY };
+    const SIN_RED = 'No se pudo conectar. Revise la señal e intente otra vez.';
+    const MAX_FOTOS = 6;
+
+    let TOK = null, INI = null, OFS = 0, BUS = null, CASO = null, KM_OK = false;
+    const COND = { g: null, s: null };          // { ced, nombre } de quien trae / se lleva el bus
+    const FOTOS = { g: [], s: [] };             // [{ k, url, blob, id, estado: 'sube' | 'ok' | 'mal' }]
+
+    // ---------- La base ----------
+    async function rpc(fn, args) {
+      let r;
+      try {
+        r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify(args || {}) });
+      } catch (e) { throw new Error(SIN_RED); }
+      if (!r.ok) throw new Error(SIN_RED);
+      const d = await r.json();
+      if (d && d.sesion === false) { sinSesion(d.error); throw new Error('SESION'); }
+      return d || {};
+    }
+    // Sube la foto al depósito con el código de un solo uso que entregó la base.
+    async function subir(path, blob) {
+      let r;
+      try {
+        r = await fetch(`${SUPABASE_URL}/storage/v1/object/taller-casos/${path}`, {
+          method: 'POST', headers: { ...H, 'Content-Type': 'image/jpeg', 'x-upsert': 'false' }, body: blob });
+      } catch (e) { throw new Error(SIN_RED); }
+      if (r.ok) return;
+      const t = await r.text().catch(() => '');
+      if (r.status === 409 || /already exists|Duplicate/i.test(t)) return;   // ya había subido (reintento)
+      throw new Error('No se pudo subir la foto.');
+    }
+    const fallo = (id, e) => { if (e && e.message === 'SESION') return; err(id, (e && e.message) || SIN_RED); };
+
+    // ---------- Pantallas y fechas ----------
+    const PANT = ['p-login', 'p-clave', 'p-inicio', 'p-llegada', 'p-salida', 'p-listo'];
+    let PANTALLA = '';
+    function ver(id) {
+      PANT.forEach((p) => { $(p).hidden = p !== id; });
+      $(id).classList.remove('anim'); void $(id).offsetWidth; $(id).classList.add('anim');
+      PANTALLA = id;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    const TZ = 'America/Bogota';
+    const ahora = () => new Date(Date.now() + OFS);   // la hora del servidor, no la del celular
+    const hora = (d) => (d ? new Date(d).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: TZ }) : '');
+    const dia = (d) => (d ? new Date(d).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', timeZone: TZ }) : '');
+    const fechaLarga = (d) => new Date(d).toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: TZ });
+    const diaHora = (d) => {
+      const hoy = ahora().toLocaleDateString('es-CO', { timeZone: TZ }), x = new Date(d).toLocaleDateString('es-CO', { timeZone: TZ });
+      return (x === hoy ? 'hoy' : dia(d)) + ', ' + hora(d);
+    };
+    const dur = (ms) => {
+      const m = Math.max(0, Math.round(ms / 60000));
+      if (m < 60) return m + ' min';
+      const h = Math.floor(m / 60), r = m % 60;
+      if (h < 48) return h + ' h' + (r ? ' ' + r + ' min' : '');
+      return Math.floor(h / 24) + ' días ' + (h % 24) + ' h';
+    };
+    const miles = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    // Portería solo ve si el bus sigue en el taller o ya está listo para salir (sql/273): nada del diagnóstico ni de la orden.
+    const estado = (c) => (c.listo ? '<span class="estado e-LISTO">✅ Listo para salir</span>' : '<span class="estado e-ADENTRO">🔧 En el taller</span>');
+
+    // ---------- Entrar ----------
+    function sinSesion(msg) {
+      TOK = null;
+      try { localStorage.removeItem('tport_tok'); } catch (e) { /* modo privado */ }
+      $('hd-sub').textContent = 'Autobuses El Poblado';
+      ver('p-login');
+      err('l-err', msg || 'Su sesión terminó. Vuelva a ingresar.');
+    }
+    $('l-btn').addEventListener('click', async () => {
+      const u = $('l-usr').value.trim(), c = $('l-clave').value;
+      if (!u || !c) return err('l-err', 'Escriba el usuario y la clave.');
+      err('l-err', '');
+      const b = $('l-btn'); b.disabled = true; b.textContent = 'Entrando…';
+      try {
+        const d = await rpc('tport_login', { p_usuario: u, p_clave: c });
+        if (!d.ok) return err('l-err', d.error || 'No se pudo entrar.');
+        TOK = d.token;
+        try { localStorage.setItem('tport_tok', TOK); localStorage.setItem('tport_usr', u); } catch (e) { /* modo privado */ }
+        $('l-clave').value = '';
+        if (d.debe_cambiar) return pedirClave(c);
+        await inicio();
+      } catch (e) { fallo('l-err', e); }
+      finally { b.disabled = false; b.textContent = 'Entrar'; }
+    });
+    $('l-clave').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('l-btn').click(); });
+
+    function pedirClave(actual) {
+      $('c-actual').value = actual || '';
+      $('c-actual-l').hidden = !!actual; $('c-actual').hidden = !!actual;
+      $('c-nueva').value = ''; $('c-otra').value = ''; err('c-err', '');
+      $('c-sub').textContent = actual ? 'La clave que le dieron es temporal. Escriba una nueva que solo usted conozca.' : 'Escriba la clave actual y la nueva.';
+      $('c-volver').hidden = !!actual;
+      ver('p-clave');
+    }
+    $('c-btn').addEventListener('click', async () => {
+      const a = $('c-actual').value, n = $('c-nueva').value, o = $('c-otra').value;
+      if (!a) return err('c-err', 'Escriba la clave actual.');
+      if (n.length < 8 || !/[A-Za-z]/.test(n) || !/[0-9]/.test(n)) return err('c-err', 'La clave nueva debe tener al menos 8 caracteres, con letras y números.');
+      if (n !== o) return err('c-err', 'Las dos claves nuevas no son iguales.');
+      const b = $('c-btn'); b.disabled = true;
+      try {
+        const d = await rpc('tport_cambiar_clave', { p_token: TOK, p_actual: a, p_nueva: n });
+        if (!d.ok) return err('c-err', d.error);
+        $('c-actual').value = ''; $('c-nueva').value = ''; $('c-otra').value = '';
+        await inicio();
+      } catch (e) { fallo('c-err', e); }
+      finally { b.disabled = false; }
+    });
+    $('c-volver').addEventListener('click', () => ver('p-inicio'));
+
+    // ---------- Inicio ----------
+    async function inicio(silencioso) {
+      const d = await rpc('tport_inicio', { p_token: TOK });
+      if (!d.ok) { if (!silencioso) sinSesion(d.error); return; }
+      if (d.debe_cambiar) return pedirClave('');
+      INI = d;
+      if (d.ahora) OFS = Date.parse(d.ahora) - Date.now();
+      $('hd-sub').textContent = '👤 ' + (d.nombre || '');
+      pintarInicio();
+      if (!silencioso) { ver('p-inicio'); err('i-err', ''); }
+    }
+    function irInicio() {
+      return inicio().catch((e) => {
+        if (e && e.message === 'SESION') return;
+        if (INI) { pintarInicio(); ver('p-inicio'); err('i-err', SIN_RED); } else { ver('p-login'); err('l-err', SIN_RED); }
+      });
+    }
+    function pintarReloj() {
+      const n = ahora();
+      $('i-hora').textContent = hora(n);
+      $('i-fecha').textContent = fechaLarga(n);
+      if (PANTALLA === 'p-llegada') pintarHace();
+    }
+    function pintarInicio() {
+      const ad = INI.adentro || [], hoy = INI.hoy_mov || [], n = ahora().getTime();
+      $('i-n-adentro').textContent = ad.length;
+      $('i-n-hoy').textContent = hoy.length;
+      $('i-adentro').innerHTML = ad.length ? `<div class="lista">${ad.map((c) => `<div class="item"><div class="t">
+          <b>Bus ${esc(c.movil || '¿?')}</b> <span class="hint">${esc(c.placa || '')}</span><br>${estado(c)}
+          <small>Entró ${esc(diaHora(c.llegada_en))} · lleva ${esc(dur(n - Date.parse(c.llegada_en)))}</small></div>
+          ${c.listo ? `<button class="btn btn-mini btn-azul" data-salida="${esc(c.id)}">Salida</button>` : ''}</div>`).join('')}</div>`
+        : '<p class="vacio">No hay buses en el taller.</p>';
+      $('i-hoy').innerHTML = hoy.length ? `<div class="lista">${hoy.map((m) => `<div class="item"><span class="mov-ic">${m.que === 'SALIDA' ? '⬅️' : '🚌'}</span><div class="t">
+          <b>Bus ${esc(m.movil || '¿?')}</b> <span class="hint">${m.que === 'SALIDA' ? 'salió' : 'llegó'} a las ${esc(hora(m.en))}</span>
+          <small>${m.mio ? 'Lo registró usted' : esc(m.por || '')}</small></div></div>`).join('')}</div>`
+        : '<p class="vacio">Todavía no hay llegadas ni salidas hoy.</p>';
+      pintarReloj();
+    }
+    setInterval(() => { if (TOK && !document.hidden) pintarReloj(); }, 15000);
+    setInterval(() => { if (PANTALLA === 'p-inicio' && TOK && !document.hidden) inicio(true).catch(() => {}); }, 60000);
+    $('i-actualizar').addEventListener('click', () => { err('i-err', ''); irInicio(); });
+    $('i-adentro').addEventListener('click', (e) => { const b = e.target.closest('[data-salida]'); if (b) abrirSalida(b.dataset.salida); });
+    $('i-clave').addEventListener('click', () => pedirClave(''));
+    $('i-salir').addEventListener('click', async () => {
+      try { await rpc('tport_salir', { p_token: TOK }); } catch (e) { /* igual se sale */ }
+      sinSesion('Salió de la cuenta.');
+    });
+
+    // ---------- Conductor por la cédula (sirve para la llegada 'g' y la salida 's') ----------
+    function condReset(p) {
+      COND[p] = null;
+      $(p + '-ced').value = ''; $(p + '-nom').value = '';
+      $(p + '-cond-res').innerHTML = ''; $(p + '-nom-w').hidden = true; $(p + '-sin-ced').hidden = false;
+    }
+    async function buscarCed(p) {
+      const ced = $(p + '-ced').value.replace(/\D/g, ''), res = $(p + '-cond-res'), b = $(p + '-ced-btn');
+      COND[p] = null; res.innerHTML = '';
+      if (ced.length < 5) { res.innerHTML = '<p class="err">Escriba la cédula completa (solo números).</p>'; return; }
+      b.disabled = true;
+      try {
+        const d = await rpc('tport_conductor', { p_token: TOK, p_cedula: ced });
+        if (d.ok) {
+          COND[p] = { ced, nombre: d.nombre };
+          res.innerHTML = `<div class="ok-nom">✅ ${esc(d.nombre)}</div>`;
+          $(p + '-nom-w').hidden = true; $(p + '-sin-ced').hidden = true;
+        } else {
+          COND[p] = d.no_esta ? { ced, nombre: null } : null;
+          res.innerHTML = `<p class="err">${esc(d.error)}</p>`;
+          if (d.no_esta) { $(p + '-nom-w').hidden = false; $(p + '-sin-ced').hidden = true; $(p + '-nom').focus(); }
+        }
+      } catch (e) { if (e.message !== 'SESION') res.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+      finally { b.disabled = false; }
+    }
+    ['g', 's'].forEach((p) => {
+      $(p + '-ced-btn').addEventListener('click', () => buscarCed(p));
+      $(p + '-ced').addEventListener('keydown', (e) => { if (e.key === 'Enter') buscarCed(p); });
+      $(p + '-ced').addEventListener('input', () => { if (COND[p]) { COND[p] = null; $(p + '-cond-res').innerHTML = ''; $(p + '-sin-ced').hidden = false; } });
+      $(p + '-sin-ced').addEventListener('click', () => {
+        COND[p] = null; $(p + '-ced').value = ''; $(p + '-cond-res').innerHTML = '';
+        $(p + '-nom-w').hidden = false; $(p + '-sin-ced').hidden = true; $(p + '-nom').focus();
+      });
+    });
+    // Lo que se manda: la cédula (si la dio) y el nombre (el de la base manda; si no está, el escrito)
+    function condDatos(p) {
+      const c = COND[p], nom = $(p + '-nom').value.trim().replace(/\s+/g, ' ');
+      if (c && c.nombre) return { cedula: c.ced, conductor: c.nombre };
+      if (!$(p + '-nom-w').hidden && nom.length >= 3) return { cedula: c ? c.ced : '', conductor: nom };
+      return null;
+    }
+    // Kilometraje con puntos de mil mientras se escribe
+    ['g-km', 's-km'].forEach((id) => $(id).addEventListener('input', (e) => {
+      const d = e.target.value.replace(/\D/g, '').slice(0, 9);
+      e.target.value = d ? miles(d) : '';
+      if (id === 'g-km') { KM_OK = false; $('g-km-conf').hidden = true; }
+    }));
+
+    // ---------- Fotos (cámara del celular) ----------
+    // Se reduce a 1600 px en JPG antes de subirla; cada foto pide su código de un solo uso y se sube de una vez.
+    async function comprimir(file) {
+      let img;
+      try { img = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+      catch (e) {
+        img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+      }
+      const w = img.width || img.naturalWidth, h = img.height || img.naturalHeight, f = Math.min(1, 1600 / Math.max(w, h));
+      const c = document.createElement('canvas');
+      c.width = Math.round(w * f); c.height = Math.round(h * f);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const toBlob = (q) => new Promise((res) => c.toBlob(res, 'image/jpeg', q));
+      let b = await toBlob(0.8);
+      if (b && b.size > 1900000) b = await toBlob(0.6);
+      if (!b) throw new Error('No se pudo leer la foto.');
+      return b;
+    }
+    function pintarFotos(p) {
+      $(p + '-fotos').innerHTML = FOTOS[p].map((f) => `<div class="foto"><img src="${f.url}" alt="Foto ${esc(f.k)}" />
+        ${f.estado === 'mal' ? `<button class="re" data-re="${f.k}">No subió · tocar para reintentar</button>` : `<span class="est">${f.estado === 'ok' ? '✅ Lista' : '⏳ Subiendo…'}</span>`}
+        <button class="x" data-quitar="${f.k}" aria-label="Quitar la foto">✕</button></div>`).join('');
+      $(p + '-foto').hidden = FOTOS[p].length >= MAX_FOTOS;
+      if (FOTOS[p].every((f) => f.estado === 'ok') && /foto/i.test($(p + '-err').textContent)) err(p + '-err', '');
+      $(p + '-foto').textContent = FOTOS[p].length ? '📸 Tomar otra foto' : '📸 Tomar una foto';
+    }
+    async function subirFoto(p, f) {
+      f.estado = 'sube'; pintarFotos(p);
+      try {
+        if (!f.id) {
+          const d = await rpc('tport_foto', { p_token: TOK, p_etapa: p === 'g' ? 'LLEGADA' : 'SALIDA' });
+          if (!d.ok) throw new Error(d.error);
+          f.id = d.id; f.path = d.path;
+        }
+        await subir(f.path, f.blob);
+        f.estado = 'ok';
+      } catch (e) { f.estado = 'mal'; if (e.message === 'SESION') return; }
+      pintarFotos(p);
+    }
+    let nFoto = 0;
+    ['g', 's'].forEach((p) => {
+      $(p + '-foto').addEventListener('click', () => { $(p + '-file').value = ''; $(p + '-file').click(); });
+      $(p + '-file').addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        if (FOTOS[p].length >= MAX_FOTOS) return;
+        // entra a la lista de una vez (como «subiendo»): así no se puede registrar mientras se prepara
+        const f = { k: String(++nFoto), blob: null, url: URL.createObjectURL(file), id: null, estado: 'sube' };
+        FOTOS[p].push(f); pintarFotos(p);
+        try { f.blob = await comprimir(file); } catch (x) {
+          URL.revokeObjectURL(f.url); FOTOS[p] = FOTOS[p].filter((y) => y !== f); pintarFotos(p);
+          err(p + '-err', 'No se pudo leer la foto. Tómela otra vez.'); return;
+        }
+        if (!FOTOS[p].includes(f)) return;   // la quitaron mientras se preparaba
+        URL.revokeObjectURL(f.url); f.url = URL.createObjectURL(f.blob);
+        subirFoto(p, f);
+      });
+      $(p + '-fotos').addEventListener('click', (e) => {
+        const q = e.target.closest('[data-quitar]'), r = e.target.closest('[data-re]');
+        if (q) { const i = FOTOS[p].findIndex((f) => f.k === q.dataset.quitar); if (i >= 0) { URL.revokeObjectURL(FOTOS[p][i].url); FOTOS[p].splice(i, 1); } pintarFotos(p); }
+        else if (r) { const f = FOTOS[p].find((x) => x.k === r.dataset.re); if (f) subirFoto(p, f); }
+      });
+    });
+    function fotosListas(p) {
+      if (FOTOS[p].some((f) => f.estado === 'sube')) return 'Espere un momento: todavía se están subiendo las fotos.';
+      if (FOTOS[p].some((f) => f.estado === 'mal')) return 'Una foto no subió: tóquela para reintentar o quítela con la ✕.';
+      return '';
+    }
+    // al corregir cualquier dato se borra el error que había
+    $('p-llegada').addEventListener('input', () => err('g-err', ''));
+    $('p-salida').addEventListener('input', () => err('s-err', ''));
+    function fotosReset(p) { FOTOS[p].forEach((f) => URL.revokeObjectURL(f.url)); FOTOS[p] = []; pintarFotos(p); }
+
+    // ---------- Llegada ----------
+    const HACE = [0, 10, 20, 30, 45, 60, 90, 120];
+    function pintarHace() {
+      const s = $('g-hace'), v = s.value || '0', n = ahora().getTime();
+      s.innerHTML = HACE.map((m) => `<option value="${m}">${m === 0 ? 'Ahora mismo' : m < 60 ? `Hace ${m} minutos` : m === 60 ? 'Hace 1 hora' : m === 90 ? 'Hace hora y media' : 'Hace 2 horas'} (${esc(hora(n - m * 60000))})</option>`).join('');
+      s.value = v;
+    }
+    function abrirLlegada() {
+      BUS = null; KM_OK = false;
+      $('g-bus').value = ''; $('g-bus-res').innerHTML = ''; err('g-bus-err', ''); err('g-err', '');
+      $('g-resto').hidden = true; $('g-km').value = ''; $('g-km-hint').hidden = true; $('g-rel').value = ''; $('g-km-conf').hidden = true;
+      condReset('g'); fotosReset('g');
+      $('g-hace').value = '0'; pintarHace();
+      ver('p-llegada');
+      setTimeout(() => $('g-bus').focus(), 300);
+    }
+    $('i-llegada').addEventListener('click', abrirLlegada);
+    $('k-otra').addEventListener('click', abrirLlegada);
+    async function buscarBus() {
+      const t = $('g-bus').value.trim();
+      BUS = null; $('g-resto').hidden = true; $('g-bus-res').innerHTML = ''; err('g-bus-err', '');
+      if (!t) return err('g-bus-err', 'Escriba el número del bus o la placa.');
+      const b = $('g-buscar'); b.disabled = true;
+      try {
+        const d = await rpc('tport_bus', { p_token: TOK, p_texto: t });
+        if (!d.ok) {
+          err('g-bus-err', d.error);
+          if ((d.parecidos || []).length) {
+            $('g-bus-res').innerHTML = `<p class="hint">¿Es alguno de estos?</p><div class="parecidos">${d.parecidos.map((x) => `<button data-bus="${esc(x[0])}">Bus ${esc(x[0])} <small>${esc(x[1] || '')}</small></button>`).join('')}</div>`;
+          }
+          return;
+        }
+        $('g-bus').value = d.movil;
+        $('g-bus-res').innerHTML = `<div class="bus"><div class="ic">🚌</div><div><b>Bus ${esc(d.movil)}</b><span>${esc(d.placa || 'Sin placa en el parque')}${d.marca ? ' · ' + esc(d.marca) : ''}</span></div></div>`;
+        if (d.adentro) {
+          return err('g-bus-err', `Este bus ya está en el taller: entró ${diaHora(d.adentro.llegada_en)}${d.adentro.listo ? ' y ya está listo para salir' : ''}. Para registrar otra llegada, primero se registra su salida.`);
+        }
+        BUS = d;
+        $('g-km-hint').hidden = !d.km_ultimo;
+        if (d.km_ultimo) $('g-km-hint').textContent = `Último kilometraje anotado de este bus: ${miles(d.km_ultimo)} km.`;
+        $('g-resto').hidden = false;
+        $('g-ced').focus();
+      } catch (e) { fallo('g-bus-err', e); }
+      finally { b.disabled = false; }
+    }
+    $('g-buscar').addEventListener('click', buscarBus);
+    $('g-bus').addEventListener('keydown', (e) => { if (e.key === 'Enter') buscarBus(); });
+    $('g-bus').addEventListener('input', () => { if (BUS) { BUS = null; $('g-resto').hidden = true; $('g-bus-res').innerHTML = ''; } });
+    $('g-bus-res').addEventListener('click', (e) => { const b = e.target.closest('[data-bus]'); if (b) { $('g-bus').value = b.dataset.bus; buscarBus(); } });
+    $('g-volver').addEventListener('click', irInicio);
+
+    async function registrarLlegada() {
+      err('g-err', ''); $('g-km-conf').hidden = true;
+      if (!BUS) return err('g-err', 'Primero busque el bus.');
+      const cond = condDatos('g');
+      if (!cond) return err('g-err', 'Falta quién trae el bus: busque la cédula o escriba el nombre.');
+      const km = $('g-km').value.replace(/\D/g, '');
+      if (!km || +km < 1) return err('g-err', 'Escriba el kilometraje del bus.');
+      const rel = $('g-rel').value.trim();
+      if (rel.length < 3) return err('g-err', 'Escriba qué cuenta el conductor (qué le pasa al bus).');
+      const f = fotosListas('g');
+      if (f) return err('g-err', f);
+      const b = $('g-btn'); b.disabled = true; b.textContent = 'Registrando…';
+      try {
+        const d = await rpc('tport_llegada', { p_token: TOK, p: { movil: BUS.movil, cedula: cond.cedula, conductor: cond.conductor, km, km_ok: KM_OK,
+          relato: rel, hace_min: $('g-hace').value, fotos: FOTOS.g.map((x) => x.id) } });
+        if (!d.ok) {
+          if (d.km_bajo) {
+            $('g-km-conf').innerHTML = `⚠️ ${esc(d.error)} <button class="btn btn-sec" id="g-km-si">Sí, el kilometraje está bien: registrar</button>`;
+            $('g-km-conf').hidden = false;
+            $('g-km-si').onclick = () => { KM_OK = true; registrarLlegada(); };
+            return;
+          }
+          return err('g-err', d.error);
+        }
+        const n = FOTOS.g.length;
+        fotosReset('g');
+        listo('✅', d.repetido ? 'Esta llegada ya estaba registrada' : 'Llegada registrada', `<b>Bus ${esc(d.movil)}</b> · ${esc(d.placa || '')}<br>
+          📅 Entró el ${esc(fechaLarga(d.en))} a las <b>${esc(hora(d.en))}</b><br>
+          👤 ${esc(d.conductor || cond.conductor)}<br>
+          🛞 ${esc(miles(km))} km${n ? ` · 📸 ${n} ${n === 1 ? 'foto' : 'fotos'}` : ''}<br>
+          <span class="hint">El jefe de mantenimiento ya lo ve para diagnosticarlo.</span>`, true);
+      } catch (e) { fallo('g-err', e); }
+      finally { b.disabled = false; b.textContent = '✅ Registrar la llegada'; }
+    }
+    $('g-btn').addEventListener('click', registrarLlegada);
+
+    // ---------- Salida ----------
+    function abrirSalida(id) {
+      CASO = null; err('s-err', ''); err('s-lista-err', '');
+      $('s-form').hidden = true; $('s-elegir').hidden = false;
+      const ad = (INI && INI.adentro) || [], n = ahora().getTime();
+      const orden = [...ad].sort((a, b) => (a.listo ? 0 : 1) - (b.listo ? 0 : 1));
+      $('s-lista').innerHTML = orden.length ? `<div class="lista">${orden.map((c) => `<div class="item ${c.listo ? 'elegible' : 'no'}" data-caso="${esc(c.id)}"><div class="t">
+          <b>Bus ${esc(c.movil || '¿?')}</b> <span class="hint">${esc(c.placa || '')}</span><br>${estado(c)}
+          <small>Entró ${esc(diaHora(c.llegada_en))} · lleva ${esc(dur(n - Date.parse(c.llegada_en)))}${c.listo ? '' : ' · todavía no puede salir'}</small></div>
+          ${c.listo ? '<button class="btn btn-mini btn-azul">Escoger</button>' : ''}</div>`).join('')}</div>`
+        : '<p class="vacio">No hay buses en el taller.</p>';
+      ver('p-salida');
+      if (id) elegirCaso(id);
+    }
+    $('i-salida').addEventListener('click', () => abrirSalida());
+    $('s-lista').addEventListener('click', (e) => { const it = e.target.closest('[data-caso]'); if (it) elegirCaso(it.dataset.caso); });
+    function elegirCaso(id) {
+      const c = ((INI && INI.adentro) || []).find((x) => String(x.id) === String(id));
+      err('s-lista-err', '');
+      if (!c) return err('s-lista-err', 'Ese bus ya no está en la lista. Toque Cancelar y vuelva a intentarlo.');
+      if (!c.listo) {
+        return err('s-lista-err', `El bus ${c.movil} todavía no está listo para salir. Llame al jefe de mantenimiento antes de dejarlo salir.`);
+      }
+      CASO = c;
+      $('s-bus').innerHTML = `<div class="ic">🚌</div><div><b>Bus ${esc(c.movil)}</b><span>${esc(c.placa || '')} · entró ${esc(diaHora(c.llegada_en))}</span><span style="display:block">✅ Listo para salir</span></div>`;
+      condReset('s'); fotosReset('s');
+      $('s-km').value = ''; $('s-obs').value = ''; $('s-km-hint').hidden = true;
+      $('s-elegir').hidden = true; $('s-form').hidden = false;
+      // el kilometraje con que llegó (para que no anoten uno menor)
+      rpc('tport_bus', { p_token: TOK, p_texto: c.movil }).then((d) => {
+        if (CASO !== c || !d.ok || !d.adentro || !d.adentro.km) return;
+        $('s-km-hint').textContent = `Llegó con ${miles(d.adentro.km)} km.`; $('s-km-hint').hidden = false;
+      }).catch(() => {});
+      setTimeout(() => $('s-ced').focus(), 300);
+    }
+    $('s-volver').addEventListener('click', () => { if (CASO && !$('s-form').hidden) abrirSalida(); else irInicio(); });
+    $('s-btn').addEventListener('click', async () => {
+      err('s-err', '');
+      if (!CASO) return;
+      const cond = condDatos('s');
+      if (!cond) return err('s-err', 'Falta quién se lleva el bus: busque la cédula o escriba el nombre.');
+      const km = $('s-km').value.replace(/\D/g, '');
+      if (!km || +km < 1) return err('s-err', 'Escriba el kilometraje del bus.');
+      const f = fotosListas('s');
+      if (f) return err('s-err', f);
+      const b = $('s-btn'); b.disabled = true; b.textContent = 'Registrando…';
+      try {
+        const d = await rpc('tport_salida', { p_token: TOK, p: { caso: String(CASO.id), cedula: cond.cedula, conductor: cond.conductor, km,
+          obs: $('s-obs').value.trim(), fotos: FOTOS.s.map((x) => x.id) } });
+        if (!d.ok) return err('s-err', d.error);
+        fotosReset('s');
+        listo('🏁', d.repetido ? 'Esta salida ya estaba registrada' : 'Salida registrada', `<b>Bus ${esc(d.movil)}</b> · ${esc(d.placa || '')}<br>
+          📅 Salió el ${esc(fechaLarga(d.en))} a las <b>${esc(hora(d.en))}</b><br>
+          👤 ${esc(d.conductor || cond.conductor)}<br>🛞 ${esc(miles(km))} km<br>
+          <span class="hint">Estuvo en el taller ${esc(dur(Date.parse(d.en) - Date.parse(CASO.llegada_en)))}.</span>`, false);
+      } catch (e) { fallo('s-err', e); }
+      finally { b.disabled = false; b.textContent = '🏁 Registrar la salida'; }
+    });
+
+    function listo(ic, tit, html, otra) {
+      $('k-ic').textContent = ic; $('k-tit').textContent = tit; $('k-txt').innerHTML = html;
+      $('k-otra').hidden = !otra;
+      ver('p-listo');
+    }
+    $('k-btn').addEventListener('click', irInicio);
+
+    // ---------- Arranque ----------
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('sw-taller-porteria.js', { scope: 'taller-porteria.html' }).catch(() => { /* funciona igual, solo no se instala */ });
+      });
+    }
+    try { $('l-usr').value = localStorage.getItem('tport_usr') || ''; TOK = localStorage.getItem('tport_tok'); } catch (e) { TOK = null; }
+    if (TOK) irInicio();
+    else ver('p-login');
+  </script>
+</body>
+</html>
