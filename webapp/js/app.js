@@ -34,6 +34,7 @@ let puestoTables = []; // tablas de puesto descubiertas (laureles, etc.)
 // Descubre las tablas de despacho desde `tablas_despacho` y registra su config en caliente
 async function registerPuestoTables() {
   puestoTables = [];
+  if (isTaller()) return;   // 🔧 el taller no ve tablas de despacho (sql/274: la base tampoco se las deja leer)
   const { data, error } = await sb.from('tablas_despacho').select('tabla, label, puesto, sin_sonar').eq('activo', true).order('label');
   if (error) return;
   for (const t of (data || [])) {
@@ -100,6 +101,11 @@ function puedeVerLiq() { return isAdmin() || isLiquidaciones(); }
 // descargarlos), y le llega la alerta 🧾 de cada ingreso y cada retiro para registrarlo en la nómina (sql/267). Nada más:
 // ni despachos, ni mapa, ni el resto de Talento humano. Lo mismo lo cierra la base (sql/266).
 function isNomina() { return CTX?.rol === 'nomina'; }
+// TALLER (sql/274, 22/12/2026): el jefe de mantenimiento. SOLO ve 🛠️ Taller → 🔧 Casos del taller: las incidencias del
+// preoperacional (decide si el bus entra al taller o si se resolvió sin entrar, sql/275) y los casos (diagnóstico, orden de
+// trabajo, repuestos, trabajos y listo para salir). La llegada y la salida las registra portería desde su link. Sin turno.
+// Lo mismo lo cierra la base (sql/274): fuera de los casos del taller no lee ninguna tabla.
+function isTaller() { return CTX?.rol === 'taller'; }
 // Quién LEE los empleados (ficha y documentos): Talento humano y Nómina (= es_th_lee() en la base). Escribir sigue siendo isTalentoHumano().
 function puedeVerTH() { return isTalentoHumano() || isNomina(); }
 // Quién maneja Talento humano: el administrador y Gestión Humana (= es_talento_humano() en la base).
@@ -161,7 +167,7 @@ function permisoTabla(t, accion) {
 }
 async function cargarPermisosTablas() {
   PERMISOS = {};
-  if (!CTX || isAdmin() || isAfiliado() || isVigilante() || isLiquidaciones() || isNomina()) return;
+  if (!CTX || isAdmin() || isAfiliado() || isVigilante() || isLiquidaciones() || isNomina() || isTaller()) return;
   try {
     const { data, error } = await sb.from('perfil_permisos').select('tabla, ver, descargar');   // la RLS deja solo los suyos
     if (error) return;
@@ -307,6 +313,7 @@ function visibleTablesBase() {
   if (isVigilante()) return [];   // solo la pantalla de Portería
   if (isLiquidaciones()) return [];   // solo el módulo de Liquidaciones (sql/243)
   if (isNomina()) return ['perfilsociodemografico', 'perfil_vinculaciones'];   // en solo lectura (sql/266)
+  if (isTaller()) return [];   // solo 🔧 Casos del taller (sql/274)
   // Afiliado: ve TODAS las tablas de despacho en VIVO y SOLO LECTURA — la vista general
   // "Despachos" + las tablas de puesto con datos (RLS ahora le muestra todos los vehículos,
   // no solo los suyos). Mapa y Pasajeros se agregan aparte como acciones del menú.
@@ -597,6 +604,8 @@ async function verificarSesionVigente() {
   if (singPuedeVer() && !_sing.sin && Date.now() - _sing.pedido > (_sing.filas.length ? 60000 : 300000)) singRevisar();
   // 🧾 Ingresos y retiros para Nómina (sql/267): igual, cada minuto mientras haya, cada 5 si no
   if (nmiPuedeVer() && !_nmi.sin && Date.now() - _nmi.pedido > (_nmi.filas.length ? 60000 : 300000)) nmiRevisar();
+  // ⚠️ Incidencias del preoperacional por revisar (sql/275): el número del menú, cada 3 minutos al taller y cada 10 a administración
+  if (tcPuede() && !_tpre.sin && Date.now() - _tpre.pedido > (isTaller() ? 180000 : 600000)) tpreContar();
   // Reporta la latencia medida en el heartbeat anterior + la versión de app en uso
   // (para que el admin vea en "Conectados" quién va lento o quedó en versión vieja).
   const { data, error } = await sb.rpc('heartbeat', {
@@ -710,6 +719,7 @@ async function showApp(user) {
   // Vigilante: directo a 🚪 Portería, su única pantalla.
   if (isVigilante()) openPorteria();
   else if (isLiquidaciones()) openLiquidaciones();   // su única pantalla (sql/243)
+  else if (isTaller()) openTallerCasos();            // su única pantalla (sql/274)
   else if (isAfiliado()) showMapView();
   else selectTable(visibleTables()[0] || 'despachos');
   updateNet();
@@ -722,7 +732,10 @@ async function showApp(user) {
   // 🛰️ sql/264: el conductor que ingresó y falta en SONAR va justo después de los avisos (también es una instrucción)
   // 🧾 Nómina (sql/266): sus avisos, la ventana de los ingresos y retiros por registrar (va primero: es una instrucción) y sus vacaciones
   if (isNomina()) revisarAvisos().then(() => nmiArrancar()).then(() => refrescarAlertasDocs());
-  if (!isVigilante() && !isLiquidaciones() && !isNomina()) revisarAvisos().then(() => singArrancar()).then(() => nmiArrancar()).then(() => {   // al vigilante no le aplican (documentos, novedades del despacho)
+  // 🔧 Taller (sql/274): sus avisos y el número de incidencias del preoperacional por revisar
+  if (isTaller()) revisarAvisos().then(() => tpreContar(), () => tpreContar());
+  else if (efIsAdmin()) tpreContar();
+  if (!isVigilante() && !isLiquidaciones() && !isNomina() && !isTaller()) revisarAvisos().then(() => singArrancar()).then(() => nmiArrancar()).then(() => {   // al vigilante no le aplican (documentos, novedades del despacho)
     refrescarAlertasDocs().then(avisarAlEntrar, avisarAlEntrar); // pase lo que pase, sale un aviso: 🧭 recorrido o ✨ novedades
     avisarNovedadDesbloqueos(); // novedad v239: cómo desbloquear un móvil con documento vencido
   });
@@ -797,6 +810,14 @@ function buildSidebar() {
   if (isLiquidaciones()) { const mf = $('map-fab'); if (mf) mf.hidden = true; addNavLiq(nav, true); return; }
   // Nómina (sql/266): sus ingresos y retiros, los empleados y las vacaciones, sin el 🗺️ flotante
   if (isNomina()) { const mf = $('map-fab'); if (mf) mf.hidden = true; addNavNomina(nav); return; }
+  // Taller (sql/274): solo 🔧 Casos del taller, con el número de incidencias del preoperacional por revisar, sin el 🗺️ flotante
+  if (isTaller()) {
+    const mf = $('map-fab'); if (mf) mf.hidden = true;
+    const g = addNavGroup(nav, '🛠️', 'Taller', 'taller-rol', true);
+    addNavAction(g, '🔧', tcNavTexto(), () => openTallerCasos(), 'nav-tallercasos');
+    if (currentView === 'tallercasos') $('nav-tallercasos')?.classList.add('active');
+    return;
+  }
   if (vistaAmplia()) { addNavPlegar(nav); aplicarMenuOculto(); }   // «« Ocultar el menú» arriba de todo (en el celular no sale)
   const vis = visibleTables();
   // Tablas de configuración/catálogo van DENTRO de submenús (no sueltas arriba)
@@ -896,7 +917,7 @@ function buildSidebar() {
   const gTa = addNavGroup(nav, '🛠️', 'Taller', 'taller');
   if (puedeVerTaller()) addNavAction(gTa, '🛠️', `Mantenimiento en CloudFleet${TALLER_FUERA ? ` <span class="nav-badge">${TALLER_FUERA}</span>` : ''}`, () => openTaller(), 'nav-taller');
   // 🔧 Casos del taller (sql/271, 22/12): cada llegada nueva y su proceso (portería → jefe → compras → mecánico → portería). Solo administración.
-  if (efIsAdmin()) { addNavAction(gTa, '🔧', 'Casos del taller', () => openTallerCasos(), 'nav-tallercasos'); if (currentView === 'tallercasos') $('nav-tallercasos')?.classList.add('active'); }
+  if (efIsAdmin()) { addNavAction(gTa, '🔧', tcNavTexto(), () => openTallerCasos(), 'nav-tallercasos'); if (currentView === 'tallercasos') $('nav-tallercasos')?.classList.add('active'); }
   // 📒 Bitácora de taller (sql/261 + sql/269): la hoja de ingresos del taller, ordenada por el proceso. Por ahora solo administración.
   if (efIsAdmin()) { addNavAction(gTa, '📒', 'Bitácora de taller', () => openBitacora(), 'nav-bitacora'); if (currentView === 'bitacora') $('nav-bitacora')?.classList.add('active'); }
   // Preoperacional: la tabla (quien la veía en Seguridad vial) y, para seguridad vial, el control del día y el envío del enlace
@@ -8149,7 +8170,7 @@ async function cargarAlertasDocumentos() {
   return out;
 }
 async function refrescarAlertasDocs() {
-  if (isVigilante()) return;   // no ve vehículos ni documentos
+  if (isVigilante() || isTaller()) return;   // no ven vehículos ni documentos (el taller, sql/274)
   if (isNomina()) { await refrescarVacaciones(false); buildSidebar(); return; }   // 🧾 Nómina (sql/266): solo sus vacaciones
   // Gestión Humana no ve vehículos ni licencias: solo sus contadores de Talento humano
   if (isGestionHumana()) { await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarPqrsfAcceso(false), refrescarPermisos(false), refrescarVacaciones(false), refrescarAntecedentes(false), refrescarIngresos(false), refrescarGhPend(false), refrescarDocsPend(false)]); buildSidebar(); return; }
@@ -11604,6 +11625,7 @@ function etiquetaUsuario(user) {
   if (CTX?.rol === 'coordinador') return `👤 ${nombre} · 🧭 Coordinador`;
   if (CTX?.rol === 'liquidaciones') return `👤 ${nombre} · 💵 Liquidaciones`;
   if (CTX?.rol === 'nomina') return `👤 ${nombre} · 🧾 Nómina`;
+  if (CTX?.rol === 'taller') return `👤 ${nombre} · 🔧 Taller`;
   if (CTX?.rol === 'afiliado') return `👤 ${nombre} · 🚗 Afiliado · ${(CTX.moviles || []).length} vehículo(s)`;
   if (CTX?.rol === 'despachador') {
     const hor = (CTX.hora_inicio || CTX.hora_fin) ? ` · 🕒 ${CTX.hora_inicio || '—'}${CTX.hora_fin ? '–' + CTX.hora_fin : ''}` : '';
@@ -31715,7 +31737,7 @@ function statsPrepararVista() {
   $('perfilstats-view').hidden = false;
   const sub = $('pst-sub'); if (sub) sub.textContent = '';   // cada tablero pone el suyo
   const xl = $('pst-excel'); if (xl) xl.hidden = false;      // Liquidaciones lo esconde (tiene su planilla)
-  const pv = $('pst-close'); if (pv) pv.hidden = isLiquidaciones();   // ese rol no tiene a dónde volver: usa el menú (sql/243)
+  const pv = $('pst-close'); if (pv) pv.hidden = isLiquidaciones() || isTaller();   // esos roles no tienen a dónde volver: usan el menú (sql/243, sql/274)
   document.querySelectorAll('#sidebar button').forEach((b) => b.classList.remove('active'));
 }
 async function openPerfilStats(bloque) {
@@ -34160,7 +34182,7 @@ async function renderUsuarios() {
           <option value="despachador">Despachador</option>
           <option value="auditor">Auditor / Control</option>
           <option value="afiliado">Afiliado (dueño)</option>
-          ${isAdmin() ? '<option value="gestion_humana">Gestión Humana</option><option value="gh_comunicaciones">Gestión Humana y Comunicaciones</option><option value="vigilante">Vigilante (portería)</option><option value="coordinador">Coordinador (despachadores y rutas)</option><option value="liquidaciones">Liquidaciones (cartera y banco)</option><option value="nomina">Nómina (vacaciones, empleados e ingresos y retiros)</option><option value="admin">Administrador</option>' : ''}
+          ${isAdmin() ? '<option value="gestion_humana">Gestión Humana</option><option value="gh_comunicaciones">Gestión Humana y Comunicaciones</option><option value="vigilante">Vigilante (portería)</option><option value="coordinador">Coordinador (despachadores y rutas)</option><option value="liquidaciones">Liquidaciones (cartera y banco)</option><option value="nomina">Nómina (vacaciones, empleados e ingresos y retiros)</option><option value="taller">Taller (jefe de mantenimiento)</option><option value="admin">Administrador</option>' : ''}
         </select></label>
         <label>Nombre <b class="usr-req">*</b> <input id="usr-nombre" type="text" placeholder="Nombre y apellido" autocomplete="off" required /></label>
         <label>Correo <b class="usr-req">*</b> <input id="usr-email" type="email" placeholder="correo@dominio.com" autocomplete="off" required /></label>
@@ -34259,7 +34281,7 @@ async function crearUsuarioForm() {
   } catch (e) { toast('Error: ' + (e.message || e), 'err'); }
   finally { btn.disabled = false; }
 }
-const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'], gh_comunicaciones: ['GH y Comunicaciones', 'ok'], vigilante: ['Vigilante', 'inc'], coordinador: ['Coordinador', 'ok'], liquidaciones: ['Liquidaciones', 'ok'], nomina: ['Nómina', 'ok'] };
+const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'], gh_comunicaciones: ['GH y Comunicaciones', 'ok'], vigilante: ['Vigilante', 'inc'], coordinador: ['Coordinador', 'ok'], liquidaciones: ['Liquidaciones', 'ok'], nomina: ['Nómina', 'ok'], taller: ['Taller', 'ok'] };
 async function cargarUsuarios() {
   const cont = $('usr-lista'); if (!cont) return;
   const [{ data, error }] = await Promise.all([sb.rpc('usuarios_listar'), permCargar()]);   // 🔐 y los permisos (sql/260)
@@ -37973,9 +37995,9 @@ $('inf-imp-btn')?.addEventListener('click', openInfImport);
 $('pqr-sync-btn')?.addEventListener('click', () => sincronizarPqrsf());
 $('pqr-nueva-btn')?.addEventListener('click', () => openPqrRegistrar());
 $('perfil-new-btn').addEventListener('click', async () => {
-  const rolIn = (prompt('Rol del acceso (despachador / auditor / admin / gestion_humana / gh_comunicaciones / vigilante / coordinador / liquidaciones / nomina):', 'despachador') || '').trim().toLowerCase();
+  const rolIn = (prompt('Rol del acceso (despachador / auditor / admin / gestion_humana / gh_comunicaciones / vigilante / coordinador / liquidaciones / nomina / taller):', 'despachador') || '').trim().toLowerCase();
   if (!rolIn) return;
-  if (!['despachador', 'auditor', 'admin', 'gestion_humana', 'gh_comunicaciones', 'vigilante', 'coordinador', 'liquidaciones', 'nomina'].includes(rolIn)) { toast('Rol inválido. Usa despachador, auditor, admin, gestion_humana, vigilante, coordinador, liquidaciones o nomina.', 'err'); return; }
+  if (!['despachador', 'auditor', 'admin', 'gestion_humana', 'gh_comunicaciones', 'vigilante', 'coordinador', 'liquidaciones', 'nomina', 'taller'].includes(rolIn)) { toast('Rol inválido. Usa despachador, auditor, admin, gestion_humana, vigilante, coordinador, liquidaciones, nomina o taller.', 'err'); return; }
   const email = (prompt(`Correo del ${rolIn}:`) || '').trim();
   if (!email) return;
   const nombre = (prompt(`Nombre del ${rolIn}:`) || '').trim();
@@ -41989,7 +42011,7 @@ const CORR_APROB = { pendiente: ['Pendiente de aprobación', 'chip-amber'], apro
 const CORR_MEDIOS = { fisico: 'Físico', mensajeria: 'Mensajería', correo_electronico: 'Correo electrónico', entrega_personal: 'Entrega personal', otro: 'Otro' };
 const CORR_MEDIOS_DE = { entrada: ['fisico', 'correo_electronico', 'otro'], salida: ['fisico', 'mensajeria', 'correo_electronico', 'entrega_personal', 'otro'] };
 const CORR_ROL_ERP = { admin: 'Administrador', despachador: 'Despachador', auditor: 'Auditor', afiliado: 'Afiliado', operaciones: 'Operaciones',
-  gestion_humana: 'Gestión humana', gh_comunicaciones: 'Gestión humana y comunicaciones', seguridad_vial: 'Seguridad vial', vigilante: 'Vigilante', coordinador: 'Coordinador', liquidaciones: 'Liquidaciones', nomina: 'Nómina' };
+  gestion_humana: 'Gestión humana', gh_comunicaciones: 'Gestión humana y comunicaciones', seguridad_vial: 'Seguridad vial', vigilante: 'Vigilante', coordinador: 'Coordinador', liquidaciones: 'Liquidaciones', nomina: 'Nómina', taller: 'Taller' };
 const CORR_PAG = 25;
 const CORR_MAX_MB = 50;                     // el tope de Supabase para un archivo
 const CORR_COLS = 'id,numero_radicado,tipo,fecha_radicado,remitente,destinatario,asunto,estado,estado_aprobacion,area_actual_id,'
@@ -43185,7 +43207,7 @@ const EVR_COLS = 'id,estado,cedula,nombre,cargo,en_personal,fecha,ruta_id,ruta,v
   + 'anulada_en,anulada_por,anulada_motivo,creado_en,creado_por,actualizado_en';
 const EVR_PEST = [['abiertas', '📅 Por aplicar'], ['APROBADO', '✅ Aprobadas'], ['NO_APROBADO', '❌ No aprobadas'], ['ANULADA', '⛔ Anuladas'], ['todas', 'Todas']];
 const EVR_ROL = { admin: 'Administración', auditor: 'Monitor', despachador: 'Despachador', gestion_humana: 'Gestión Humana', gh_comunicaciones: 'Gestión Humana y Comunicaciones', operaciones: 'Operaciones',
-  coordinador: 'Coordinador', liquidaciones: 'Liquidaciones', nomina: 'Nómina' };
+  coordinador: 'Coordinador', liquidaciones: 'Liquidaciones', nomina: 'Nómina', taller: 'Taller' };
 
 // ---------------- acceso ----------------
 async function refrescarEvalRutas(rebuild = true) {
@@ -44623,7 +44645,7 @@ const _msj = { visto: null, n: 0, lista: [], cargando: false, sinBase: false, au
 const MSJ_PANTALLAS = { despachos: '🚌 Despachos', restricciones_rutas: '🚫 Restricciones', horarios: '🕒 Horarios',
   sonar_ingreso: '🛰️ Conductores para SONAR', nomina_novedad: '🧾 Ingresos y retiros' };   // sql/264, sql/267
 const MSJ_ROL = { admin: 'Administración', despachador: 'Despachador', auditor: 'Monitor', coordinador: 'Coordinador',
-  afiliado: 'Afiliado', gestion_humana: 'Gestión Humana', gh_comunicaciones: 'Gestión Humana y Comunicaciones', vigilante: 'Portería', liquidaciones: 'Liquidaciones', nomina: 'Nómina' };
+  afiliado: 'Afiliado', gestion_humana: 'Gestión Humana', gh_comunicaciones: 'Gestión Humana y Comunicaciones', vigilante: 'Portería', liquidaciones: 'Liquidaciones', nomina: 'Nómina', taller: 'Taller' };
 const msjRol = (r) => MSJ_ROL[String(r || '').toLowerCase()] || String(r || '');
 const msjNt = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 function msjHora(v) {
@@ -47276,7 +47298,7 @@ async function bitExcel() {
 }
 
 // ===================================================================================
-// 🔧 CASOS DEL TALLER (tc-, sql/271, 22/12/2026, solo administración por ahora)
+// 🔧 CASOS DEL TALLER (tc-, sql/271, 22/12/2026): administración y el jefe de mantenimiento (rol taller, sql/274)
 // Pedido: «dividir la aplicación de la bitácora para que desde la portería registren el vehículo, después pase al
 // diagnóstico y después ya pase para órdenes de trabajo» y «que la información esté en Supabase y que podamos
 // anexarle más». Cada llegada NUEVA de la hoja del taller (desde el 22/12/2026) se vuelve un caso en la base
@@ -47286,8 +47308,9 @@ async function bitExcel() {
 // Los ingresos viejos de la hoja se quedan como están en la 📒 Bitácora de taller («no hay que cerrar ningún caso»).
 // «🧪 Ver un ejemplo» recorre lo mismo con datos inventados, solo en memoria: no llama a la base.
 // Portería del taller registra la llegada y la salida desde su LINK (taller-porteria.html, sql/272) con usuario y clave
-// propios que se crean en «🔑 Portería: link y cuentas»; el resto lo hace administración. Cuando haya cuentas de jefe,
-// compras y mecánicos se abre por rol (en la base basta cambiar _tcaso_puede) y cada uno ve su pestaña de «Ver como».
+// propios que se crean en «🔑 Portería: link y cuentas» (solo administración). El jefe de mantenimiento tiene su cuenta
+// (rol taller, sql/274): hace el diagnóstico, la orden, lo de compras y los trabajos por ahora, y revisa las incidencias
+// del preoperacional (sql/275). Cuando haya cuentas de compras y mecánicos, cada uno ve su pestaña de «Ver como».
 // ===================================================================================
 const TC_SIS = { FRENOS: 'Frenos', SUSPENSION: 'Suspensión', CARROCERIA: 'Carrocería', ELECTRICO: 'Eléctrico', LUBRICACION: 'Lubricación', TRANSMISION: 'Transmisión',
   MOTOR: 'Motor', AIRE: 'Aire', REFRIGERACION: 'Refrigeración', INYECCION: 'Inyección', DIRECCION: 'Dirección', RODAMIENTO: 'Rodamiento' };
@@ -47317,6 +47340,44 @@ const TC_MEC = ['Mecánico de ejemplo 1', 'Mecánico de ejemplo 2', 'Mecánico d
 const TC_PROV = [{ p: 'REPUESTOS DE EJEMPLO S.A.S.', nit: '900000001' }, { p: 'LUBRICANTES DE EJEMPLO LTDA', nit: '900000002' }];
 const TC_YO = { PORTERIA: 'Portería del taller (ejemplo)', JEFE: 'Jefe de mantenimiento (ejemplo)', COMPRAS: 'Compras (ejemplo)' };
 const _tc = { D: null, tok: 0, dias: 7, ver: 'TODO', mec: '', demo: false, ej: null, fotos: 0 };
+// Quién usa los casos: administración y el jefe de mantenimiento (rol taller, sql/274; en la base, _tcaso_puede).
+// La llegada, la salida y las cuentas de portería siguen siendo solo de administración (y de portería desde su link).
+const tcPuede = () => efIsAdmin() || isTaller();
+const tcPortPuede = () => _tc.demo || efIsAdmin();
+
+// ⚠️ INCIDENCIAS DEL PREOPERACIONAL (tpre-, sql/275, 22/12/2026). Pedido: «las incidencias las va a revisar taller».
+// Cada preoperacional con puntos en MAL desde el 22/12/2026 le llega aquí al jefe de mantenimiento, que decide:
+//   «🔧 Que entre al taller»: si el bus ya está en el taller se junta con su caso; si no, queda esperando y se junta sola
+//      cuando portería registre la llegada. Cuando el bus SALE del taller queda ATENDIDA sola en el preoperacional.
+//   «✅ Resuelta sin entrar»: con lo que se hizo; queda ATENDIDA en el acto.
+// Las de antes del 22/12 se quedan como están (se siguen marcando en la tabla del preoperacional, como hoy).
+const _tpre = { D: null, n: 0, pedido: 0, sin: false, contado: false, err: '' };
+const tcNavTexto = () => `Casos del taller${_tpre.n ? ` <span class="nav-badge" title="Incidencias del preoperacional por revisar">${_tpre.n}</span>` : ''}`;
+const tpreSinBase = (e) => /Could not find the function|PGRST202/i.test(String((e && (e.message || e.details)) || e || ''));
+const tpreLista = () => (_tc.demo ? (_tc.ej ? _tc.ej.pre : []) : ((_tpre.D && _tpre.D.incidencias) || []));
+const tprePorRevisar = (i) => !i.decision && i.estado === 'PENDIENTE';
+const tpreAbierta = (i) => i.decision === 'AL_TALLER' && !i.cerrada_en && i.estado === 'PENDIENTE';
+const tpreDelCaso = (id) => tpreLista().filter((i) => i.caso_id != null && String(i.caso_id) === String(id));
+// El número del menú: las que nadie ha revisado
+async function tpreContar() {
+  if (!tcPuede() || _tpre.sin) return;
+  _tpre.pedido = Date.now();
+  try {
+    const { data, error } = await sb.rpc('taller_preop_contar');
+    if (error) { if (tpreSinBase(error)) _tpre.sin = true; return; }
+    tpreNumero(Number(data) || 0);
+  } catch { /* sin red: en el próximo latido */ }
+}
+function tpreNumero(n) {
+  const antes = _tpre.n;
+  _tpre.n = n;
+  if (isTaller() && _tpre.contado && n > antes) toast(`⚠️ ${n - antes === 1 ? 'Llegó una incidencia nueva' : `Llegaron ${n - antes} incidencias nuevas`} del preoperacional`, 'ok');
+  _tpre.contado = true;
+  if (n === antes) return;
+  const b = $('nav-tallercasos');
+  if (b) b.innerHTML = `<span>🔧</span> ${tcNavTexto()}`;
+  if (currentView === 'tallercasos' && !_tc.demo && _tpre.D && tpreLista().filter(tprePorRevisar).length !== n) tcCargar();   // llegó otra: se trae
+}
 const tcAhora = (min) => new Date(Date.now() - (min || 0) * 60000).toISOString();
 const tcDur = (a, b) => (a && b ? bitTiempo((toDate(b).getTime() - toDate(a).getTime()) / 3600000) : '');
 const tcLista = () => (_tc.demo ? (_tc.ej ? _tc.ej.casos : []) : ((_tc.D && _tc.D.casos) || []));
@@ -47364,11 +47425,20 @@ function tcSemilla() {
       ot: { numero: 'OT-00003', mecanico: TC_MEC[1], obs: '', por: TC_YO.JEFE, en: tcAhora(270), repuestos: [], pedido: null, entrega: null,
         trabajos: [t(3, 'Ajustar los frenos', 'FRENOS', { por: TC_MEC[1], en: tcAhora(200) }), t(4, 'Engrasar la suspensión', 'SUSPENSION')] } },
   ] };
+  // ⚠️ Incidencias del preoperacional de ejemplo (sql/275): una de un bus que ya está en el taller, una para mandar y una que se resuelve sin entrar
+  const f = (pregunta, comentario) => ({ pregunta, comentario });
+  const p = (id, min, bus, cond, kms, fallas) => ({ id, fecha: hoyServidor(), en: tcAhora(min), movil: bus[0], placa: bus[1], conductor: cond, kms, estado: 'PENDIENTE', fallas,
+    decision: null, comentario: null, caso_id: null, pegada_en: null, cerrada_en: null, decidio: null });
+  _tc.ej.pre = [
+    p(-1, 25, TC_BUSES[6], TC_COND[2], 398870, [f('Botiquín', 'No tiene el botiquín completo')]),
+    p(-2, 70, TC_BUSES[5], TC_COND[3], 455210, [f('Luces delanteras', 'No prende la luz alta del lado derecho'), f('Pito', 'Suena muy bajito')]),
+    p(-3, 95, TC_BUSES[2], TC_COND[0], 412560, [f('Frenos', 'El pedal se va al fondo')]),
+  ];
   _tc.mec = '';
 }
 
 function openTallerCasos() {
-  if (!efIsAdmin()) return;
+  if (!tcPuede()) return;
   prvVista('tallercasos', 'nav-tallercasos', _tc.demo ? '🧪 Casos del taller · ejemplo' : '🔧 Casos del taller');
   const xl = $('pst-excel'); if (xl) xl.hidden = true;
   if (_tc.demo) tcPintar(); else tcCargar();
@@ -47379,11 +47449,19 @@ async function tcCargar() {
   if (!_tc.D) { body.innerHTML = '<div class="cump-empty">Cargando los casos del taller…</div>'; $('pst-sub').textContent = ''; }
   try {
     const hasta = hoyServidor(), desde = fechaMasDias(hasta, -(_tc.dias - 1));
+    // ⚠️ las incidencias del preoperacional (sql/275) se piden a la vez; si fallan, los casos salen igual
+    const pre = _tpre.sin ? null : Promise.resolve(sb.rpc('taller_preop_lista')).then((r) => r, (e) => ({ error: e }));
     const { data, error } = await sb.rpc('taller_casos_tablero', { p_desde: desde, p_hasta: hasta });
+    const rp = pre ? await pre : null;
     if (tok !== _tc.tok || currentView !== 'tallercasos' || _tc.demo) return;
     if (error) throw error;
     if (!data || data.ok === false) throw new Error((data && data.error) || 'La base no respondió.');
     _tc.D = data;
+    if (rp) {
+      if (rp.error) { if (tpreSinBase(rp.error)) _tpre.sin = true; else _tpre.err = tcFalta(rp.error); }
+      else if (rp.data && rp.data.ok) { _tpre.D = rp.data; _tpre.err = ''; tpreNumero((rp.data.incidencias || []).filter(tprePorRevisar).length); }
+      else _tpre.err = (rp.data && rp.data.error) || 'No se pudieron traer las incidencias del preoperacional.';
+    }
     tcPintar();
   } catch (e) {
     if (tok === _tc.tok && currentView === 'tallercasos' && !_tc.demo) {
@@ -47409,7 +47487,7 @@ function tcAcciones(c, rol) {
   if (R('COMPRAS') && e === 'REPUESTOS') out.push(c.ot.pedido ? b('ENTREGA', '📦 Entregar los repuestos', true) : b('PEDIDO', '🧩 Anotar el pedido', true));
   if (R('MECANICO') && (e === 'REPUESTOS' || e === 'REPARACION') && tcTrabPend(c).length) out.push(b('TRABAJOS', `🔧 Trabajos (${tcTrabPend(c).length} por hacer)`, rol === 'MECANICO'));
   if (R('JEFE') && tcPuedeListo(c)) out.push(b('LISTO', '✅ Listo para salir', true));
-  if (R('PORTERIA') && e === 'LISTO') out.push(b('SALIDA', '⬅️ Registrar la salida', true));
+  if (R('PORTERIA') && e === 'LISTO' && tcPortPuede()) out.push(b('SALIDA', '⬅️ Registrar la salida', true));   // el taller no: la registra portería
   return out.join('');
 }
 function tcCard(c, rol) {
@@ -47418,12 +47496,128 @@ function tcCard(c, rol) {
   const rep = ot && (ot.repuestos || []).length ? ` · repuestos ${ot.entrega ? 'entregados' : ot.pedido ? 'pedidos' : 'por pedir'}` : '';
   const ahora = new Date().toISOString();
   return `<div class="tc-card tc-c-${e}" data-tc-ficha="${esc(c.id)}" tabindex="0" title="Ver todo el caso">
-    <div class="tc-card-top"><b>🚌 ${esc(c.movil || '¿bus?')}</b><small>${esc(c.placa || '')}</small>${c.origen === 'HOJA' ? '<small class="tc-hoja" title="La llegada la trajo la hoja del taller">📄 hoja</small>' : c.origen === 'PORTERIA' ? '<small class="tc-hoja tc-port-chip" title="La llegada la registró portería desde su link">🚪 portería</small>' : ''}<span class="tc-etapa tc-e-${e}">${E[0]} ${esc(E[1])}</span></div>
+    <div class="tc-card-top"><b>🚌 ${esc(c.movil || '¿bus?')}</b><small>${esc(c.placa || '')}</small>${c.origen === 'HOJA' ? '<small class="tc-hoja" title="La llegada la trajo la hoja del taller">📄 hoja</small>' : c.origen === 'PORTERIA' ? '<small class="tc-hoja tc-port-chip" title="La llegada la registró portería desde su link">🚪 portería</small>' : ''}${tpreDelCaso(c.id).length ? '<small class="tc-hoja tc-pre-chip" title="Entró por una incidencia del preoperacional">⚠️ preoperacional</small>' : ''}<span class="tc-etapa tc-e-${e}">${E[0]} ${esc(E[1])}</span></div>
     <div class="tc-card-l">${c.salida ? `Salió ${esc(prvFH(c.salida.en))} · estuvo ${esc(tcDur(c.llegada.en, c.salida.en))}` : `Llegó ${esc(prvFH(c.llegada.en))} · hace ${esc(tcDur(c.llegada.en, ahora))}`}</div>
     <div class="tc-card-l tc-txt">${esc((c.diag ? c.diag.diagnostico : c.relato) || 'Sin descripción')}</div>
     ${ot ? `<div class="tc-card-l">🧾 ${esc(ot.numero)} · ${esc(ot.mecanico)} · trabajos ${hechos}/${(ot.trabajos || []).length}${rep}</div>` : ''}
     ${c.en_hoja === false ? '<div class="tc-card-l tc-ojo">⚠️ Esta llegada ya no está en la hoja</div>' : ''}
     ${acc ? `<div class="prv-acc tc-acc">${acc}</div>` : ''}</div>`;
+}
+
+// ⚠️ Las incidencias del preoperacional en el tablero (sql/275)
+const tpreBus = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');   // = _tpreop_bus en la base
+// El caso abierto del mismo bus (en el ejemplo se calcula; en la base lo trae la lista)
+const tpreCasoAb = (i) => (_tc.demo ? (tcLista().find((c) => !c.salida && tpreBus(c.movil) === tpreBus(i.movil)) || {}).id : i.caso_abierto);
+const tpreFallas = (i) => `<ul class="tc-lista tc-fallas">${(i.fallas || []).map((f) => `<li><b>${esc(f.pregunta)}</b>${f.comentario ? ` — ${esc(f.comentario)}` : ''}</li>`).join('') || '<li>Sin detalle de los puntos en MAL</li>'}</ul>`;
+function tpreComoSeCerro(i) {
+  if (i.decision === 'RESUELTA') return `✅ Resuelta sin entrar al taller${i.comentario ? `: ${i.comentario}` : ''}${i.decidio && i.decidio.nombre ? ` · ${i.decidio.nombre}` : ''}`;
+  if (i.decision === 'AL_TALLER' && i.caso_id != null) return `🔧 Atendida en el taller (caso ${i.caso_id})${i.atendido_en ? ` · salió ${prvFH(i.atendido_en)}` : ''}`;
+  return `Atendida desde la tabla del preoperacional${i.atendido_por ? ` por ${i.atendido_por}` : ''}${i.comentario_taller ? `: ${i.comentario_taller}` : ''}`;
+}
+function tpreCard(i) {
+  const caso = tpreCasoAb(i), b = (dec, t, prim) => `<button type="button" class="btn btn-sm${prim ? ' btn-primary' : ''}" data-tpre-acc="${dec}" data-id="${esc(i.id)}">${t}</button>`;
+  let est, nota = '', acc = '';
+  if (tprePorRevisar(i)) {
+    est = ['POR_REVISAR', '⚠️ Por revisar'];
+    acc = b('AL_TALLER', '🔧 Que entre al taller', true) + b('RESUELTA', '✅ Resuelta sin entrar');
+    if (caso) nota = `<div class="tc-card-l tc-ojo">🔧 Este bus ya está en el taller (caso ${esc(caso)}): si lo manda al taller, se junta con ese caso.</div>`;
+  } else if (tpreAbierta(i)) {
+    est = i.caso_id != null ? ['EN_TALLER', '🔧 En el taller'] : ['ESPERA', '⏳ Esperando que entre'];
+    nota = `<div class="tc-card-l">${i.caso_id != null ? `En el caso ${esc(i.caso_id)} del taller: queda atendida cuando el bus salga.`
+      : 'Se junta sola con el caso cuando portería registre la llegada del bus, y queda atendida cuando el bus salga.'}${i.decidio && i.decidio.nombre ? ` <small>· ${esc(i.decidio.nombre)}, ${esc(prvFH(i.decidio.en))}</small>` : ''}</div>`;
+    if (i.caso_id == null) acc = b('RESUELTA', '✅ Ya se resolvió sin entrar');
+  } else {
+    est = ['ATENDIDA', '✅ Atendida'];
+    nota = `<div class="tc-card-l">${esc(tpreComoSeCerro(i))}</div>`;
+  }
+  const ficha = i.caso_id != null && tcCaso(i.caso_id) ? ` data-tc-ficha="${esc(i.caso_id)}" tabindex="0" title="Ver el caso del taller"` : '';
+  return `<div class="tc-card tc-pre-card tc-c-PRE_${est[0]}"${ficha}>
+    <div class="tc-card-top"><b>🚌 ${esc(i.movil || '¿bus?')}</b><small>${esc(i.placa || '')}</small><span class="tc-etapa tc-e-PRE_${est[0]}">${esc(est[1])}</span></div>
+    <div class="tc-card-l">Preoperacional ${esc(prvFH(i.en || i.fecha))}${i.conductor ? ` · ${esc(i.conductor)}` : ''}${i.kms != null ? ` · ${pstNum(i.kms)} km` : ''}</div>
+    ${tpreFallas(i)}${nota}
+    ${acc ? `<div class="prv-acc tc-acc">${acc}</div>` : ''}</div>`;
+}
+function tpreSeccion() {
+  if (!_tc.demo && _tpre.sin) return '';
+  if (!_tc.demo && !_tpre.D) return _tpre.err ? `<div class="pf-aviso ambar">⚠️ No se pudieron traer las incidencias del preoperacional: ${esc(_tpre.err)}</div>` : '';
+  const L = tpreLista(), rev = L.filter(tprePorRevisar), ab = L.filter(tpreAbierta), at = L.filter((i) => !tprePorRevisar(i) && !tpreAbierta(i));
+  const desde = _tc.demo ? '' : bitDia(_tpre.D.desde);
+  const cards = (X) => `<div class="tc-cards">${X.map(tpreCard).join('')}</div>`;
+  return `<div class="rcu-box tc-sec tc-pre"><h4>⚠️ Incidencias del preoperacional por revisar <span class="tc-n${rev.length ? ' tc-n-rojo' : ''}">${rev.length}</span></h4>
+    <div class="rcu-nota">El conductor hace el preoperacional antes de salir y estos buses marcaron puntos en MAL. Decida si el bus entra al taller o si se resolvió sin entrar${desde ? `. Llegan las del ${esc(desde)} en adelante; las de antes se quedan como están` : ''}.</div>
+    ${rev.length ? cards(rev) : '<p class="rcu-nota">✅ No hay incidencias por revisar.</p>'}
+    ${_tpre.err && !_tc.demo ? `<p class="rcu-nota tc-ojo">⚠️ No se pudo actualizar la lista: ${esc(_tpre.err)}</p>` : ''}
+    ${ab.length ? `<h5 class="tc-pre-h">🔧 Mandadas al taller <span class="tc-n">${ab.length}</span></h5>${cards(ab)}` : ''}
+    ${at.length ? `<details class="tc-pre-at"><summary>✅ Atendidas en los últimos 30 días <span class="tc-n">${at.length}</span></summary>${cards(at)}</details>` : ''}</div>`;
+}
+// En el EJEMPLO: la decisión en memoria (igual que taller_preop_decidir)
+function tpreDemo(i, dec, com) {
+  const ahora = new Date().toISOString();
+  Object.assign(i, { decision: dec, comentario: com || null, decidio: { nombre: TC_YO.JEFE, en: ahora } });
+  if (dec === 'AL_TALLER') { const k = tpreCasoAb(i); i.caso_id = k == null ? null : k; i.pegada_en = k == null ? null : ahora; }
+  else Object.assign(i, { cerrada_en: ahora, estado: 'ATENDIDO', atendido_por: TC_YO.JEFE, atendido_en: ahora, comentario_taller: 'Resuelta sin entrar al taller: ' + com });
+  return i;
+}
+// Lo que pasa con las incidencias del ejemplo cuando un bus entra o sale (en la base lo hacen los disparadores de sql/275)
+function tpreDemoCaso(acc, c) {
+  const E = _tc.ej, ahora = new Date().toISOString();
+  if (!E || !E.pre) return;
+  E.pre.forEach((i) => {
+    if (acc === 'LLEGADA' && tpreAbierta(i) && i.caso_id == null && tpreBus(i.movil) === tpreBus(c.movil)) Object.assign(i, { caso_id: c.id, pegada_en: ahora });
+    if (acc === 'SALIDA' && i.caso_id != null && String(i.caso_id) === String(c.id) && !i.cerrada_en) {
+      Object.assign(i, { cerrada_en: ahora, estado: 'ATENDIDO', atendido_por: TC_YO.JEFE, atendido_en: ahora,
+        comentario_taller: `Atendida en el taller (caso ${c.id}${c.ot ? ', ' + c.ot.numero : ''}).` });
+    }
+  });
+}
+// La ventana para decidir: «🔧 Que entre al taller» (comentario opcional) o «✅ Resuelta sin entrar» (qué se hizo)
+function tpreForm(dec, id) {
+  const i = tpreLista().find((x) => String(x.id) === String(id));
+  if (!i || (dec !== 'AL_TALLER' && dec !== 'RESUELTA')) return;
+  const caso = tpreCasoAb(i), alTaller = dec === 'AL_TALLER';
+  const m = dcModal('tpre-form', `${alTaller ? '🔧 Que entre al taller' : '✅ Resuelta sin entrar al taller'} · bus ${i.movil || '¿?'}`, 'prv-card');
+  document.body.appendChild(m);
+  const b = m.querySelector('.iv-modal-body'), ok = m.querySelector('[data-ok]'), er = m.querySelector('[data-err]');
+  er.hidden = true; ok.hidden = false; ok.disabled = false;
+  ok.textContent = alTaller ? '🔧 Que entre al taller' : '✅ Marcarla resuelta';
+  b.innerHTML = `<div class="bit-form">
+    <p class="rcu-nota bit-a-cab">🚌 ${esc(i.movil || '')} ${esc(i.placa || '')} · preoperacional ${esc(prvFH(i.en || i.fecha))}${i.conductor ? ' · ' + esc(i.conductor) : ''}</p>
+    <div class="bit-texto"><span>Lo que marcó en MAL</span>${tpreFallas(i)}</div>
+    ${alTaller ? `<p>${caso ? `El bus ya está en el taller (caso ${esc(caso)}): la incidencia se junta con ese caso` : 'Queda esperando: cuando portería registre la llegada del bus, se junta sola con su caso'} y queda atendida en el preoperacional cuando el bus salga del taller.</p>
+      <label class="field"><span>Comentario <small>(opcional)</small></span><textarea rows="2" maxlength="500" data-f="com" placeholder="Por ejemplo: que lo traigan al terminar la jornada"></textarea></label>`
+    : `<label class="field"><span>¿Qué se hizo para resolverla? *</span><textarea rows="3" maxlength="500" data-f="com" placeholder="Por ejemplo: se cambió el bombillo en el patio"></textarea></label>
+      <p class="rcu-nota">Queda atendida en el preoperacional con este comentario y su nombre.</p>`}
+    ${_tc.demo ? '<p class="rcu-nota">🧪 Ejemplo: no se guarda.</p>' : ''}</div>`;
+  ok.onclick = async () => {
+    const falla = (t) => { er.textContent = t; er.hidden = false; };
+    er.hidden = true;
+    const com = (b.querySelector('[data-f="com"]').value || '').trim();
+    if (!alTaller && com.length < 3) return falla('Escriba qué se hizo para resolverla.');
+    let x;
+    if (_tc.demo) x = tpreDemo(i, dec, com);
+    else {
+      const prev = ok.textContent;
+      ok.disabled = true; ok.textContent = 'Guardando…';
+      try {
+        const { data, error } = await sb.rpc('taller_preop_decidir', { p_id: i.id, p_decision: dec, p_comentario: com || null });
+        if (error) throw error;
+        if (!data || data.ok === false) { falla((data && data.error) || 'No se pudo guardar.'); return; }
+        x = data.incidencia || i;
+        const L = (_tpre.D && _tpre.D.incidencias) || [], k = L.findIndex((z) => String(z.id) === String(x.id));
+        if (k >= 0) L[k] = x;
+      } catch (e) { falla(tpreSinBase(e) ? 'La base todavía no tiene las incidencias del preoperacional: falta aplicar sql/275.' : tcFalta(e)); return; }
+      finally { ok.disabled = false; ok.textContent = prev; }
+    }
+    m.hidden = true;
+    toast((_tc.demo ? '🧪 ' : '✅ ') + (!alTaller ? `Incidencia del bus ${x.movil} atendida: resuelta sin entrar al taller.`
+      : x.caso_id != null ? `La incidencia del bus ${x.movil} se juntó con el caso ${x.caso_id} del taller: queda atendida cuando el bus salga.`
+      : `Bus ${x.movil} mandado al taller: la incidencia se junta sola con su caso cuando portería registre la llegada.`), 'ok');
+    if (!_tc.demo) tpreNumero(tpreLista().filter(tprePorRevisar).length);   // el número del menú es solo de lo real
+    tcPintar();
+    if (!_tc.demo) tcCargar();
+  };
+  m.hidden = false;
+  b.querySelector('[data-f="com"]').focus();
 }
 
 function tcPintar() {
@@ -47438,8 +47632,8 @@ function tcPintar() {
   if (_tc.mec && !mecs.includes(_tc.mec)) _tc.mec = '';
   const delMec = (c) => !_tc.mec || (c.ot && c.ot.mecanico === _tc.mec);
   const pend = {
-    PORTERIA: de('LISTO').length,
-    JEFE: de('POR_DIAGNOSTICAR', 'POR_ORDEN').length + C.filter(tcPuedeListo).length,
+    PORTERIA: tcPortPuede() ? de('LISTO').length : 0,   // al taller no le toca: la salida la registra portería
+    JEFE: de('POR_DIAGNOSTICAR', 'POR_ORDEN').length + C.filter(tcPuedeListo).length + tpreLista().filter(tprePorRevisar).length,
     COMPRAS: de('REPUESTOS').length,
     MECANICO: de('REPUESTOS', 'REPARACION').filter((c) => tcTrabPend(c).length).length,
   };
@@ -47452,16 +47646,18 @@ function tcPintar() {
   let cuerpo = '';
   if (V === 'TODO') {
     const col = (k) => `<div class="tc-col"><h4>${TC_ETAPA[k][0]} ${esc(TC_ETAPA[k][1])} <span class="tc-n">${de(k).length}</span></h4>${cards(de(k), 'TODO') || '<p class="rcu-nota">Ninguno</p>'}</div>`;
-    cuerpo = `<div class="tc-board">${['POR_DIAGNOSTICAR', 'POR_ORDEN', 'REPUESTOS', 'REPARACION', 'LISTO'].map(col).join('')}</div>${salieron()}`;
+    cuerpo = `${tpreSeccion()}<div class="tc-board">${['POR_DIAGNOSTICAR', 'POR_ORDEN', 'REPUESTOS', 'REPARACION', 'LISTO'].map(col).join('')}</div>${salieron()}`;
   } else if (V === 'PORTERIA') {
     cuerpo = `<div class="rcu-box tc-sec tc-port"><h4>🚪 Llega un bus al taller</h4><div class="rcu-nota">${_tc.demo ? 'Desde el celular: bus, conductor, kilometraje, qué le pasa y fotos. La hora queda sola.'
-        : 'Portería las registra desde su link en el celular (🔑 Portería: link y cuentas, arriba). Registre aquí solo una llegada que se haya quedado sin registrar: la hora queda sola.'}</div>
-        <div class="prv-acc"><button type="button" class="btn btn-primary" data-tc-acc="LLEGADA">➕ Registrar una llegada</button></div></div>
-      ${secc('✅ Listos para salir', de('LISTO'), 'PORTERIA', 'Ninguno está listo para salir.', 'El jefe de mantenimiento ya los dejó listos: registre la salida cuando el bus pase por la portería.')}
+        : tcPortPuede() ? 'Portería las registra desde su link en el celular (🔑 Portería: link y cuentas, arriba). Registre aquí solo una llegada que se haya quedado sin registrar: la hora queda sola.'
+        : 'Portería registra cada llegada y cada salida desde su link en el celular. Aquí ve los buses que ya están listos para salir y los que siguen en el taller.'}</div>
+        ${tcPortPuede() ? '<div class="prv-acc"><button type="button" class="btn btn-primary" data-tc-acc="LLEGADA">➕ Registrar una llegada</button></div>' : ''}</div>
+      ${secc('✅ Listos para salir', de('LISTO'), 'PORTERIA', 'Ninguno está listo para salir.', tcPortPuede() ? 'El jefe de mantenimiento ya los dejó listos: registre la salida cuando el bus pase por la portería.'
+        : 'Ya los dejó listos: portería registra la salida cuando el bus pase.')}
       ${secc('🔧 En el taller ahora', de('POR_DIAGNOSTICAR', 'POR_ORDEN', 'REPUESTOS', 'REPARACION'), '', 'No hay buses en el taller.', 'Todavía no pueden salir.')}
       ${salieron()}`;
   } else if (V === 'JEFE') {
-    cuerpo = `${secc('🔍 Por diagnosticar', de('POR_DIAGNOSTICAR'), 'JEFE', 'Ningún bus esperando diagnóstico.', 'Llegaron por portería: revíselos y anote el diagnóstico.')}
+    cuerpo = `${tpreSeccion()}${secc('🔍 Por diagnosticar', de('POR_DIAGNOSTICAR'), 'JEFE', 'Ningún bus esperando diagnóstico.', 'Llegaron por portería: revíselos y anote el diagnóstico.')}
       ${secc('🧾 Por armar la orden de trabajo', de('POR_ORDEN'), 'JEFE', 'Ningún diagnóstico sin orden.')}
       ${secc('✅ Trabajos terminados: déjelos listos para salir', C.filter(tcPuedeListo), 'JEFE', 'Ninguna orden con todos los trabajos hechos.')}
       ${secc('🔧 Órdenes abiertas', de('REPUESTOS', 'REPARACION').filter((c) => !tcPuedeListo(c)), 'JEFE', 'No hay órdenes abiertas.', 'Esperando repuestos o con trabajos por hacer.')}`;
@@ -47477,11 +47673,15 @@ function tcPintar() {
     ? `<div class="pf-aviso ambar tc-ej"><span class="tc-ej-txt">🧪 <b>Ejemplo con datos inventados.</b> Así funciona la bitácora dividida en pasos: cada persona ve solo lo que le toca.
         Nada se guarda en la base.</span> <span class="prv-acc"><button type="button" class="btn btn-sm btn-primary" data-tc-nuevo>➕ Empezar con un caso nuevo</button>
         <button type="button" class="btn btn-sm" data-tc-reiniciar>↺ Reiniciar el ejemplo</button><button type="button" class="btn btn-sm" data-tc-real>↩ Volver a los casos reales</button></span></div>`
-    : `<div class="pf-aviso tc-ej tc-info"><span class="tc-ej-txt">🚪 Portería del taller registra cada llegada y cada salida desde <b>su link en el celular</b> (bus, conductor, kilometraje,
+    : efIsAdmin() ? `<div class="pf-aviso tc-ej tc-info"><span class="tc-ej-txt">🚪 Portería del taller registra cada llegada y cada salida desde <b>su link en el celular</b> (bus, conductor, kilometraje,
         qué le pasa y fotos; la fecha y la hora las pone el sistema). Mientras el taller siga anotando en la hoja, esas llegadas también entran aquí solas desde el
         <b>${esc(bitDia(D.desde_hoja))}</b> (cada hora, de 6:20 a. m. a 7:20 p. m.); si es la misma llegada, se junta con la de portería. Los ingresos de antes se
-        quedan como están en la 📒 Bitácora de taller.</span>
-        <span class="prv-acc"><button type="button" class="btn btn-sm btn-primary" data-tc-port>🔑 Portería: link y cuentas</button><button type="button" class="btn btn-sm" data-tc-ejemplo>🧪 Ver un ejemplo</button></span></div>`;
+        quedan como están en la 📒 Bitácora de taller. ⚠️ Las incidencias del preoperacional las revisa el jefe de mantenimiento (cuenta de rol Taller).</span>
+        <span class="prv-acc"><button type="button" class="btn btn-sm btn-primary" data-tc-port>🔑 Portería: link y cuentas</button><button type="button" class="btn btn-sm" data-tc-ejemplo>🧪 Ver un ejemplo</button></span></div>`
+    : `<div class="pf-aviso tc-ej tc-info"><span class="tc-ej-txt">⚠️ Las <b>incidencias del preoperacional</b> le llegan aquí: decida si el bus entra al taller o si se resolvió sin entrar.
+        🚪 Portería registra cada llegada y cada salida desde su link en el celular; usted hace el diagnóstico, la orden de trabajo, lo de los repuestos y los
+        trabajos, y deja el bus listo para salir.</span>
+        <span class="prv-acc"><button type="button" class="btn btn-sm" data-tc-ejemplo>🧪 Ver un ejemplo</button></span></div>`;
   body.innerHTML = `<div class="rcu prv tc">${aviso}
     <div class="tc-proceso">${TC_PASOS.map((p, i) => `<div class="tc-p"><span class="tc-p-n">${i + 1}</span><b>${p[0]} ${esc(p[2])}</b><small>${esc(p[1])}</small></div>`).join('')}</div>
     <div class="prv-tabs tc-ver" role="group" aria-label="Ver como">${Object.keys(TC_ROL).map((r) => `<button type="button" class="rev-tab${V === r ? ' on' : ''}" data-tc-ver="${r}">${TC_ROL[r][0]} ${esc(TC_ROL[r][1])}${pend[r] ? ` <b>${pend[r]}</b>` : ''}</button>`).join('')}</div>
@@ -47498,6 +47698,8 @@ function tcPintar() {
     if (t('[data-tc-nuevo]')) { _tc.ver = 'PORTERIA'; tcPintar(); tcForm('LLEGADA'); return; }
     if (t('[data-tc-reiniciar]')) { if (confirm('¿Volver a empezar el ejemplo? Se pierde lo que haya hecho en él.')) { tcSemilla(); tcPintar(); } return; }
     if ((x = t('[data-tc-acc]'))) { tcForm(x.dataset.tcAcc, x.dataset.id); return; }
+    if ((x = t('[data-tpre-acc]'))) { tpreForm(x.dataset.tpreAcc, x.dataset.id); return; }
+    if (t('details.tc-pre-at > summary')) return;
     if ((x = t('[data-tc-ficha]'))) tcFicha(x.dataset.tcFicha);
   });
   w.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-tc-ficha]')) tcFicha(e.target.dataset.tcFicha); });
@@ -47539,6 +47741,7 @@ function tcFicha(id) {
   // si portería escogió «entró hace N minutos», la hora en que lo registró
   const tarde = c.llegada.anotado && Math.abs(toDate(c.llegada.anotado) - toDate(c.llegada.en)) > 120000 ? c.llegada.anotado : '';
   const FL = (c.fotos_lista || []).filter((f) => f.etapa === 'LLEGADA'), FS = (c.fotos_lista || []).filter((f) => f.etapa === 'SALIDA');
+  const PRE = tpreDelCaso(c.id);   // ⚠️ las incidencias del preoperacional que entraron con este caso (sql/275)
   const fotosHtml = (L) => (L.length ? `<div class="tc-fotos">${L.map((f) => `<a class="tc-foto" data-tc-foto-path="${esc(f.path)}" target="_blank" rel="noopener"><span>Cargando…</span></a>`).join('')}</div>` : '');
   m.querySelector('.iv-modal-body').innerHTML = `<div class="prv-ficha bit-ficha">
     <div><span class="tc-etapa tc-e-${tcEtapa(c)}">${TC_ETAPA[tcEtapa(c)].join(' ')}</span> <span class="rcu-nota">${esc(origen)}${c.correcciones ? ` · ✏️ ${c.correcciones} ${c.correcciones === 1 ? 'corrección' : 'correcciones'}` : ''}</span></div>
@@ -47546,6 +47749,8 @@ function tcFicha(id) {
     ${acc ? `<div class="prv-acc">${acc}</div>` : ''}
     ${sec('🚪', '1. Llegada (portería)', true, `<div class="prv-datos">${dato('Llegó', esc(prvFH(c.llegada.en)))}${tarde ? dato('Lo registró', esc(prvFH(tarde))) : ''}${dato('Conductor', esc(c.conductor || ''))}
       ${c.cedula ? dato('Cédula', esc(c.cedula)) : ''}${dato('Kilometraje', c.km != null ? pstNum(c.km) + ' km' : '')}${dato('Fotos', c.fotos ? `${c.fotos} 📷` : '')}</div>${texto('Lo que cuenta el conductor', c.relato)}${fotosHtml(FL)}${llegPor}`)}
+    ${PRE.length ? sec('⚠️', 'Incidencias del preoperacional', true, PRE.map((i) => `<div class="bit-texto"><span>Preoperacional ${esc(prvFH(i.en || i.fecha))}${i.conductor ? ' · ' + esc(i.conductor) : ''}</span>${tpreFallas(i)}</div>
+      ${texto('Comentario', i.comentario)}<p class="bit-quien">✍️ Lo mandó al taller ${esc((i.decidio && i.decidio.nombre) || '')}${i.decidio ? ' · ' + esc(prvFH(i.decidio.en)) : ''} · ${i.cerrada_en ? '✅ quedó atendida al salir el bus' : 'queda atendida cuando el bus salga'}</p>`).join('')) : ''}
     ${sec('🔍', '2. Diagnóstico (jefe de mantenimiento)', !!d, d ? `<div class="prv-datos">${dato('Por qué se revisó', esc(TC_REV[d.revision] || ''))}${dato('Tipo', esc(TC_TIPO[d.tipo] || d.tipo || ''))}
       ${dato('Sistemas', esc((d.sistemas || []).map(tcSist).join(', ')))}${dato('Salida estimada', esc(bitDia(d.estimada)))}</div>${texto('Diagnóstico', d.diagnostico)}${quien(d)}${corr('DIAGNOSTICO', 'Corregir el diagnóstico')}` : '', 'Todavía no se ha diagnosticado.')}
     ${sec('🧾', `3. Orden de trabajo${ot ? ' ' + esc(ot.numero) : ''}`, !!ot, ot ? `<div class="prv-datos">${dato('Mecánico', esc(ot.mecanico))}</div>
@@ -47765,6 +47970,7 @@ function tcDemo(acc, c, x) {
     const n = { id: ++E.n, origen: 'ERP', movil: x.movil, placa: bus ? bus[1] : '', conductor: x.conductor, km: +x.km, relato: x.relato, fotos: _tc.fotos,
       llegada: { en: ahora, por: TC_YO.PORTERIA } };
     E.casos.push(n);
+    tpreDemoCaso('LLEGADA', n);   // la incidencia que esperaba este bus se junta con el caso
     return n;
   }
   if (acc === 'DIAGNOSTICO') c.diag = { revision: x.revision, tipo: x.tipo, sistemas: x.sistemas, diagnostico: x.diagnostico, estimada: x.estimada, por: TC_YO.JEFE, en: ahora };
@@ -47776,7 +47982,7 @@ function tcDemo(acc, c, x) {
   if (acc === 'ENTREGA') c.ot.entrega = { en: new Date(x.en + ':00-05:00').toISOString(), recibe: x.recibe, por: TC_YO.COMPRAS, anotado: ahora };
   if (acc === 'TRABAJOS') c.ot.trabajos.forEach((t) => { if (x.hechos.includes(String(t.id)) && !t.hecho) t.hecho = { por: c.ot.mecanico, en: ahora }; });
   if (acc === 'LISTO') c.listo = { obs: x.obs, por: TC_YO.JEFE, en: ahora };
-  if (acc === 'SALIDA') c.salida = { conductor: x.conductor, km: x.km ? +x.km : null, obs: x.obs, por: TC_YO.PORTERIA, en: ahora };
+  if (acc === 'SALIDA') { c.salida = { conductor: x.conductor, km: x.km ? +x.km : null, obs: x.obs, por: TC_YO.PORTERIA, en: ahora }; tpreDemoCaso('SALIDA', c); }
   return c;
 }
 function tcAviso(acc, c, corrige) {
@@ -47797,6 +48003,7 @@ function tcAviso(acc, c, corrige) {
 function tcForm(acc, id) {
   const c = id ? tcCaso(id) : null;
   if (acc !== 'LLEGADA' && !c) return;
+  if ((acc === 'LLEGADA' || acc === 'SALIDA') && !tcPortPuede()) return;   // el taller no: las registra portería desde su link (sql/274)
   const corrige = !!c && !!((acc === 'DIAGNOSTICO' && c.diag) || (acc === 'OT' && c.ot) || (acc === 'PEDIDO' && c.ot && c.ot.pedido) || (acc === 'ENTREGA' && c.ot && c.ot.entrega));
   const TIT = { LLEGADA: '🚪 Llega un bus al taller', DIAGNOSTICO: '🔍 Diagnóstico', OT: '🧾 Orden de trabajo', PEDIDO: '🧩 Pedido de repuestos', ENTREGA: '📦 Entrega de repuestos',
     TRABAJOS: '🔧 Trabajos de la orden', LISTO: '✅ Listo para salir', SALIDA: '⬅️ Salida del taller' };
@@ -47828,8 +48035,10 @@ function tcForm(acc, id) {
       ${_tc.demo ? grupo('Fotos del daño', '<div class="prv-acc"><button type="button" class="btn btn-sm" data-tc-foto>📷 Tomar foto</button><span class="rcu-nota" data-tc-fotos>Sin fotos</span></div><small class="rcu-nota">En el ejemplo no se abre la cámara; en la app real se toman con el celular.</small>')
         : '<p class="rcu-nota">Las fotos se toman con el celular desde el link de portería.</p>'}`;
   } else if (acc === 'DIAGNOSTICO') {
-    const d = c.diag || {};
-    html = `${resumen}${grupo('¿Por qué se revisa? *', opc('rev', TC_REV, d.revision))}
+    const d = c.diag || {}, PRE = tpreDelCaso(c.id);
+    // si entró por una incidencia del preoperacional, sale marcado «Preoperacional» y con lo que marcó en MAL
+    html = `${resumen}${PRE.length ? `<div class="bit-texto"><span>⚠️ Lo que marcó en MAL en el preoperacional</span>${PRE.map(tpreFallas).join('')}</div>` : ''}
+      ${grupo('¿Por qué se revisa? *', opc('rev', TC_REV, d.revision || (PRE.length ? 'PREOPERACIONAL' : '')))}
       ${grupo('Tipo de mantenimiento *', opc('tipo', TC_TIPO, d.tipo))}
       ${grupo('Sistemas del vehículo * <small>(uno o varios)</small>', opc('sis', TC_SIS, d.sistemas || [], 'checkbox'))}
       ${campo('Diagnóstico: qué tiene el bus *', `<textarea rows="3" maxlength="2000" data-f="diagnostico">${esc(d.diagnostico || '')}</textarea>`)}

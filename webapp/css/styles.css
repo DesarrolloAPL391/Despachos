@@ -6096,6 +6096,25 @@ body:has(#msj-panel:not([hidden])) #msj-pila { display: none; }
 .tc-ojo { color: #b45309; font-weight: 600; }
 .tc-dias { margin-left: 8px; font: inherit; font-size: 12.5px; font-weight: 400; padding: 2px 6px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 .tc-vacio { margin: 0; }
+/* ⚠️ Incidencias del preoperacional que revisa el taller (tpre-, sql/275, 22/12/2026) */
+.tc-pre { background: #fffaf5; border-color: #f6d3b3; }
+.tc-pre-h { margin: 6px 0 0; font-size: 13.5px; color: #0b0b0b; }
+.tc-pre-at summary { cursor: pointer; font-weight: 600; font-size: 13.5px; margin: 4px 0; }
+.tc-pre-at .tc-cards { margin-top: 8px; }
+.tc-pre-card { cursor: default; }
+.tc-pre-card[data-tc-ficha] { cursor: pointer; }
+.tc-pre-card:not([data-tc-ficha]):hover { border-color: var(--border); box-shadow: none; }
+.tc-fallas { font-size: 12.5px; padding-left: 16px; line-height: 1.4; color: #3f3e3b; }
+.tc-c-PRE_POR_REVISAR { border-left-color: #dc2626; }
+.tc-c-PRE_ESPERA { border-left-color: #ca8a04; }
+.tc-c-PRE_EN_TALLER { border-left-color: #0284c7; }
+.tc-c-PRE_ATENDIDA { border-left-color: #16a34a; }
+.tc-e-PRE_POR_REVISAR { background: #fee2e2; color: #991b1b; }
+.tc-e-PRE_ESPERA { background: #fef9c3; color: #854d0e; }
+.tc-e-PRE_EN_TALLER { background: #e0f2fe; color: #075985; }
+.tc-e-PRE_ATENDIDA { background: #dcfce7; color: #166534; }
+.tc-pre-chip { background: #fff1e6; color: #9a3412; }
+.tc-n.tc-n-rojo { background: #b91c1c; color: #fff; }
 @media (max-width: 1100px) { .tc-proceso { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 640px) {
   .tc-proceso { grid-template-columns: repeat(2, minmax(0, 1fr)); }
