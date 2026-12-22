@@ -4189,6 +4189,17 @@ input.pqr-dest { width: 100%; min-width: 150px; font: inherit; font-size: 13px; 
 .port-tag.gris { background: #f1f1f1; color: #555; border-color: #ddd; }
 .port-ctl-res { font-size: 13px; color: var(--muted); }
 table.port-ctl tr.anulado td { opacity: .6; }
+/* 📋 Lista de carros (sql/277): todos los activos, con su ruta del parque; se desplaza sola dentro del paso */
+.port-opciones.lista { flex-direction: column; flex-wrap: nowrap; gap: 6px; max-height: 50vh; overflow: auto; padding: 2px; }
+.port-opciones.lista .port-op { width: 100%; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.port-op .port-op-ruta { margin-left: auto; }
+.port-lista-n { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+.port-aviso { margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; font-size: 14px; background: #fff7e6; border: 1px solid #f5c26b; color: #7a4b00; }
+.port-info { margin-top: 8px; padding: 8px 10px; border-radius: 10px; font-size: 14px; background: var(--grad-soft); border: 1px solid var(--border); }
+/* 🪪 el conductor por el carnet (sql/277) */
+.port-carnet { width: 100%; font-size: 17px; min-height: 52px !important; border-radius: 12px; }
+.port-o { display: flex; align-items: center; gap: 10px; margin: 10px 0; color: var(--muted); font-size: 13px; }
+.port-o::before, .port-o::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
 @media (max-width: 860px) {
   .port-grid { grid-template-columns: 1fr; }
   .port-hoy ul { max-height: none; }
@@ -4198,6 +4209,7 @@ table.port-ctl tr.anulado td { opacity: .6; }
   .port-paso { padding: 12px; gap: 10px; }
   .port-fila { flex-wrap: wrap; }
   .port-fila .btn { flex: 1 1 auto; }
+  .port-fila-bus input { flex: 1 1 100%; }   /* número o placa en su renglón; QR y 📋 Lista debajo */
 }
 
 /* ---------- 📷 QR obligatorio en cada despacho (sql/178) ---------- */
