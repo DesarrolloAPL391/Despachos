@@ -1556,10 +1556,21 @@
   <script type="module" src="js/app.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
-      // Cuando entra un service worker nuevo, recarga una sola vez para aplicar la versión
-      let refreshing = false;
+      // Cuando entra un service worker nuevo (se publicó una versión), la página recarga UNA vez para aplicarla.
+      // ESCALONADO (21/12/2026): antes todos los equipos abiertos recargaban en el mismo minuto y cada uno volvía a
+      // pedir todo: el API se saturó unos 10 minutos. Ahora cada equipo espera un rato al azar (15 s a 5 min) y, si
+      // tiene una ventana abierta (un formulario a medias), espera a que la cierre (hasta 10 min más). La primera
+      // instalación del service worker no recarga: la página ya se abrió con los archivos al día.
+      let yaHabia = !!navigator.serviceWorker.controller, refreshing = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (refreshing) return; refreshing = true; location.reload();
+        if (!yaHabia) { yaHabia = true; return; }
+        if (refreshing) return; refreshing = true;
+        const espera = 15000 + Math.floor(Math.random() * 285000), limite = Date.now() + espera + 600000;
+        const intentar = () => {
+          if (document.querySelector('.modal:not([hidden])') && Date.now() < limite) { setTimeout(intentar, 30000); return; }
+          location.reload();
+        };
+        setTimeout(intentar, espera);
       });
       const activar = (reg) => {
         // Si hay un SW nuevo esperando, actívalo ya (provoca controllerchange → recarga)
@@ -1572,6 +1583,7 @@
       };
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+          if (reg.active) yaHabia = true;   // ya estaba instalado (p. ej. tras Ctrl+Shift+R la página no queda controlada)
           // update() puede fallar de forma transitoria (GitHub Pages, red): se ignora en silencio
           // (la app sigue con la versión cacheada). Sin este .catch se veía un banner rojo alarmante.
           const upd = () => { try { const p = reg.update(); if (p && p.catch) p.catch(function () {}); } catch (e) {} };
