@@ -37606,6 +37606,7 @@ async function refreshMapa(fit) {
   // En modo "Ver seleccionados" el mapa PERSIGUE a los carros vigilados: re-encuadra en
   // cada refresco (aunque sea el automático de 60 s) para no perderles el rastro al moverse.
   renderMarkers(fit || (soloSeguidos && seguidos.size > 0));
+  tallerMapaCargar(); // 🔧 el letrero del taller, cada 2 minutos
 }
 // Crea el mapa Leaflet una sola vez (lo reusan la vista completa y la ventana flotante)
 function ensureFlotaMap() {
@@ -37622,6 +37623,7 @@ function ensureFlotaMap() {
   flotaMap.on('dragstart', _recMarcarUsoMapa);
   flotaMap.getContainer().addEventListener('wheel', _recMarcarUsoMapa, { passive: true });
   loadGeocercas(); // dibuja origen/destino/controles (piloto Laureles)
+  tallerMapaCargar(true); // 🔧 el taller de APL (sql/284)
 }
 // (Capa de tráfico de TomTom retirada: el botón 🚦 del mapa se eliminó por pedido.)
 
@@ -37677,6 +37679,90 @@ function drawGeocercas() {
       });
     }
   }
+}
+
+// ===== 🔧 EL TALLER DE APL EN EL MAPA (sql/284) =====
+// «puedes dibujar el taller en el mapa es importante» (23/12/2026). Se dibuja la MISMA zona con la que la base decide si un
+// bus entró o salió por la puerta (sql/283): «adentro» hasta r_adentro metros del punto y «la puerta» hasta r_afuera (ahí el
+// GPS parpadea y el bus se queda como estaba). Está en el mapa en vivo, en el flotante y en el 🛣️ Recorrido (es el mismo
+// mapa). Administración y coordinador ven además qué carros ve el GPS adentro, sus casos de la bitácora y los pasos por la
+// puerta; los demás (que solo ven los carros de sus rutas) ven la zona. El botón «🔧 Taller» (debajo del zoom) lleva allá.
+const _tmapa = { d: null, capa: null, pin: null, ctl: null, pedido: 0, cargando: false };
+async function tallerMapaCargar(forzar) {
+  if (!flotaMap || _tmapa.cargando) return;
+  if (!forzar && Date.now() - _tmapa.pedido < 120000) return;   // cada 2 minutos con el refresco del mapa
+  _tmapa.cargando = true; _tmapa.pedido = Date.now();
+  try {
+    const { data, error } = await sb.rpc('taller_mapa');
+    if (error || !data?.ok) return;   // silencioso: sin la función o sin permiso, el mapa sigue igual
+    _tmapa.d = data;
+    tallerMapaDibujar();
+  } catch (_) { /* no romper el mapa por esto */ } finally { _tmapa.cargando = false; }
+}
+function tallerMapaDibujar() {
+  const d = _tmapa.d; if (!flotaMap || !d) return;
+  if (!_tmapa.capa) _tmapa.capa = L.layerGroup().addTo(flotaMap);
+  const abierto = _tmapa.pin && _tmapa.pin.isPopupOpen();
+  _tmapa.capa.clearLayers();
+  const c = [d.lat, d.lon], n = d.ver ? (d.adentro || []).length : null;
+  L.circle(c, { radius: d.r_afuera, color: '#d97706', weight: 2, dashArray: '6 5', fillColor: '#f59e0b', fillOpacity: 0.08, interactive: false })
+    .addTo(_tmapa.capa);
+  const dentro = L.circle(c, { radius: d.r_adentro, color: '#b45309', weight: 2, fillColor: '#f59e0b', fillOpacity: 0.28 }).addTo(_tmapa.capa);
+  _tmapa.pin = L.marker(c, { title: 'Taller APL', zIndexOffset: -500, keyboard: false,
+    icon: L.divIcon({ className: 'taller-pin', iconSize: [0, 0], html: `<span>🔧 Taller APL${n != null ? ` · <b>${n}</b>` : ''}</span>` }) }).addTo(_tmapa.capa);
+  // en el celular, angosta y a la derecha del zoom y del botón 🔧 (si no, quedan encima de la ventana)
+  const ancho = Math.min(340, window.innerWidth - 112);
+  const op = { maxWidth: ancho, minWidth: Math.min(250, ancho), className: 'taller-popup', autoPanPaddingTopLeft: [96, 12], autoPanPaddingBottomRight: [12, 12] };
+  _tmapa.pin.bindPopup(tallerMapaPopup, op);
+  dentro.on('click', () => _tmapa.pin.openPopup());
+  if (abierto) _tmapa.pin.openPopup();
+  if (!_tmapa.ctl) {                  // el botón aparece cuando la base respondió (quien no puede, no lo ve)
+    const Ctl = L.Control.extend({
+      options: { position: 'topleft' },
+      onAdd() {
+        const b = L.DomUtil.create('button', 'taller-ctl');
+        b.type = 'button'; b.title = 'Ir al taller de APL (Colón)'; b.innerHTML = '🔧 <span>Taller</span>';
+        L.DomEvent.disableClickPropagation(b);
+        L.DomEvent.on(b, 'click', (e) => { L.DomEvent.preventDefault(e); tallerMapaIr(); });
+        return b;
+      },
+    });
+    _tmapa.ctl = new Ctl(); flotaMap.addControl(_tmapa.ctl);
+  }
+}
+function tallerMapaIr() {
+  const d = _tmapa.d; if (!flotaMap || !d) return;
+  flotaMap.once('moveend', () => _tmapa.pin && _tmapa.pin.openPopup());
+  flotaMap.flyTo([d.lat, d.lon], 18, { duration: 0.8 });
+  tallerMapaCargar(true);
+}
+// La ventana del taller: la zona explicada y, a administración, los carros adentro, los casos y los pasos por la puerta
+function tallerMapaPopup() {
+  const d = _tmapa.d || {}, h = [];
+  h.push(`<div class="tmap-pop"><div class="tmap-tit">🔧 Taller APL <small>Cra 48 #39, Colón</small></div>
+    <div class="tmap-ley"><span><i class="tmap-sw a"></i> Adentro: hasta ${esc(d.r_adentro)} m</span><span><i class="tmap-sw p"></i> La puerta: de ${esc(d.r_adentro)} a ${esc(d.r_afuera)} m</span></div>
+    <p class="tmap-nota">Con esta zona el GPS decide si un carro entró o salió. En la puerta el GPS «parpadea»: el carro sigue como estaba hasta que entra del todo o se aleja.</p>`);
+  if (!d.ver) return h.join('') + '</div>';
+  const cas = new Map((d.casos || []).map((x) => [x.movil, x])), ad = d.adentro || [], enAd = new Set(ad.map((x) => x.movil));
+  const etq = (c) => { const E = TC_ETAPA[c.etapa] || ['🔧', c.etapa || '']; return `<span class="tmap-tag${c.etapa === 'LISTO' ? ' ok' : ''}">${E[0]} ${esc(E[1])}</span>`; };
+  const linAd = (x) => {
+    const c = cas.get(x.movil), sin = x.gps && portMin(x.gps) > 60;
+    // sin «desde»: ya estaba adentro cuando empezó a vigilarse la puerta (sql/283)
+    return `<li><b>🚌 ${esc(x.movil)}</b> <small>${x.desde ? `desde ${esc(portCuando(x.desde))}` : `desde antes del ${esc(prvDia(d.iniciado).slice(0, 5))} ${esc(prvHora(d.iniciado))}`}</small>
+      ${c ? etq(c) : '<span class="tmap-tag gris" title="No tiene caso abierto en la bitácora del taller">sin caso</span>'}${sin ? ` <small class="tmap-ojo">⚠️ sin reporte hace ${esc(prvDur(portMin(x.gps)))}</small>` : ''}</li>`;
+  };
+  h.push(`<div class="tmap-sec">📍 El GPS ve <b>${ad.length}</b> ${ad.length === 1 ? 'carro' : 'carros'} adentro</div>
+    <ul class="tmap-l">${ad.map(linAd).join('') || '<li><small>Ninguno.</small></li>'}</ul>`);
+  const fuera = (d.casos || []).filter((c) => !enAd.has(c.movil));
+  if (fuera.length) {
+    h.push(`<div class="tmap-sec">🔧 En la bitácora, pero el GPS no lo ve aquí: <b>${fuera.length}</b></div>
+      <p class="tmap-nota">Puede que haya salido sin registro de portería.</p>
+      <ul class="tmap-l">${fuera.map((c) => `<li><b>🚌 ${esc(c.movil)}</b> <small>lleva ${esc(prvDur(portMin(c.desde)))}</small> ${etq(c)}${c.casos > 1 ? ` <small>(${c.casos} casos)</small>` : ''}</li>`).join('')}</ul>`);
+  }
+  const P = d.pasos || [];
+  h.push(`<div class="tmap-sec">🚪 Por la puerta (últimas 12 h)</div><ul class="tmap-l">${P.map((p) => `<li>${p.sentido === 'ENTRADA' ? '⬇️ Entró' : '⬆️ Salió'} <b>🚌 ${esc(p.movil)}</b> <small>${esc(portCuando(p.en))}</small></li>`).join('')
+    || '<li><small>El GPS no ha visto pasar carros.</small></li>'}</ul>`);
+  return h.join('') + '</div>';
 }
 
 // ---- Editor de geocercas (admin) ----
