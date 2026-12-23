@@ -817,7 +817,7 @@ function buildSidebar() {
   aplicarMenuOculto();   // ☰ en el computador: menú oculto o a la vista, como lo dejó (auditores y administración)
   const nav = $('sidebar'); nav.innerHTML = '';
   // Vigilante: una sola pantalla
-  if (isVigilante()) { addNavAction(nav, '🚪', 'Portería', openPorteria, 'nav-porteria'); return; }
+  if (isVigilante()) { const mf = $('map-fab'); if (mf) mf.hidden = true; addNavAction(nav, '🚪', 'Portería', openPorteria, 'nav-porteria'); return; }
   // Liquidaciones (sql/243): solo su módulo, abierto, y sin el 🗺️ flotante
   if (isLiquidaciones()) { const mf = $('map-fab'); if (mf) mf.hidden = true; addNavLiq(nav, true); return; }
   // Nómina (sql/266): sus ingresos y retiros, los empleados y las vacaciones, sin el 🗺️ flotante
@@ -1286,7 +1286,8 @@ function leerLS(k) { try { return localStorage.getItem(k); } catch { return null
 function guardarLS(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* navegador sin almacenamiento */ } }
 function aplicarMenuOculto() {
   const app = document.getElementById('app');
-  const ocultar = vistaAmplia() && leerLS('apl_menu_oculto') === '1';
+  // 🚪 el vigilante solo tiene la Portería: en la tablet el menú lateral sobra (23/12/2026, «lo ven en una tablet»)
+  const ocultar = (typeof isVigilante === 'function' && isVigilante()) || (vistaAmplia() && leerLS('apl_menu_oculto') === '1');
   app.classList.toggle('menu-oculto', ocultar);
   if (!ocultar && esEscritorio() && $('sidebar').classList.contains('open')) closeMenu();   // salió del modo amplio con el menú encima
   const b = $('menu-toggle');
@@ -38252,7 +38253,26 @@ $('perfil-kick-btn').addEventListener('click', async () => {
 // («carro que registre en la portería no tiene que abrir en la hoja de resumen»: eso será para la 36i, cuando
 // el usuario diga cómo). El Resumen lo sigue abriendo el despachador.
 // A la pantalla no llega ninguna cédula: la lista trae el id del perfil y la búsqueda solo el nombre.
-const _port = { datos: null, bus: null, rutaSug: null, cond: null, modo: 'cedula', foto: null, fotoUrl: null, enviando: false, lista: false };
+// 23/12/2026 (sql/283): ENTRADA y SALIDA. Al escoger el carro el GPS propone si va entrando o saliendo (en la puerta del
+// taller de Colón el GPS «parpadea»: la base sigue a cada bus con un margen y sabe si estaba adentro o afuera); el
+// vigilante lo puede cambiar. Lo que ENTRA queda en los Casos del taller; lo que SALE cierra sus casos aunque el taller no
+// lo haya gestionado y dice cuánto estuvo. El vigilante ve quién entró y salió, cuántos carros hay en el taller y los que
+// el GPS vio pasar por la puerta sin registro. Pensado para la TABLET de la portería: sin menú lateral, contadores arriba
+// y el panel de la derecha fijo con pestañas.
+const _port = { datos: null, bus: null, rutaSug: null, cond: null, modo: 'cedula', foto: null, fotoUrl: null, enviando: false, lista: false,
+  sentido: null, sentidoManual: false, gps: null, gpsTok: 0, subida: null, tab: 'hoy', timer: null, okTimer: null };
+const portNuevo = () => Number(_port.datos?.v) >= 283;   // la base ya tiene la entrada y la salida (sql/283)
+const PORT_SENT = { ENTRADA: ['⬇️', 'Entró', 'entrada', 'va entrando'], SALIDA: ['⬆️', 'Salió', 'salida', 'va saliendo'] };
+const portMin = (iso) => (iso ? Math.max(0, (Date.now() - toDate(iso).getTime()) / 60000) : null);
+const portDist = (m) => (m == null ? '' : m >= 1000 ? `${(m / 1000).toLocaleString('es-CO', { maximumFractionDigits: 1 })} km` : `${m} m`);
+// «hoy a las 4:26 a. m.», «ayer a las 7:26 a. m.» o «el 21/12 a las …» (hora de Colombia): corto para la tablet
+function portCuando(iso) {
+  if (!iso) return '';
+  const dia = (d) => d.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+  const d = toDate(iso), k = dia(d), hoy = dia(new Date()), ayer = dia(new Date(Date.now() - 864e5));
+  const f = k === hoy ? 'hoy' : k === ayer ? 'ayer' : `el ${d.toLocaleDateString('es-CO', { day: '2-digit', month: '2-digit', timeZone: 'America/Bogota' })}`;
+  return `${f} a las ${prvHora(iso)}`;
+}
 const PORT_POR = { CEDULA: 'por cédula', LISTA: 'de la lista', CARNET: '🪪 por el carnet' };
 const portNorm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
 
@@ -38278,12 +38298,14 @@ function portPintarBase() {
     <div class="port-head">
       <div>
         <h2>🚪 Portería</h2>
-        <p class="port-sub">Registra el carro y el conductor que salen del patio, con la foto del conductor. El Resumen lo sigue abriendo el despachador.</p>
+        <p class="port-sub" data-port-sub>Registra el carro y el conductor que salen del patio, con la foto del conductor. El Resumen lo sigue abriendo el despachador.</p>
       </div>
       <span class="spacer"></span>
       <button type="button" class="btn btn-sm" data-port-recargar title="Actualizar">🔄</button>
       ${isAdmin() ? '<button type="button" class="btn btn-sm" data-port-control>📋 Control</button>' : ''}
     </div>
+    <div class="port-cont" data-port-cont hidden></div>
+    <div class="port-msg ok port-ok" data-port-ok role="status" hidden></div>
     <div class="port-grid">
       <form class="port-form" autocomplete="off" novalidate>
         <section class="port-paso" data-paso="bus">
@@ -38292,7 +38314,7 @@ function portPintarBase() {
             <h3>🚌 El carro</h3>
             <div data-bus-busca>
               <div class="port-fila port-fila-bus">
-                <input type="search" inputmode="numeric" data-bus-buscar placeholder="Número o placa del carro" aria-label="Número o placa del carro">
+                <input type="search" inputmode="numeric" data-bus-buscar placeholder="Número o placa" aria-label="Número o placa del carro">
                 <button type="button" class="btn" data-bus-qr title="Escanear el QR del carro">📷 QR</button>
                 <button type="button" class="btn" data-bus-lista aria-expanded="false" title="Ver la lista de todos los carros">📋 Lista</button>
               </div>
@@ -38300,6 +38322,14 @@ function portPintarBase() {
               <div class="port-opciones" data-bus-opciones></div>
             </div>
             <div class="port-elegido" data-bus-elegido hidden></div>
+            <div class="port-sentido" data-sentido-box hidden>
+              <div class="port-gps" data-gps></div>
+              <div class="port-sent-btns" role="group" aria-label="¿El carro entra o sale?">
+                <button type="button" class="port-sent ENTRADA" data-sentido="ENTRADA"><span>⬇️</span> Entra</button>
+                <button type="button" class="port-sent SALIDA" data-sentido="SALIDA"><span>⬆️</span> Sale</button>
+              </div>
+              <div data-sent-nota></div>
+            </div>
           </div>
         </section>
         <section class="port-paso" data-paso="ruta">
@@ -38308,6 +38338,17 @@ function portPintarBase() {
             <h3>🛣️ La ruta</h3>
             <select data-ruta aria-label="Ruta"><option value="">Elige la ruta…</option></select>
             <p class="port-nota" data-ruta-nota>Al elegir el carro sale la ruta que tiene en el parque automotor.</p>
+          </div>
+        </section>
+        <section class="port-paso" data-paso="taller" hidden>
+          <span class="port-n">2</span>
+          <div class="port-cuerpo">
+            <h3>🔧 Qué le pasa al carro <small>(si el conductor lo dice)</small></h3>
+            <div class="port-fila port-fila-taller">
+              <input type="text" inputmode="numeric" data-km placeholder="Kilometraje" aria-label="Kilometraje" maxlength="9">
+              <input type="text" data-relato placeholder="Ej. frenos, luces, se recalienta, choque" aria-label="Qué le pasa al carro" maxlength="1000">
+            </div>
+            <p class="port-nota">Queda en la bitácora del taller para que lo revisen. Si no sabe, déjelo en blanco.</p>
           </div>
         </section>
         <section class="port-paso" data-paso="cond">
@@ -38347,12 +38388,15 @@ function portPintarBase() {
             </div>
           </div>
         </section>
-        <div class="port-msg" data-port-msg hidden></div>
-        <button type="submit" class="btn btn-primary port-enviar" data-enviar disabled>Registrar la salida</button>
+        <div class="port-pie">
+          <div class="port-msg" data-port-msg hidden></div>
+          <button type="submit" class="btn btn-primary port-enviar" data-enviar disabled>Registrar la salida</button>
+        </div>
       </form>
       <aside class="port-hoy">
-        <h3>Registrados hoy <small data-hoy-n></small></h3>
-        <ul data-hoy><li class="port-vacio">Cargando…</li></ul>
+        <div class="port-ptabs" role="tablist" data-ptabs hidden></div>
+        <h3 data-hoy-tit>Registrados hoy <small data-hoy-n></small></h3>
+        <div data-panel><ul data-hoy><li class="port-vacio">Cargando…</li></ul></div>
       </aside>
     </div>
   </div>`;
@@ -38361,6 +38405,17 @@ function portPintarBase() {
     const t = e.target;
     if (t.closest('[data-port-recargar]')) { portCargar(); return; }
     if (t.closest('[data-port-control]')) { openPorteriaControl(); return; }
+    let x;
+    if ((x = t.closest('[data-ptab]'))) { _port.tab = x.dataset.ptab; portPintarHoy(); if (x.closest('[data-port-cont]')) v.querySelector('.port-hoy').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    if ((x = t.closest('[data-sentido]'))) { if (x.closest('[data-port-msg]')) portMsg(''); portSentido(x.dataset.sentido, true); return; }
+    if ((x = t.closest('[data-port-bus]'))) {   // desde «En el taller» o «Sin registro»: el carro (y el sentido) en el formulario
+      portElegirBus(Number(x.dataset.portBus), x.dataset.portSent || null);
+      const f = v.querySelector('.port-form');
+      f.scrollTo({ top: 0, behavior: 'smooth' }); f.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (t.closest('[data-port-confirmar]')) { portEnviar(true); return; }
+    if (t.closest('[data-port-ok-cerrar]')) { portOk(''); return; }
     const b = t.closest('[data-bus-id]'); if (b) { portElegirBus(Number(b.dataset.busId)); return; }
     if (t.closest('[data-bus-cambiar]')) { portElegirBus(null); q('[data-bus-buscar]').focus(); return; }
     if (t.closest('[data-bus-qr]')) { portQr(); return; }
@@ -38378,6 +38433,7 @@ function portPintarBase() {
   q('[data-ced]').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); portBuscarCedula(); } });
   q('[data-ced]').addEventListener('input', () => { if (_port.cond) portElegirCond(null); });
   q('[data-ruta]').addEventListener('change', portRutaNota);
+  q('[data-km]').addEventListener('input', (e) => { const d = e.target.value.replace(/\D/g, '').slice(0, 7); if (e.target.value !== d) e.target.value = d; });
   q('.port-form').addEventListener('submit', (e) => { e.preventDefault(); portEnviar(); });
 }
 
@@ -38392,12 +38448,20 @@ async function portCargar() {
   const sel = v.querySelector('[data-ruta]'), actual = sel.value;
   sel.innerHTML = '<option value="">Elige la ruta…</option>' + (_port.datos.rutas || []).map((r) => `<option value="${r.id}">${esc(r.nombre)}</option>`).join('');
   if (actual) sel.value = actual;
+  if (portNuevo()) v.querySelector('[data-port-sub]').textContent = 'Registra quién entra y quién sale del patio, con la foto del conductor. Lo que entra queda en la bitácora del taller.';
   if (_port.bus) {                    // el carro elegido puede haber cambiado (alguien le abrió el Resumen)
     const b = (_port.datos.buses || []).find((x) => x.id === _port.bus.id);
     _port.bus = b || null;
     portPintarBus();
   }
   portPintarBuses(); portPintarConductores(); portPintarHoy(); portEstado();
+  // la lista de la derecha se actualiza sola cada 2 minutos mientras la portería esté abierta (los pasos del GPS)
+  if (!_port.timer && portNuevo()) {
+    _port.timer = setInterval(() => {
+      if (currentView !== 'porteria') { clearInterval(_port.timer); _port.timer = null; return; }
+      if (document.visibilityState === 'visible' && !_port.enviando) portCargar();
+    }, 120000);
+  }
 }
 
 // ---- 1) el carro
@@ -38421,6 +38485,7 @@ function portPintarBuses() {
   const op = (b) => {
     const ruta = portRutaDe(b);
     return `<button type="button" class="port-op" data-bus-id="${b.id}"><b>${esc(b.numero)}</b> <small>${esc(b.placa || '')}</small>`
+      + (b.en_taller ? ' <small class="port-op-taller" title="Está en la bitácora del taller">🔧 en el taller</small>' : '')
       + (ruta ? ` <small class="port-op-ruta">🛣️ ${esc(ruta)}</small>` : '') + '</button>';
   };
   caja.innerHTML = l.length ? (_port.lista ? `<p class="port-lista-n">${l.length} carro${l.length === 1 ? '' : 's'} activo${l.length === 1 ? '' : 's'}${t ? ' con ese número o placa' : ''}. Toca el carro.</p>` : '') + l.map(op).join('')
@@ -38431,26 +38496,97 @@ function portLista(abrir, aviso) {
   const v = $('porteria-view'), av = v.querySelector('[data-bus-aviso]');
   av.hidden = !aviso; av.textContent = aviso || '';
   portPintarBuses();
-  if (abrir) v.querySelector('[data-bus-buscar]').focus();
+  if (abrir && !matchMedia('(pointer: coarse)').matches) v.querySelector('[data-bus-buscar]').focus();   // en la tablet el teclado taparía la lista
 }
-function portElegirBus(id) {
+function portElegirBus(id, sentido) {
   _port.bus = id == null ? null : (_port.datos?.buses || []).find((b) => b.id === id) || null;
   _port.rutaSug = _port.bus?.ruta_id || null;
+  // el sentido: el que se tocó en «Sin registro», o el que proponga el GPS cuando responda
+  _port.sentido = _port.bus && sentido ? sentido : null; _port.sentidoManual = !!(_port.bus && sentido);
+  _port.gps = null; _port.gpsTok++;
   const v = $('porteria-view'), sel = v.querySelector('[data-ruta]');
   if (_port.bus) { sel.value = _port.rutaSug ? String(_port.rutaSug) : ''; _port.lista = false; v.querySelector('[data-bus-aviso]').hidden = true; }
+  if (id != null && !_port.bus) toast('Ese carro no está activo en el parque automotor', 'err');
   portPintarBus(); portPintarBuses(); portRutaNota(); portEstado();
+  if (_port.bus && portNuevo()) portGpsBus();
 }
 function portPintarBus() {
   const v = $('porteria-view'), b = _port.bus, el = v.querySelector('[data-bus-elegido]');
   v.querySelector('[data-bus-busca]').hidden = !!b;
   el.hidden = !b;
-  if (!b) { el.innerHTML = ''; return; }
-  const ruta = portRutaDe(b);
+  if (!b) { el.innerHTML = ''; portPintarSentido(); return; }
+  const ruta = portRutaDe(b), ult = b.salio, S = ult && PORT_SENT[ult.sentido];
   el.innerHTML = `<div class="port-elegido-fila"><span class="port-chip">🚌 ${esc(b.numero)}</span><span>${esc(b.placa || '')}</span>
+      ${ruta ? `<small class="port-elegido-ruta">🛣️ ${esc(b.ruta_parque || ruta)}</small>` : ''}
       <span class="spacer"></span><button type="button" class="btn btn-sm" data-bus-cambiar>Cambiar</button></div>`
-    + (ruta ? `<p class="port-nota">🛣️ En el parque automotor: <b>${esc(b.ruta_parque || ruta)}</b></p>` : '')
-    + (b.salio ? `<div class="port-info">ℹ️ Este carro ya salió hoy por portería a las ${esc(b.salio.hora)} con ${esc(b.salio.conductor || '—')}.
-        Si sale otra vez, regístralo normal.</div>` : '');
+    + (ult ? `<div class="port-info">ℹ️ Su último registro hoy: ${S ? `${S[0]} <b>${S[1].toLowerCase()}</b>` : '<b>salió</b>'} a las ${esc(ult.hora)} con ${esc(ult.conductor || '—')}.</div>` : '');
+  portPintarSentido();
+}
+
+// ---- ⬇️⬆️ ¿entra o sale? Lo propone el GPS (sql/283); el vigilante lo puede cambiar
+async function portGpsBus() {
+  const tok = ++_port.gpsTok, b = _port.bus;
+  portPintarSentido();
+  let r;
+  try {
+    const { data, error } = await sb.rpc('porteria_gps', { p_vehiculo_id: b.id });
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'no respondió');
+    r = data;
+  } catch (e) { r = { error: e.message || String(e) }; }
+  if (tok !== _port.gpsTok || _port.bus !== b) return;   // ya escogió otro carro
+  _port.gps = r;
+  if (!_port.sentidoManual && r.sugerido) _port.sentido = r.sugerido;
+  portPintarSentido(); portEstado();
+}
+function portSentido(s, manual) {
+  if (!PORT_SENT[s]) return;
+  _port.sentido = s; if (manual) _port.sentidoManual = true;
+  portPintarSentido(); portEstado();
+}
+// Lo que ve el GPS, en palabras para el vigilante
+function portGpsTexto(G) {
+  if (!G) return '<div class="port-gps-l cargando">📍 Consultando el GPS del carro…</div>';
+  if (G.error) return `<div class="port-gps-l">📍 No se pudo consultar el GPS. Elige tú si entra o sale.</div>`;
+  const g = G.gps || {}, hace = g.min != null ? prvDur(g.min) : '', L = [];
+  const viejo = g.min != null && g.min > 10 ? ` <small>· último reporte hace ${esc(hace)}</small>` : '';
+  if (g.zona === 'ADENTRO') L.push(`📍 El GPS lo ve <b>adentro</b>${g.desde ? ` desde ${esc(portCuando(g.desde))}` : ''}${viejo}`);
+  else if (g.zona === 'PUERTA') L.push(`📍 El GPS lo ve <b>en la puerta</b> (a ${esc(portDist(g.dist))})${viejo}`);
+  else if (g.zona === 'AFUERA') L.push(`📍 El GPS lo ve <b>afuera</b>, a ${esc(portDist(g.dist))}${viejo}`);
+  else if (g.zona === 'LEJOS') L.push(`📍 El GPS lo ve <b>lejos</b>, a ${esc(portDist(g.dist))}${viejo}`);
+  else if (g.zona === 'VIEJO') L.push(`📍 El GPS de este carro no reporta hace ${esc(hace)}`);
+  else L.push('📍 Este carro no tiene GPS en la base');
+  if (g.paso && portMin(g.paso.en) <= 60) L.push(`🚪 El GPS lo vio <b>${g.paso.sentido === 'ENTRADA' ? 'entrar' : 'salir'}</b> a las ${esc(prvHora(g.paso.en))}`);
+  const T = G.taller;
+  if (T) {
+    const E = TC_ETAPA[T.etapa] || ['🔧', T.etapa || ''];
+    L.push(`🔧 Está en el taller desde ${esc(portCuando(T.desde))} · lleva <b>${esc(prvDur(portMin(T.desde)))}</b> · ${E[0]} ${esc(E[1])}${T.casos > 1 ? ` <small>(${T.casos} casos)</small>` : ''}`);
+  }
+  const por = G.por === 'GPS' ? 'Según el GPS' : G.por === 'TALLER' ? 'Figura en el taller' : G.por === 'PORTERIA' ? 'Su último registro fue una entrada' : '';
+  if (por && PORT_SENT[G.sugerido]) L.push(`<b class="port-gps-sug">→ ${esc(por)}: ${PORT_SENT[G.sugerido][3]}</b>`);
+  let h = L.map((x) => `<div class="port-gps-l">${x}</div>`).join('');
+  if (G.alerta === 'LEJOS') h += `<div class="port-alerta">⚠️ El GPS lo ve a ${esc(portDist(g.dist))} de aquí hace ${esc(hace)}. Revisa que sea el número del carro.</div>`;
+  if (G.alerta === 'CASO_AFUERA') h += '<div class="port-alerta">⚠️ Figura en el taller pero el GPS lo ve afuera: salió sin que lo registraran. Si ahora está entrando, registra la entrada.</div>';
+  return h;
+}
+function portPintarSentido() {
+  const v = $('porteria-view'); if (!v) return;
+  const box = v.querySelector('[data-sentido-box]'), nuevo = portNuevo(), b = _port.bus;
+  box.hidden = !b || !nuevo;
+  const s = nuevo ? _port.sentido : 'SALIDA';
+  v.querySelector('[data-paso="ruta"]').hidden = nuevo && s === 'ENTRADA';
+  v.querySelector('[data-paso="taller"]').hidden = !nuevo || s !== 'ENTRADA';
+  if (box.hidden) return;
+  const G = _port.gps;
+  v.querySelector('[data-gps]').innerHTML = portGpsTexto(G);
+  box.querySelectorAll('[data-sentido]').forEach((x) => { x.classList.toggle('on', x.dataset.sentido === s); x.setAttribute('aria-pressed', String(x.dataset.sentido === s)); });
+  const nota = [], T = G && G.taller;
+  if (G && G.por === 'GPS' && s && G.sugerido && s !== G.sugerido) nota.push(`⚠️ El GPS dice que ${PORT_SENT[G.sugerido][3]}. Revisa antes de registrar: queda anotado.`);
+  if (s === 'SALIDA' && T && !T.listo) nota.push(`⚠️ El taller todavía no lo ha dejado listo (va en «${esc((TC_ETAPA[T.etapa] || ['', T.etapa])[1])}»). Si sale igual, queda marcado <b>sin gestión del taller</b>.`);
+  if (s === 'SALIDA' && T && T.listo) nota.push('✅ El taller ya lo dejó listo para salir.');
+  if (s === 'ENTRADA') nota.push('🔧 Al registrar la entrada queda en la bitácora del taller.');
+  if (!s && G) nota.push('Toca si el carro <b>entra</b> o <b>sale</b>.');
+  v.querySelector('[data-sent-nota]').innerHTML = nota.map((x) => `<div class="${x.startsWith('⚠️') ? 'port-alerta' : 'port-nota'}">${x}</div>`).join('');
 }
 async function portQr() {
   const text = await openQrScanner('Apunta la cámara al QR del carro…');
@@ -38592,23 +38728,36 @@ async function portTomarFoto() {
 function portEstado() {
   const v = $('porteria-view'); if (!v || !v.querySelector('.port')) return;
   const ruta = Number(v.querySelector('[data-ruta]').value) || null;
+  const nuevo = portNuevo(), sent = nuevo ? _port.sentido : 'SALIDA', pideRuta = sent !== 'ENTRADA';
   const falta = [];
   if (!_port.bus) falta.push('el carro');
-  if (!ruta) falta.push('la ruta');
+  else if (!sent) falta.push('si entra o sale');
+  if (pideRuta && !ruta) falta.push('la ruta');
   if (!_port.cond) falta.push('el conductor');
   if (!_port.foto) falta.push('la foto');
   const btn = v.querySelector('[data-enviar]');
   btn.disabled = !!falta.length || _port.enviando;
   const lista = falta.length > 1 ? `${falta.slice(0, -1).join(', ')} y ${falta[falta.length - 1]}` : falta[0];
-  btn.textContent = _port.enviando ? 'Registrando…' : falta.length ? `Falta ${lista}` : '✅ Registrar la salida';
+  btn.textContent = _port.enviando ? 'Registrando…' : falta.length ? `Falta ${lista}` : `${PORT_SENT[sent][0]} Registrar la ${PORT_SENT[sent][2]}`;
+  btn.classList.toggle('entrada', !falta.length && sent === 'ENTRADA');
   v.querySelectorAll('.port-paso').forEach((s) => {
     const p = s.dataset.paso;
-    s.classList.toggle('listo', (p === 'bus' && !!_port.bus) || (p === 'ruta' && !!ruta) || (p === 'cond' && !!_port.cond) || (p === 'foto' && !!_port.foto));
+    s.classList.toggle('listo', (p === 'bus' && !!_port.bus && !!sent) || (p === 'ruta' && !!ruta) || p === 'taller' || (p === 'cond' && !!_port.cond) || (p === 'foto' && !!_port.foto));
   });
 }
 function portMsg(txt, tipo = '') {
   const el = $('porteria-view')?.querySelector('[data-port-msg]'); if (!el) return;
   el.hidden = !txt; el.className = `port-msg ${tipo}`; el.innerHTML = txt;
+}
+// Lo que quedó registrado: arriba (debajo de los contadores), se va solo al minuto y medio o con ✕
+function portOk(html) {
+  const v = $('porteria-view'), el = v?.querySelector('[data-port-ok]'); if (!el) return;
+  clearTimeout(_port.okTimer);
+  el.hidden = !html;
+  el.innerHTML = html ? `<button type="button" class="port-ok-x" data-port-ok-cerrar aria-label="Cerrar">✕</button>${html}` : '';
+  if (!html) return;
+  v.scrollTo({ top: 0, behavior: 'smooth' }); v.querySelector('.port-form').scrollTo({ top: 0, behavior: 'smooth' });
+  _port.okTimer = setTimeout(() => { el.hidden = true; }, 90000);
 }
 function portGps(ms = 6000) {
   return new Promise((resolve) => {
@@ -38620,53 +38769,153 @@ function portGps(ms = 6000) {
   });
 }
 
-async function portEnviar() {
+async function portEnviar(confirmar = false) {
   const v = $('porteria-view'), ruta = Number(v.querySelector('[data-ruta]').value) || null;
-  if (_port.enviando || !_port.bus || !ruta || !_port.cond || !_port.foto) { portEstado(); return; }
+  const nuevo = portNuevo(), sent = nuevo ? _port.sentido : 'SALIDA';
+  if (_port.enviando || !_port.bus || !sent || (sent !== 'ENTRADA' && !ruta) || !_port.cond || !_port.foto) { portEstado(); return; }
   if (!(await verificarSesionVigente())) return;
   _port.enviando = true; portEstado(); portMsg('Subiendo la foto…');
   try {
     const gps = await portGps();
     const uid = sessionUser?.id;
-    const path = `${uid}/${hoyServidor()}/${Date.now()}-${_port.bus.numero.replace(/[^0-9A-Za-z]/g, '')}.jpg`;
-    const up = await sb.storage.from('porteria').upload(path, _port.foto, { contentType: 'image/jpeg', upsert: false });
-    if (up.error) throw new Error('no se pudo subir la foto: ' + up.error.message);
-    portMsg('Registrando la salida…');
-    const { data, error } = await sb.rpc('porteria_registrar', {
+    // la misma foto ya subida (p. ej. al confirmar un caso viejo) no se vuelve a subir
+    let path = _port.subida && _port.subida.blob === _port.foto ? _port.subida.path : null;
+    if (!path) {
+      path = `${uid}/${hoyServidor()}/${Date.now()}-${_port.bus.numero.replace(/[^0-9A-Za-z]/g, '')}.jpg`;
+      const up = await sb.storage.from('porteria').upload(path, _port.foto, { contentType: 'image/jpeg', upsert: false });
+      if (up.error) throw new Error('no se pudo subir la foto: ' + up.error.message);
+      _port.subida = { blob: _port.foto, path };
+    }
+    portMsg(`Registrando la ${PORT_SENT[sent][2]}…`);
+    const km = Number(v.querySelector('[data-km]').value.replace(/\D/g, '')) || null;
+    const relato = v.querySelector('[data-relato]').value.trim() || null;
+    const params = {
       p_vehiculo_id: _port.bus.id, p_cedula: _port.cond.como === 'CEDULA' ? _port.cond.cedula : null,
-      p_perfil_id: _port.cond.como === 'LISTA' ? _port.cond.k : null, p_ruta_id: ruta, p_ruta_sugerida_id: _port.rutaSug,
-      p_foto_path: path, p_lat: gps?.lat ?? null, p_lon: gps?.lon ?? null, p_precision: gps?.prec ?? null,
+      p_perfil_id: _port.cond.como === 'LISTA' ? _port.cond.k : null, p_ruta_id: sent === 'ENTRADA' ? null : ruta,
+      p_ruta_sugerida_id: _port.rutaSug, p_foto_path: path, p_lat: gps?.lat ?? null, p_lon: gps?.lon ?? null, p_precision: gps?.prec ?? null,
       p_carnet: _port.cond.como === 'CARNET' ? _port.cond.carnet : null,
-    });
+    };
+    if (nuevo) Object.assign(params, { p_sentido: sent, p_km: sent === 'ENTRADA' ? km : null, p_relato: sent === 'ENTRADA' ? relato : null, p_confirmar: !!confirmar });
+    const { data, error } = await sb.rpc('porteria_registrar', params);
     if (error) throw error;
+    if (data?.confirmar) {   // figuraba en el taller de antes y no hay cómo saber que salió: que el vigilante confirme
+      portMsg(`⚠️ ${esc(data.error)}<div class="port-msg-acc"><button type="button" class="btn btn-primary" data-port-confirmar>⬇️ Sí, está entrando</button>
+        <button type="button" class="btn" data-sentido="SALIDA">⬆️ No: va saliendo</button></div>`, 'err');
+      return;
+    }
     if (!data?.ok) { portMsg(`⚠️ ${esc(data?.error || 'No se pudo registrar.')}`, 'err'); return; }
-    const aviso = data.perfil_activo ? '' : '<br>⚠️ El conductor no figura como ACTIVO en Gestión Humana: quedó marcado.';
     portLimpiar();
-    portMsg(`✅ ${data.repetido ? 'Ya estaba registrada' : 'Listo, quedó registrada la salida'}: carro <b>${esc(data.movil)}</b> · ${esc(data.conductor)} · ruta <b>${esc(data.ruta)}</b>${aviso}`, 'ok');
+    portMsg('');
+    portOk(portResultado(data));   // arriba, a la vista: el formulario vuelve al comienzo para el siguiente carro
+    if (nuevo) _port.tab = 'hoy';
     await portCargar();
-    v.querySelector('[data-bus-buscar]').focus();
+    // en la tablet NO: el teclado taparía media pantalla y el aviso de lo que quedó registrado
+    if (!matchMedia('(pointer: coarse)').matches) v.querySelector('[data-bus-buscar]').focus({ preventScroll: true });
   } catch (e) {
     portMsg(`No se pudo registrar: ${esc(e.message || e)}. Revisa la conexión e inténtalo otra vez.`, 'err');
   } finally { _port.enviando = false; portEstado(); }
 }
+// El mensaje después de registrar: qué quedó y qué pasó en el taller
+function portResultado(d) {
+  const S = PORT_SENT[d.sentido] || PORT_SENT.SALIDA, T = d.taller || {};
+  const dur = (a, b) => prvDur((toDate(b || new Date()).getTime() - toDate(a).getTime()) / 60000);
+  let h = `✅ ${d.repetido ? 'Ya estaba registrada' : 'Listo, quedó registrada'} la <b>${S[2]}</b>: carro <b>${esc(d.movil)}</b> · ${esc(d.conductor)}`;
+  if (d.sentido !== 'ENTRADA' && d.ruta) h += ` · ruta <b>${esc(d.ruta)}</b>`;
+  if (d.sentido === 'ENTRADA') {
+    if (T.ya_estaba) h += `<br>🔧 Ya estaba en la bitácora del taller desde ${esc(portCuando(T.desde))} (caso ${esc(T.caso)}).`;
+    else if (T.caso) h += `<br>🔧 Quedó en la bitácora del taller para que lo revisen (caso ${esc(T.caso)}).`;
+    if (T.cerrados) h += `<br>ℹ️ Figuraba en el taller de antes: ese caso se cerró como «salió sin registro»${T.fuente === 'GPS' ? ` (el GPS lo vio salir ${esc(portCuando(T.salio_en))})`
+      : T.fuente === 'DESPACHO' ? ` (lo despacharon a una ruta ${esc(portCuando(T.salio_en))})` : ''}.`;
+  } else if (d.sentido === 'SALIDA') {
+    if (T.casos) {
+      h += `<br>🔧 Estuvo en el taller <b>${esc(dur(T.desde, T.hasta))}</b> (entró ${esc(portCuando(T.desde))}).`;
+      if (T.sin_gestion) h += `<br>⚠️ El taller no lo había dejado listo (iba en «${esc((TC_ETAPA[T.etapa] || ['', T.etapa || ''])[1])}»): quedó marcado <b>sin gestión del taller</b>.`;
+    } else if (T.gps_desde) h += `<br>📍 No estaba en la bitácora del taller. El GPS lo veía adentro desde ${esc(portCuando(T.gps_desde))} (${esc(dur(T.gps_desde))}).`;
+    else if (d.taller) h += '<br>No estaba en la bitácora del taller.';
+  }
+  if (d.gps && d.gps.por === 'GPS' && d.gps.sugerido && d.sentido && d.gps.sugerido !== d.sentido) h += `<br>⚠️ El GPS decía que ${PORT_SENT[d.gps.sugerido][3]}: quedó anotado para revisar.`;
+  if (!d.perfil_activo) h += '<br>⚠️ El conductor no figura como ACTIVO en Gestión Humana: quedó marcado.';
+  return h;
+}
 function portLimpiar() {
   const v = $('porteria-view');
   _port.bus = null; _port.rutaSug = null; _port.foto = null; _port.lista = false;
+  _port.sentido = null; _port.sentidoManual = false; _port.gps = null; _port.gpsTok++; _port.subida = null;
   if (_port.fotoUrl) { URL.revokeObjectURL(_port.fotoUrl); _port.fotoUrl = null; }
   v.querySelector('[data-bus-buscar]').value = '';
   v.querySelector('[data-bus-aviso]').hidden = true; portCondAviso('');
   v.querySelector('[data-ruta]').value = '';
+  v.querySelector('[data-km]').value = ''; v.querySelector('[data-relato]').value = '';
   const img = v.querySelector('[data-foto-img]'); img.hidden = true; img.removeAttribute('src');
   v.querySelector('[data-foto]').textContent = '📷 Tomar la foto';
   portPintarBus(); portElegirCond(null); portRutaNota();
 }
 
-// ---- lo registrado hoy
+// ---- el panel de la derecha: lo registrado hoy, los carros en el taller y lo que el GPS vio pasar sin registro.
+// Arriba, los contadores grandes (la tablet de la portería): tocar uno abre su pestaña.
 function portPintarHoy() {
-  const v = $('porteria-view'), l = _port.datos?.hoy_registros || [];
+  const v = $('porteria-view'), D = _port.datos || {}, l = D.hoy_registros || [], nuevo = portNuevo();
   const vivos = l.filter((r) => !r.anulado);
+  const cont = v.querySelector('[data-port-cont]'), tabs = v.querySelector('[data-ptabs]');
+  cont.hidden = !nuevo; tabs.hidden = !nuevo; v.querySelector('[data-hoy-tit]').hidden = nuevo;
+  v.querySelector('.port').classList.toggle('port-v283', nuevo);   // la pantalla de la tablet (styles.css)
+  if (!nuevo) { portPintarHoyLista(l, vivos); return; }
+  const ent = vivos.filter((r) => r.sentido === 'ENTRADA').length, sal = vivos.filter((r) => r.sentido !== 'ENTRADA').length;
+  const tall = D.taller || [], pasos = D.pasos || [], G = D.gps || {};
+  const tile = (tab, cls, ico, n, t, sub) => `<button type="button" class="port-cnt ${cls}${_port.tab === tab ? ' on' : ''}" data-ptab="${tab}">
+      <span class="port-cnt-ico">${ico}</span><b>${n}</b><span>${t}</span>${sub ? `<small>${sub}</small>` : ''}</button>`;
+  cont.innerHTML = tile('hoy', 'ENTRADA', '⬇️', ent, 'Entraron hoy') + tile('hoy', 'SALIDA', '⬆️', sal, 'Salieron hoy')
+    + tile('taller', 'TALLER', '🔧', tall.length, tall.length === 1 ? 'Carro en el taller' : 'Carros en el taller', G.adentro != null ? `📍 el GPS ve ${G.adentro} adentro` : '')
+    + tile('gps', `GPS${pasos.length ? ' hay' : ''}`, '📍', pasos.length, 'Sin registro', 'según el GPS');
+  const T = [['hoy', `Hoy <b>${vivos.length}</b>`], ['taller', `🔧 En el taller <b>${tall.length}</b>`], ['gps', `📍 Sin registro <b${pasos.length ? ' class="hay"' : ''}>${pasos.length}</b>`]];
+  tabs.innerHTML = T.map(([k, t]) => `<button type="button" role="tab" aria-selected="${_port.tab === k}" class="${_port.tab === k ? 'on' : ''}" data-ptab="${k}">${t}</button>`).join('');
+  const panel = v.querySelector('[data-panel]');
+  if (_port.tab === 'taller') {
+    const fila = (c) => {
+      const E = TC_ETAPA[c.etapa] || ['🔧', c.etapa || ''], g = c.gps || {};
+      const gb = g.zona === 'ADENTRO' ? '<small class="port-tl-gps">📍 adentro</small>'
+        : ['AFUERA', 'LEJOS'].includes(g.zona) && g.min <= 120 ? `<small class="port-tl-gps ojo" title="Puede que haya salido sin registro">⚠️ el GPS lo ve afuera (${esc(portDist(g.dist))})</small>` : '';
+      const dentro = `<b>🚌 ${esc(c.movil)}</b> <small>${esc(c.placa || '')}</small><span class="port-tl-dur">lleva <b>${esc(prvDur(portMin(c.desde)))}</b></span>
+        <span class="port-tag${c.etapa === 'LISTO' ? ' ok' : ''}">${E[0]} ${esc(E[1])}</span>${gb}`;
+      return `<li>${c.vehiculo_id ? `<button type="button" class="port-tl" data-port-bus="${c.vehiculo_id}" data-port-sent="SALIDA" title="Registrar la salida de este carro">${dentro}</button>` : `<div class="port-tl">${dentro}</div>`}</li>`;
+    };
+    const sin = G.sin_caso || [];
+    panel.innerHTML = `<p class="port-nota port-panel-nota">Los carros que están en la bitácora del taller, el que más lleva primero. Cuando uno salga, tócalo para registrar la salida.</p>
+      <ul class="port-tll">${tall.map(fila).join('') || '<li class="port-vacio">No hay carros en el taller.</li>'}</ul>
+      ${sin.length ? `<details class="port-sincaso"><summary>📍 El GPS ve ${sin.length} ${sin.length === 1 ? 'carro' : 'carros'} adentro que no ${sin.length === 1 ? 'está' : 'están'} en la bitácora</summary>
+        <p>${sin.map((x) => `<b>${esc(x.movil)}</b>`).join(' · ')}</p><p class="port-nota">Si alguno entró sin registro, búscalo arriba y registra la entrada.</p></details>` : ''}`;
+  } else if (_port.tab === 'gps') {
+    panel.innerHTML = `<p class="port-nota port-panel-nota">${G.iniciado ? 'El GPS los vio pasar por la puerta hoy y nadie los registró. Toca uno para registrarlo.' : 'El GPS todavía no está vigilando la puerta.'}</p>
+      <ul class="port-tll">${pasos.map((p) => {
+        const S = PORT_SENT[p.sentido], txt = `<span class="port-hora">${esc(p.hora)}</span><span class="port-sent-tag ${p.sentido}">${S[0]} ${S[1]}</span><b>🚌 ${esc(p.movil || '¿?')}</b>`;
+        return `<li>${p.vehiculo_id ? `<button type="button" class="port-tl" data-port-bus="${p.vehiculo_id}" data-port-sent="${p.sentido}" title="Registrar este carro">${txt}<span class="port-tl-ir">Registrar ›</span></button>` : `<div class="port-tl">${txt}</div>`}</li>`;
+      }).join('') || '<li class="port-vacio">✅ Todo lo que el GPS vio pasar está registrado.</li>'}</ul>`;
+  } else {
+    panel.innerHTML = '<ul data-hoy></ul>';
+    portPintarHoyLista(l, vivos);
+  }
+}
+// La lista de lo registrado hoy (con el sentido, lo del taller y si el GPS lo confirma)
+function portPintarHoyLista(l, vivos) {
+  const v = $('porteria-view'), ul = v.querySelector('[data-hoy]');
   v.querySelector('[data-hoy-n]').textContent = vivos.length ? `· ${vivos.length}` : '';
-  v.querySelector('[data-hoy]').innerHTML = l.length ? l.map((r) => {
+  if (!ul) return;
+  ul.innerHTML = l.length ? l.map((r) => {
+    if (r.sentido) {
+      const S = PORT_SENT[r.sentido], T = r.taller || {}, extra = [];
+      if (r.sentido === 'SALIDA' && r.ruta) extra.push(`🛣️ ${esc(r.ruta)}`);
+      if (r.sentido === 'ENTRADA' && (T.caso || r.caso_id)) extra.push(T.ya_estaba ? '🔧 ya estaba en el taller' : '🔧 quedó en el taller');
+      if (r.sentido === 'SALIDA' && T.casos) extra.push(`🔧 estuvo ${esc(prvDur((toDate(T.hasta).getTime() - toDate(T.desde).getTime()) / 60000))}${T.sin_gestion ? ' · <b class="port-ojo">⚠️ sin gestión del taller</b>' : ''}`);
+      const p = r.gps_paso;
+      if (p && p.sentido === r.sentido) extra.push(`<span class="port-gps-ok" title="El GPS lo vio ${r.sentido === 'ENTRADA' ? 'entrar' : 'salir'} a las ${esc(p.hora)}">📍✓ GPS ${esc(p.hora)}</span>`);
+      else if (r.gps_por === 'GPS' && r.gps_sug && r.gps_sug !== r.sentido) extra.push(`<span class="port-ojo" title="Lo que veía el GPS al registrar">📍⚠️ el GPS decía que ${PORT_SENT[r.gps_sug][3]}</span>`);
+      if (!r.mio && r.vigilante) extra.push(esc(r.vigilante));
+      const anular = r.mio && !r.anulado ? `<button type="button" class="btn btn-sm" data-anular="${r.id}" title="Si se equivocó de carro, de conductor o de sentido">Anular</button>` : '';
+      return `<li class="port-r ${r.sentido}${r.anulado ? ' anulado' : ''}"><span class="port-hora">${esc(r.hora)}</span>
+        <span class="port-sent-tag ${r.anulado ? 'gris' : r.sentido}" title="${esc(r.anulado ? `Anulado: ${r.anulado_motivo || ''}` : '')}">${r.anulado ? '🚫 Anulado' : `${S[0]} ${S[1]}`}</span>
+        <div class="port-li"><div><b>🚌 ${esc(r.movil)}</b> · ${esc(r.conductor)}${r.perfil_activo ? '' : ' <span title="No figura como conductor ACTIVO en Gestión Humana">⚠️</span>'}${r.identificado_por === 'CARNET' ? ' <span title="Por el carnet">🪪</span>' : ''}</div>
+          ${extra.length ? `<small>${extra.join(' · ')}</small>` : ''}</div>${anular}</li>`;
+    }
     // Desde sql/277 la portería no abre el Resumen: los de antes siguen mostrando cómo quedó su Resumen
     const est = r.anulado ? `<span class="port-tag gris" title="${esc(r.anulado_motivo || '')}">Anulado</span>`
       : r.resumen_estado === 'Cerrado' ? `<span class="port-tag ok">Cerrado${r.viajes != null ? ` · ${r.viajes} viajes` : ''}</span>`
@@ -38679,7 +38928,7 @@ function portPintarHoy() {
   }).join('') : '<li class="port-vacio">Todavía no hay registros hoy.</li>';
 }
 async function portAnular(id) {
-  const motivo = (prompt('¿Por qué se anula este registro? (ej. carro equivocado, otro conductor)') || '').trim();
+  const motivo = (prompt('¿Por qué se anula este registro? (ej. carro equivocado, otro conductor, no era salida sino entrada)') || '').trim();
   if (!motivo) return;
   const { data, error } = await sb.rpc('porteria_anular', { p_id: id, p_motivo: motivo });
   if (error || !data?.ok) { toast(data?.error || error?.message || 'No se pudo anular', 'err'); return; }
@@ -38688,7 +38937,7 @@ async function portAnular(id) {
 }
 
 // ---- 📋 Control de portería (administración): qué se registró, con la foto
-const _portCtl = { fecha: null, regs: [] };
+const _portCtl = { fecha: null, regs: [], pasos: [] };
 function portCtlModal() {
   let m = $('port-ctl-modal'); if (m) return m;
   m = document.createElement('div');
@@ -38738,20 +38987,39 @@ async function portCtlCargar() {
     d = r.data; if (!d?.ok) throw new Error(d?.error || 'no se pudo');
   } catch (e) { body.innerHTML = `<div class="cump-empty">No se pudo cargar: ${esc(e.message || e)}</div>`; return; }
   const regs = _portCtl.regs = d.registros || [], vivos = regs.filter((r) => !r.anulado);
+  const pasos = _portCtl.pasos = d.pasos || [], sinReg = pasos.filter((p) => !p.registro);
+  const nuevo = Array.isArray(d.pasos);   // la base ya tiene la entrada y la salida (sql/283)
   m.querySelector('[data-res]').innerHTML = `<b>${vivos.length}</b> registrados`
+    + (nuevo ? ` (⬇️ ${vivos.filter((r) => r.sentido === 'ENTRADA').length} entradas · ⬆️ ${vivos.filter((r) => r.sentido !== 'ENTRADA').length} salidas)` : '')
     + (d.resumen_porteria ? ` · Resumen del día: <b>${d.resumen_porteria}</b> de ${d.resumen_dia} abiertos en portería` : '')
     + ` · ${vivos.filter((r) => r.identificado_por === 'CARNET').length} por el carnet`
-    + ` · ${vivos.filter((r) => r.cambio_ruta).length} con la ruta cambiada · ${vivos.filter((r) => !r.perfil_activo).length} conductores sin perfil activo`;
-  if (!regs.length) { body.innerHTML = '<div class="cump-empty">No hay registros de portería ese día.</div>'; return; }
-  body.innerHTML = `<div class="table-wrap"><table class="data-table port-ctl"><thead><tr>
-      <th>Hora</th><th>Carro</th><th>Conductor</th><th>Ruta</th><th>Vigilante</th><th>Resumen</th><th>Foto</th><th>Dónde</th></tr></thead><tbody>
+    + ` · ${vivos.filter((r) => r.cambio_ruta).length} con la ruta cambiada · ${vivos.filter((r) => !r.perfil_activo).length} conductores sin perfil activo`
+    + (nuevo ? ` · 📍 el GPS vio ${pasos.length} pasos por la puerta, <b>${sinReg.length}</b> sin registro · 🔧 ${(d.taller || []).length} en el taller ahora` : '');
+  const gpsCol = (r) => {
+    if (!r.sentido) return '<small>—</small>';
+    const p = r.gps_paso, sug = r.gps_por === 'GPS' && r.gps_sug ? PORT_SENT[r.gps_sug] : null;
+    return (p && p.sentido === r.sentido ? `✅ lo vio ${r.sentido === 'ENTRADA' ? 'entrar' : 'salir'} ${esc(p.hora)}` : p ? `⚠️ lo vio ${p.sentido === 'ENTRADA' ? 'entrar' : 'salir'} ${esc(p.hora)}` : '<small>sin paso del GPS</small>')
+      + (sug && r.gps_sug !== r.sentido ? `<br><small class="port-ojo">⚠️ al registrar decía que ${sug[3]}</small>` : '')
+      + (r.gps_zona ? `<br><small>${esc({ ADENTRO: 'adentro', PUERTA: 'en la puerta', AFUERA: 'afuera', LEJOS: 'lejos', VIEJO: 'GPS sin reportar', SIN_GPS: 'sin GPS' }[r.gps_zona] || r.gps_zona)}${r.gps_dist != null ? ` · ${esc(portDist(r.gps_dist))}` : ''}</small>` : '');
+  };
+  const tallerCol = (r) => {
+    const T = r.taller || {};
+    if (!r.sentido) return '';
+    if (r.sentido === 'ENTRADA') return `${T.ya_estaba ? 'ya estaba' : 'caso nuevo'}${T.caso ? ` ${esc(T.caso)}` : ''}${T.cerrados ? `<br><small>cerró ${T.cerrados} viejo (${esc(T.fuente || '')})</small>` : ''}${r.km ? `<br><small>${pstNum(r.km)} km</small>` : ''}${r.relato ? `<br><small>${esc(r.relato)}</small>` : ''}`;
+    return T.casos ? `estuvo ${esc(prvDur((toDate(T.hasta).getTime() - toDate(T.desde).getTime()) / 60000))}${T.sin_gestion ? '<br><b class="port-ojo">⚠️ sin gestión del taller</b>' : ''}` : '<small>no estaba en la bitácora</small>';
+  };
+  const pasosHtml = nuevo && sinReg.length ? `<div class="port-ctl-pasos"><b>📍 El GPS los vio pasar por la puerta y no tienen registro (${sinReg.length}):</b>
+      ${sinReg.map((p) => `<span class="port-sent-tag ${p.sentido}">${esc(p.hora)} ${PORT_SENT[p.sentido][0]} ${esc(p.movil || '')}</span>`).join(' ')}</div>` : '';
+  if (!regs.length) { body.innerHTML = pasosHtml + '<div class="cump-empty">No hay registros de portería ese día.</div>'; return; }
+  body.innerHTML = `${pasosHtml}<div class="table-wrap"><table class="data-table port-ctl"><thead><tr>
+      <th>Hora</th>${nuevo ? '<th>Sentido</th>' : ''}<th>Carro</th><th>Conductor</th><th>Ruta</th>${nuevo ? '<th>GPS</th><th>Taller</th>' : ''}<th>Vigilante</th><th>Resumen</th><th>Foto</th><th>Dónde</th></tr></thead><tbody>
     ${regs.map((r) => `<tr class="${r.anulado ? 'anulado' : ''}">
-      <td>${esc(r.hora)}</td><td><b>${esc(r.movil)}</b></td>
+      <td>${esc(r.hora)}</td>${nuevo ? `<td>${r.sentido ? `<span class="port-sent-tag ${r.sentido}">${PORT_SENT[r.sentido][0]} ${PORT_SENT[r.sentido][1]}</span>` : '<small>salió (antes)</small>'}</td>` : ''}<td><b>${esc(r.movil)}</b></td>
       <td>${esc(r.conductor)} <small>(${r.identificado_por === 'CEDULA' ? 'cédula' : r.identificado_por === 'CARNET' ? '🪪 carnet' : 'lista'})</small>${r.perfil_activo ? '' : ' <span class="port-tag">⚠️ sin perfil activo</span>'}
         ${r.cambio_conductor && r.conductor_resumen ? `<br><small>El despachador lo cambió a: ${esc(r.conductor_resumen)}</small>` : ''}</td>
       <td>${esc(r.ruta || '—')}${r.cambio_ruta && r.ruta_sugerida ? `<br><small>la app proponía ${esc(r.ruta_sugerida)}</small>` : ''}</td>
-      <td>${esc(r.vigilante || '')}</td>
-      <td>${r.anulado ? `<span class="port-tag gris">Anulado</span><br><small>${esc(r.anulado_motivo || '')}</small>` : esc(r.resumen_estado || (r.resumen_id ? 'borrado' : 'no abre Resumen'))}${r.viajes != null ? ` · ${r.viajes} viajes` : ''}</td>
+      ${nuevo ? `<td>${gpsCol(r)}</td><td>${tallerCol(r)}</td>` : ''}<td>${esc(r.vigilante || '')}</td>
+      <td>${r.anulado ? `<span class="port-tag gris">Anulado</span><br><small>${esc(r.anulado_motivo || '')}</small>` : esc(r.resumen_estado || (r.resumen_id ? 'borrado' : r.sentido ? '—' : 'no abre Resumen'))}${r.viajes != null ? ` · ${r.viajes} viajes` : ''}</td>
       <td><button type="button" class="btn btn-sm" data-foto-path="${esc(r.foto_path)}">📷 Ver</button></td>
       <td>${r.lat != null ? `<a href="https://www.google.com/maps?q=${r.lat},${r.lon}" target="_blank" rel="noopener">📍 Ver</a>${r.precision_m != null ? ` <small>±${r.precision_m} m</small>` : ''}` : '<small>sin ubicación</small>'}</td>
     </tr>`).join('')}</tbody></table></div>`;
@@ -38761,13 +39029,28 @@ async function portCtlExcel() {
   if (!l.length) { toast('No hay registros para descargar', 'err'); return; }
   try {
     const XLSX = await import('https://esm.sh/xlsx@0.18.5');
-    const cab = ['Fecha', 'Hora', 'Carro', 'Conductor', 'Identificado por', 'Activo en Gestión Humana', 'Ruta', 'Ruta que proponía la app',
-      'Vigilante', 'Resumen', 'Viajes', 'Conductor en el Resumen', 'Motivo de anulación', 'Latitud', 'Longitud'];
-    const filas = l.map((r) => [celdaFechaXlsx(_portCtl.fecha), r.hora, r.movil, r.conductor, r.identificado_por === 'CEDULA' ? 'Cédula' : r.identificado_por === 'CARNET' ? 'Carnet' : 'Lista',
-      r.perfil_activo ? 'Sí' : 'No', r.ruta || '', r.ruta_sugerida || '', r.vigilante || '', r.anulado ? 'Anulado' : (r.resumen_estado || (r.resumen_id ? 'borrado' : 'No abre Resumen')),
-      r.viajes ?? '', r.conductor_resumen || '', r.anulado_motivo || '', r.lat ?? '', r.lon ?? '']);
+    const cab = ['Fecha', 'Hora', 'Sentido', 'Carro', 'Conductor', 'Identificado por', 'Activo en Gestión Humana', 'Ruta', 'Ruta que proponía la app',
+      'Vigilante', 'Resumen', 'Viajes', 'Conductor en el Resumen', 'Motivo de anulación', 'Latitud', 'Longitud',
+      'GPS proponía', 'GPS: paso por la puerta', 'Caso del taller', 'Tiempo en el taller (horas)', 'Sin gestión del taller', 'Kilometraje', 'Qué le pasa'];
+    const filas = l.map((r) => {
+      const T = r.taller || {}, p = r.gps_paso;
+      return [celdaFechaXlsx(_portCtl.fecha), r.hora, r.sentido === 'ENTRADA' ? 'Entrada' : r.sentido === 'SALIDA' ? 'Salida' : 'Salida (antes)', r.movil, r.conductor,
+        r.identificado_por === 'CEDULA' ? 'Cédula' : r.identificado_por === 'CARNET' ? 'Carnet' : 'Lista',
+        r.perfil_activo ? 'Sí' : 'No', r.ruta || '', r.ruta_sugerida || '', r.vigilante || '', r.anulado ? 'Anulado' : (r.resumen_estado || (r.resumen_id ? 'borrado' : r.sentido ? '' : 'No abre Resumen')),
+        r.viajes ?? '', r.conductor_resumen || '', r.anulado_motivo || '', r.lat ?? '', r.lon ?? '',
+        r.gps_por === 'GPS' && r.gps_sug ? (r.gps_sug === 'ENTRADA' ? 'Entrada' : 'Salida') : '',
+        p ? `${p.sentido === 'ENTRADA' ? 'Entró' : 'Salió'} ${p.hora}` : '',
+        T.caso || (T.ids || []).join(', ') || '',
+        T.casos && T.desde && T.hasta ? Math.round((toDate(T.hasta).getTime() - toDate(T.desde).getTime()) / 36000) / 100 : '',
+        r.sentido === 'SALIDA' && T.casos ? (T.sin_gestion ? 'Sí' : 'No') : '', r.km ?? '', r.relato || ''];
+    });
     const ws = XLSX.utils.aoa_to_sheet([cab, ...filas]);
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Portería');
+    if (_portCtl.pasos.length) {   // 📍 los pasos por la puerta que vio el GPS (sql/283)
+      const ps = XLSX.utils.aoa_to_sheet([['Fecha', 'Hora (GPS)', 'Carro', 'Sentido', 'Distancia (m)', 'Registro de portería'],
+        ..._portCtl.pasos.map((p) => [celdaFechaXlsx(_portCtl.fecha), p.hora, p.movil || '', p.sentido === 'ENTRADA' ? 'Entró' : 'Salió', p.dist ?? '', p.registro ? `Sí (${p.registro_hora})` : 'Sin registro'])]);
+      XLSX.utils.book_append_sheet(wb, ps, 'Pasos GPS');
+    }
     XLSX.writeFile(wb, `porteria_${_portCtl.fecha}.xlsx`);
   } catch (e) { toast('No se pudo armar el Excel: ' + (e.message || e), 'err'); }
 }
@@ -47762,14 +48045,24 @@ function tcCard(c, rol) {
   const rep = ot && (ot.repuestos || []).length ? ` · repuestos ${ot.entrega ? 'entregados' : ot.pedido ? 'pedidos' : 'por pedir'}` : '';
   const ahora = new Date().toISOString();
   return `<div class="tc-card tc-c-${e}" data-tc-ficha="${esc(c.id)}" tabindex="0" title="Ver todo el caso">
-    <div class="tc-card-top"><b>🚌 ${esc(c.movil || '¿bus?')}</b><small>${esc(c.placa || '')}</small>${c.origen === 'HOJA' ? '<small class="tc-hoja" title="La llegada la trajo la hoja del taller">📄 hoja</small>' : c.origen === 'PORTERIA' ? '<small class="tc-hoja tc-port-chip" title="La llegada la registró portería desde su link">🚪 portería</small>' : ''}${tpreDelCaso(c.id).length ? '<small class="tc-hoja tc-pre-chip" title="Entró por una incidencia del preoperacional">⚠️ preoperacional</small>' : ''}<span class="tc-etapa tc-e-${e}">${E[0]} ${esc(E[1])}</span></div>
+    <div class="tc-card-top"><b>🚌 ${esc(c.movil || '¿bus?')}</b><small>${esc(c.placa || '')}</small>${c.origen === 'HOJA' ? '<small class="tc-hoja" title="La llegada la trajo la hoja del taller">📄 hoja</small>' : c.origen === 'PORTERIA' ? (c.porteria && c.porteria.llegada ? '<small class="tc-hoja tc-port-chip" title="La llegada la registró el vigilante en la portería del patio">🚪 vigilante</small>' : '<small class="tc-hoja tc-port-chip" title="La llegada la registró portería desde su link">🚪 portería</small>') : ''}${tpreDelCaso(c.id).length ? '<small class="tc-hoja tc-pre-chip" title="Entró por una incidencia del preoperacional">⚠️ preoperacional</small>' : ''}<span class="tc-etapa tc-e-${e}">${E[0]} ${esc(E[1])}</span></div>
     <div class="tc-card-l">${c.salida ? `Salió ${esc(prvFH(c.salida.en))} · estuvo ${esc(tcDur(c.llegada.en, c.salida.en))}` : `Llegó ${esc(prvFH(c.llegada.en))} · hace ${esc(tcDur(c.llegada.en, ahora))}`}</div>
+    ${tcPortNota(c)}
     <div class="tc-card-l tc-txt">${esc((c.diag ? c.diag.diagnostico : c.relato) || 'Sin descripción')}</div>
     ${ot ? `<div class="tc-card-l">🧾 ${esc(ot.numero)} · ${esc(ot.mecanico)} · trabajos ${hechos}/${(ot.trabajos || []).length}${rep}</div>` : ''}
     ${c.en_hoja === false ? '<div class="tc-card-l tc-ojo">⚠️ Esta llegada ya no está en la hoja</div>' : ''}
     ${acc ? `<div class="prv-acc tc-acc">${acc}</div>` : ''}</div>`;
 }
 
+// 🚪 Lo de la portería del vigilante y el GPS en el caso (sql/283): salió sin gestión del taller, salió sin registro, o
+// el GPS lo ve afuera mientras figura en el taller
+function tcPortNota(c) {
+  const P = c.porteria || {}, g = c.gps || {}, L = [];
+  if (c.salida && P.sin_registro) L.push(`🚪 Salió sin registro de portería${P.fuente === 'GPS' ? ' (lo vio el GPS)' : P.fuente === 'DESPACHO' ? ' (lo despacharon a una ruta)' : ' (el vigilante registró que entró otra vez)'}`);
+  else if (c.salida && P.sin_gestion) L.push(`⚠️ Salió por portería sin gestión del taller${P.etapa_salida && TC_ETAPA[P.etapa_salida] ? ` (iba en «${TC_ETAPA[P.etapa_salida][1]}»)` : ''}`);
+  if (!c.salida && ['AFUERA', 'LEJOS'].includes(g.zona) && g.min != null && g.min <= 120) L.push(`📍 El GPS lo ve afuera del taller (a ${g.dist >= 1000 ? `${(g.dist / 1000).toLocaleString('es-CO', { maximumFractionDigits: 1 })} km` : `${g.dist} m`}): puede que haya salido sin registro`);
+  return L.map((x) => `<div class="tc-card-l tc-ojo">${esc(x)}</div>`).join('');
+}
 // ⚠️ Las incidencias del preoperacional en el tablero (sql/275)
 const tpreBus = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');   // = _tpreop_bus en la base
 // El caso abierto del mismo bus (en el ejemplo se calcula; en la base lo trae la lista)
@@ -47942,11 +48235,13 @@ function tcPintar() {
     : efIsAdmin() ? `<div class="pf-aviso tc-ej tc-info"><span class="tc-ej-txt">🚪 Portería del taller registra cada llegada y cada salida desde <b>su link en el celular</b> (bus, conductor, kilometraje,
         qué le pasa y fotos; la fecha y la hora las pone el sistema). Mientras el taller siga anotando en la hoja, esas llegadas también entran aquí solas desde el
         <b>${esc(bitDia(D.desde_hoja))}</b> (cada hora, de 6:20 a. m. a 7:20 p. m.); si es la misma llegada, se junta con la de portería. Los ingresos de antes se
-        quedan como están en la 📒 Bitácora de taller. ⚠️ Las incidencias del preoperacional las revisa el jefe de mantenimiento (cuenta de rol Taller).</span>
+        quedan como están en la 📒 Bitácora de taller. ⚠️ Las incidencias del preoperacional las revisa el jefe de mantenimiento (cuenta de rol Taller).
+        🚪 Las entradas que registra el <b>vigilante en la Portería del patio</b> también entran aquí; si el carro sale por la portería sin que el taller
+        lo deje listo, el caso se cierra marcado «sin gestión del taller», y el GPS avisa si un carro figura aquí pero ya está afuera.</span>
         <span class="prv-acc"><button type="button" class="btn btn-sm btn-primary" data-tc-port>🔑 Portería: link y cuentas</button><button type="button" class="btn btn-sm" data-tc-ejemplo>🧪 Ver un ejemplo</button></span></div>`
     : `<div class="pf-aviso tc-ej tc-info"><span class="tc-ej-txt">⚠️ Las <b>incidencias del preoperacional</b> le llegan aquí: decida si el bus entra al taller o si se resolvió sin entrar.
-        🚪 Portería registra cada llegada y cada salida desde su link en el celular; usted hace el diagnóstico, la orden de trabajo, lo de los repuestos y los
-        trabajos, y deja el bus listo para salir.</span>
+        🚪 El vigilante registra cada entrada y cada salida en la portería; usted hace el diagnóstico, la orden de trabajo, lo de los repuestos y los
+        trabajos, y deja el bus listo para salir. Si un bus sale sin que usted lo deje listo, queda marcado «sin gestión del taller».</span>
         <span class="prv-acc"><button type="button" class="btn btn-sm" data-tc-ejemplo>🧪 Ver un ejemplo</button></span></div>`;
   body.innerHTML = `<div class="rcu prv tc">${aviso}
     <div class="tc-proceso">${TC_PASOS.map((p, i) => `<div class="tc-p"><span class="tc-p-n">${i + 1}</span><b>${p[0]} ${esc(p[2])}</b><small>${esc(p[1])}</small></div>`).join('')}</div>
@@ -48002,7 +48297,7 @@ function tcFicha(id) {
   const acc = tcAcciones(c, 'TODO');
   const origen = _tc.demo ? 'Ejemplo con datos inventados'
     : c.origen === 'HOJA' ? `La llegada la trajo la hoja del taller${c.en_hoja === false ? ' · ⚠️ ya no está en la hoja' : ''}`
-    : c.origen === 'PORTERIA' ? `Llegada registrada por portería desde su link${c.bit_key ? ' · también la anotaron en la hoja' : ''}` : 'Llegada registrada en el ERP';
+    : c.origen === 'PORTERIA' ? `Llegada registrada por ${c.porteria && c.porteria.llegada ? 'el vigilante en la portería del patio' : 'portería desde su link'}${c.bit_key ? ' · también la anotaron en la hoja' : ''}` : 'Llegada registrada en el ERP';
   const llegPor = c.origen === 'HOJA' && !_tc.demo ? '<p class="bit-quien">📄 De la hoja del taller</p>' : quien({ por: c.llegada.por, en: c.llegada.anotado || c.llegada.en });
   // si portería escogió «entró hace N minutos», la hora en que lo registró
   const tarde = c.llegada.anotado && Math.abs(toDate(c.llegada.anotado) - toDate(c.llegada.en)) > 120000 ? c.llegada.anotado : '';
@@ -48028,7 +48323,7 @@ function tcFicha(id) {
       ${ot.entrega ? `<div class="prv-datos">${dato('Entregados', esc(prvFH(ot.entrega.en)))}${dato('Los recibió', esc(ot.entrega.recibe))}</div>${quien({ por: ot.entrega.por, en: ot.entrega.anotado })}${corr('ENTREGA', 'Corregir la entrega')}` : '<p class="rcu-nota">Pedidos, todavía no se entregan.</p>'}` : '',
       !ot ? 'Todavía no hay orden de trabajo.' : !(ot.repuestos || []).length ? 'La orden no necesita repuestos.' : 'Todavía no se ha anotado el pedido.')}
     ${sec('✅', '5. Listo para salir (jefe de mantenimiento)', !!c.listo, c.listo ? `${texto('Trabajo realizado', c.listo.obs)}${quien(c.listo)}` : '', 'Falta terminar los trabajos.')}
-    ${sec('⬅️', '6. Salida (portería)', !!c.salida, c.salida ? `<div class="prv-datos">${dato('Salió', esc(prvFH(c.salida.en)))}${dato('Se lo llevó', esc(c.salida.conductor) + tcCondPor(c.salida.conductor_por))}
+    ${sec('⬅️', '6. Salida (portería)', !!c.salida, c.salida ? `${tcPortNota(c)}<div class="prv-datos">${dato('Salió', esc(prvFH(c.salida.en)))}${dato('Se lo llevó', esc(c.salida.conductor) + tcCondPor(c.salida.conductor_por))}
       ${c.salida.cedula ? dato('Cédula', esc(c.salida.cedula)) : ''}${dato('Kilometraje', c.salida.km ? pstNum(c.salida.km) + ' km' : '')}</div>${texto('Observación', c.salida.obs)}${fotosHtml(FS)}${quien(c.salida)}` : '', 'Todavía no ha salido.')}
   </div>`;
   m.hidden = false;

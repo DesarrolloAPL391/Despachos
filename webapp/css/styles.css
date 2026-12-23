@@ -4220,6 +4220,127 @@ table.port-ctl tr.anulado td { opacity: .6; }
   .port-fila-bus input { flex: 1 1 100%; }   /* número o placa en su renglón; QR y 📋 Lista debajo */
 }
 
+/* ---------- 🚪 Portería: ENTRADA y SALIDA con el GPS (sql/283), pensada para la TABLET de la portería ---------- */
+.port { max-width: 1440px; padding: 10px 14px 16px; }
+.port-head { align-items: center; margin-bottom: 10px; }
+.port-head h2 { margin: 0; }
+.port-sub { max-width: none; font-size: 13px; }
+.port-grid { grid-template-columns: minmax(0, 1.2fr) minmax(330px, 1fr); }
+/* lo que quedó registrado, arriba y a la vista */
+.port-ok { position: relative; margin-bottom: 12px; padding-right: 44px; font-size: 16px; line-height: 1.45; }
+.port-ok-x { position: absolute; top: 6px; right: 6px; width: 34px; height: 34px; border: 0; border-radius: 8px; background: transparent;
+  color: inherit; font-size: 16px; cursor: pointer; }
+.port-ok-x:hover { background: rgba(0,0,0,.06); }
+/* el botón de registrar y los avisos: siempre a la vista al pie (el botón dice qué falta) */
+.port-pie { position: sticky; bottom: 8px; z-index: 3; display: grid; gap: 8px; }
+.port-pie .port-msg { box-shadow: 0 8px 22px rgba(15,23,42,.18); max-height: 40vh; overflow: auto; }
+.port-enviar { box-shadow: 0 8px 22px rgba(15,23,42,.22); }
+.port-enviar:disabled { opacity: 1; filter: none; background: #eceef1; color: #3f4652; border: 1px solid #cfd4da; box-shadow: 0 6px 18px rgba(15,23,42,.14); }
+.port-paso { padding: 12px 14px; }
+.port-paso h3 { margin: 2px 0 8px; }
+.port-paso h3 small { font-weight: 400; color: var(--muted); font-size: 13px; }
+/* los contadores grandes de arriba: tocar uno abre su pestaña */
+.port-cont { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.port-cnt { display: grid; grid-template-columns: 40px 1fr; align-items: center; column-gap: 8px; text-align: left; font: inherit; color: var(--text);
+  padding: 8px 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow-sm); cursor: pointer; min-height: 70px; }
+.port-cnt-ico { grid-row: 1 / 4; font-size: 28px; line-height: 1; }
+.port-cnt b { font-size: 30px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.port-cnt span:not(.port-cnt-ico) { font-size: 14px; font-weight: 600; }
+.port-cnt small { font-size: 12px; color: var(--muted); }
+.port-cnt.ENTRADA { --c: #16a34a; background: #ecfdf3; border-color: #9fdcb5; }
+.port-cnt.SALIDA { --c: #2563eb; background: #eef4ff; border-color: #a9c1f5; }
+.port-cnt.TALLER { --c: #d97706; background: #fff7e6; border-color: #f5c26b; }
+.port-cnt.GPS { --c: #64748b; }
+.port-cnt.GPS.hay { --c: #dc2626; background: #fff1f1; border-color: #f3a7aa; }
+.port-cnt.GPS.hay b { color: #b91c1c; }
+/* el que está abierto abajo: borde de su mismo color (no rojo, que parece un error) */
+.port-cnt.on { border-color: var(--c, var(--border)); box-shadow: inset 0 0 0 1px var(--c, var(--border)), var(--shadow-sm); }
+/* ⬇️ Entra / ⬆️ Sale: botones grandes; el GPS propone uno */
+.port-sentido { margin-top: 10px; }
+.port-gps { padding: 10px 12px; border-radius: 12px; background: var(--grad-soft); border: 1px solid var(--border); font-size: 15px; display: grid; gap: 4px; }
+.port-gps .port-alerta { margin-top: 6px; }
+.port-gps-l.cargando { color: var(--muted); }
+.port-gps-sug { font-size: 16px; }
+.port-sent-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.port-sent { font: inherit; font-size: 20px; font-weight: 700; min-height: 64px; border-radius: 14px; border: 2px solid var(--border);
+  background: var(--surface); color: var(--text); cursor: pointer; }
+.port-sent span { font-size: 24px; margin-right: 4px; }
+.port-sent.ENTRADA.on { background: #16a34a; border-color: #16a34a; color: #fff; }
+.port-sent.SALIDA.on { background: #2563eb; border-color: #2563eb; color: #fff; }
+.port-sent:not(.on):hover { border-color: var(--primary); }
+.port-elegido-ruta { color: var(--muted); font-size: 14px; }
+.port-op-taller { color: #b45309; }
+.port-fila-taller { flex-wrap: wrap; }
+.port-fila-taller input[data-km] { flex: 0 0 160px; }
+.port-fila-taller input[data-relato] { flex: 1 1 260px; }
+.port-enviar.entrada:not(:disabled) { background: linear-gradient(135deg, #16a34a, #15803d); border-color: transparent; }
+.port-msg-acc { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+/* el panel de la derecha: fijo mientras se llena el formulario, con su propio desplazamiento. La portería es una
+   PÁGINA (como el mapa): la barra roja queda arriba y lo que baja es #porteria-view, así el panel se puede pegar arriba */
+.app:has(#porteria-view:not([hidden])) { height: 100%; }
+.app:has(#porteria-view:not([hidden])) .main { overflow: hidden; }
+.port-hoy { position: sticky; top: 0; }
+.port-hoy [data-panel] { max-height: calc(100dvh - 170px); overflow: auto; overscroll-behavior: contain; }
+.port-hoy [data-panel] ul { max-height: none; }
+.port-ptabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.port-ptabs button { flex: 1; font: inherit; font-size: 14px; padding: 10px 6px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); cursor: pointer; min-height: 46px; }
+.port-ptabs button.on { background: var(--grad); color: #fff; border-color: transparent; font-weight: 600; }
+.port-ptabs b.hay { color: #b91c1c; }
+.port-ptabs button.on b.hay { color: #fff; }
+.port-panel-nota { margin: 0 0 8px; }
+.port-sent-tag { display: inline-block; flex: none; font-size: 13px; font-weight: 700; padding: 3px 9px; border-radius: 999px; white-space: nowrap; border: 1px solid; }
+.port-sent-tag.ENTRADA { background: #ecfdf3; color: #14532d; border-color: #9fdcb5; }
+.port-sent-tag.SALIDA { background: #eef4ff; color: #1e3a8a; border-color: #a9c1f5; }
+.port-sent-tag.gris { background: #f1f1f1; color: #555; border-color: #ddd; }
+.port-hoy li.port-r { align-items: flex-start; }
+.port-hoy li.port-r .port-hora, .port-hoy li.port-r .port-sent-tag { margin-top: 2px; }
+.port-hoy li.port-r .port-li > div { font-size: 15px; }
+.port-gps-ok { color: #15803d; }
+.port-ojo { color: #b45309; }
+.port-tll { list-style: none; margin: 0; padding: 0; }
+.port-hoy .port-tll li { border-top: 0; padding: 3px 0; }
+.port-tll li > .port-tl { flex: 1; }
+.port-tl { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; text-align: left; font: inherit; font-size: 15px; color: var(--text);
+  padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); min-height: 52px; }
+button.port-tl { cursor: pointer; }
+button.port-tl:hover, button.port-tl:focus-visible { border-color: var(--primary); outline: none; box-shadow: var(--shadow-sm); }
+.port-tl small { color: var(--muted); }
+.port-tl-dur { margin-left: auto; }
+.port-tl-gps { flex-basis: 100%; }
+.port-tl-gps.ojo { color: #b45309; }
+.port-tl-ir { margin-left: auto; color: var(--primary); font-weight: 700; }
+.port-sincaso { margin-top: 10px; font-size: 14px; }
+.port-sincaso summary { cursor: pointer; padding: 6px 0; }
+.port-ctl-pasos { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; margin: 0 0 10px; }
+/* Tablet ACOSTADA (y computador): todo cabe en la pantalla. Arriba fijos el título y los contadores; el formulario baja
+   por su lado (con el botón de registrar siempre al pie) y la lista de la derecha por el suyo */
+@media (min-width: 901px) {
+  #porteria-view:has(> .port-v283) { display: flex; flex-direction: column; overflow: hidden; }
+  .port.port-v283 { flex: 1; min-height: 0; width: 100%; box-sizing: border-box; display: flex; flex-direction: column; padding-bottom: 0; }
+  .port-v283 .port-head, .port-v283 .port-cont, .port-v283 .port-ok { flex: none; }
+  .port-v283 .port-grid { flex: 1; min-height: 0; align-items: stretch; }
+  .port-v283 .port-form { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 4px 2px 0; }
+  .port-v283 .port-hoy { position: static; min-height: 0; display: flex; flex-direction: column; margin-bottom: 10px; }
+  .port-v283 .port-hoy [data-panel] { flex: 1; min-height: 0; max-height: none; }
+}
+@media (max-width: 900px) {
+  .port-grid { grid-template-columns: 1fr; }
+  .port-hoy { position: static; }
+  .port-hoy [data-panel] { max-height: none; }
+  /* tablet parada: el ícono junto al número para que el texto no se apriete */
+  .port-cnt { grid-template-columns: auto 1fr; align-content: center; padding: 8px 10px; }
+  .port-cnt-ico { grid-row: auto; font-size: 22px; }
+  .port-cnt span:not(.port-cnt-ico), .port-cnt small { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) {
+  .port-cont { grid-template-columns: 1fr 1fr; }
+  .port-cnt { min-height: 64px; padding: 8px 10px; }
+  .port-cnt b { font-size: 24px; }
+  .port-sent { font-size: 18px; min-height: 58px; }
+  .port-fila-taller input[data-km] { flex: 1 1 100%; }
+}
+
 /* ---------- 📷 QR obligatorio en cada despacho (sql/178) ---------- */
 .qrd { border-radius: 12px; padding: 10px 12px; border: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
 .qrd.pend { border: 2px dashed var(--primary); background: var(--grad-soft); }
