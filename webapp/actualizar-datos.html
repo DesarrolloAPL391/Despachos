@@ -15,6 +15,10 @@
         lo que ya tenemos, diciéndole qué le falta.
     En los dos, lo enviado queda PENDIENTE y Gestión Humana lo revisa en la app (📨 Actualizaciones de datos).
     La foto de atrás de la cédula se LEE en el celular (js/cedula-lector.js) para llenarle los datos.
+    En el link personal hay además un paso «📎 Tus documentos» (sql/278): la persona sube sus certificados y demás
+    papeles (foto o PDF; de los que se piden «varios», cada uno con su fecha). Cada archivo queda guardado en su carpeta
+    apenas lo sube (bucket perfil-docs, e/<token>/...). Abierto en este computador con ?t=prueba es una VISTA DE PRUEBA
+    con datos inventados: no lee ni guarda nada.
   -->
   <style>
     :root { --rojo: #ED1C24; --rojo2: #B70E14; --txt: #1c1c1c; --muted: #6b6b6b; --borde: #e6dada; --fondo: #f6f5f5; --ok: #16a34a; }
@@ -67,6 +71,26 @@
     .faltan span.ok { background: #dcfce7; color: #166534; }
     .hola { font-size: 20px; font-weight: 800; margin: 0 0 6px; }
     .link-alt { border: 0; background: none; color: var(--muted); text-decoration: underline; font-size: 13px; cursor: pointer; padding: 8px 0 0; }
+    /* Documentos por el link personal (sql/278) */
+    .doc { border: 1px solid var(--borde); border-radius: 12px; padding: 12px; margin-top: 10px; }
+    .doc-cab { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; font-size: 15px; }
+    .doc-est { border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 700; background: #fee2e2; color: #991b1b; white-space: nowrap; }
+    .doc-est.ok { background: #dcfce7; color: #166534; }
+    .doc-est.opc { background: #f1f1f1; color: #555; }
+    .doc-hint { font-size: 13px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+    .doc-sub { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13.5px; }
+    .doc-sub li { display: flex; gap: 8px; align-items: center; justify-content: space-between; background: #f0fdf4; border-radius: 8px; padding: 7px 9px; margin-top: 5px; word-break: break-word; }
+    .doc-sub button { border: 0; background: none; color: #b91c1c; font-size: 18px; cursor: pointer; padding: 0 4px; flex: none; }
+    .doc-abrir { margin-top: 10px; border: 1px solid var(--rojo); background: #fff; color: var(--rojo); border-radius: 10px; padding: 10px 12px; font-size: 15px; font-weight: 700; cursor: pointer; width: 100%; }
+    .doc-form { margin-top: 10px; display: grid; gap: 10px; background: #fbf8f8; border-radius: 10px; padding: 10px; }
+    .doc-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+    .doc-btns label { flex: 1; min-width: 140px; text-align: center; border: 1px solid var(--rojo); background: var(--rojo); color: #fff; border-radius: 10px; padding: 12px 10px; font-size: 15px; font-weight: 700; cursor: pointer; }
+    .doc-btns label.sec { background: #fff; color: var(--rojo); }
+    .ocupado .doc-btns label, .doc-abrir:disabled { opacity: .6; cursor: wait; }
+    .doc-msg { font-size: 13.5px; margin-top: 8px; font-weight: 600; }
+    .doc-msg.mal { color: #b91c1c; }
+    .doc-msg.bien { color: var(--ok); }
+    .prueba { background: #eef2ff; border: 1px dashed #6366f1; color: #3730a3; font-size: 14px; box-shadow: none; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -78,6 +102,8 @@
   </header>
 
   <main>
+    <div id="prueba" class="card prueba" hidden>🧪 <b>Vista de prueba en este computador.</b> Los datos son inventados:
+      no se lee ni se guarda nada y los archivos no se suben. Para entrar escribe cualquier fecha.</div>
     <div id="cargando" class="card" style="text-align:center" hidden>Abriendo tu enlace…</div>
     <div id="sin-enlace" class="card gracias" hidden>
       <div class="ic">⏳</div>
@@ -114,10 +140,11 @@
           <!-- Enlace personal: verificar que es la persona -->
           <div data-modo="enlace" hidden>
             <p class="hola" id="hola">¡Hola! 👋</p>
-            <div class="guia">Gestión Humana te envió este enlace para <b>completar tu hoja de vida</b>. Son <b>8 pasos cortos</b> (unos 10 minutos)
+            <div class="guia">Gestión Humana te envió este enlace para <b>completar tu hoja de vida</b>. Son <b id="n-pasos">9 pasos cortos</b> (unos 10 minutos)
               y ya trae los datos que tenemos de ti: solo revisas, corriges lo que haya cambiado y llenas lo que falta.
               <ul><li>Ten a mano tu <b>cédula</b> y los datos de tus estudios y de tus últimos empleos.</li>
-                <li>Te pedimos una <b>foto</b> tuya, fotos de tu <b>cédula</b> y al final tu <b>firma</b> con el dedo.</li></ul></div>
+                <li>Te pedimos una <b>foto</b> tuya, fotos de tu <b>cédula</b> y al final tu <b>firma</b> con el dedo.</li>
+                <li id="li-docs">Si los tienes, también puedes subir tus <b>documentos</b> (certificados de estudio, laborales, cursos…) con una foto o en PDF.</li></ul></div>
             <div class="error" hidden></div>
             <label id="lbl-fecha">Para proteger tus datos, escribe tu <b>fecha de nacimiento</b> <span class="req">*</span>
               <input id="clave-fecha" type="date" /></label>
@@ -301,6 +328,24 @@
         <button class="btn btn-sec" type="button" data-atras>← Volver</button>
       </section>
 
+      <!-- ===== Documentos: solo en el link personal (sql/278) ===== -->
+      <section class="paso" data-paso="documentos" data-titulo="Tus documentos" hidden>
+        <div class="card">
+          <div class="pasos"></div><div class="paso-n"></div>
+          <div class="guia">Si los tienes a mano, <b>sube tus documentos</b> con una foto clara o en PDF.
+            De algunos puedes subir <b>varios</b> (por ejemplo, un certificado por cada estudio o por cada curso) y cada uno va con
+            <b>la fecha que dice el papel</b>.
+            <ul><li>Toma la foto de frente, con buena luz, y que se lea todo el documento.</li>
+              <li>Cada documento queda guardado apenas lo subes.</li>
+              <li>Si ahora no tienes alguno, sigue: lo puedes llevar después a Gestión Humana.</li></ul></div>
+          <div class="error" hidden></div>
+          <h2>📎 Tus documentos</h2>
+          <div id="docs-lista"></div>
+        </div>
+        <button class="btn" type="button" data-sig>Continuar</button>
+        <button class="btn btn-sec" type="button" data-atras>← Volver</button>
+      </section>
+
       <!-- ===== Declaración, autorizaciones y firma ===== -->
       <section class="paso" data-paso="firma" data-titulo="Firma" hidden>
         <div class="card">
@@ -369,13 +414,21 @@
     import { listaEditor, leerLista, firmaPad, fotoCaptura } from './js/hoja-vida.js';
     import { cedulaCaptura } from './js/cedula-lector.js';
 
+    const TOKEN = (new URLSearchParams(location.search).get('t') || '').trim();
+    // Abierto desde este computador con ?t=prueba: VISTA DE PRUEBA con datos inventados (no lee ni guarda nada)
+    const PRUEBA = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && TOKEN === 'prueba';
     // Cliente ANÓNIMO: no usa ni toca la sesión guardada de la app (aunque haya un admin logueado)
-    const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+    const sb = PRUEBA ? sbPrueba()
+      : createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
     const $ = (id) => document.getElementById(id);
     const form = $('form');
-    const PASOS = [...form.querySelectorAll('.paso')];
-    const TOKEN = (new URLSearchParams(location.search).get('t') || '').trim();
-    const ENLACE = /^[0-9a-f-]{36}$/i.test(TOKEN);
+    let PASOS = [...form.querySelectorAll('.paso')];
+    // Un paso que no aplica se saca del todo (así no cuenta en «Paso N de M»)
+    const quitarPaso = (nombre) => {
+      form.querySelector(`.paso[data-paso="${nombre}"]`)?.remove();
+      PASOS = [...form.querySelectorAll('.paso')];
+    };
+    const ENLACE = PRUEBA || /^[0-9a-f-]{36}$/i.test(TOKEN);
     let paso = 0, tipo = '', clave = '', enlace = null; // enlace = lo que devolvió el servidor al verificar
 
     // Listas desplegables (las mismas del Perfil en la app)
@@ -512,6 +565,9 @@
       $('bloque-licencia').hidden = tipo !== 'CONDUCTOR';
       prellenar(data.datos || {});
       resumenFaltan();
+      // Documentos: solo si la base ya los manda (sql/278) y hay alguno que se sube por el link
+      if (Array.isArray(data.docs) && data.docs.length) pintarDocs(data.docs);
+      else { quitarPaso('documentos'); $('n-pasos').textContent = `${PASOS.length} pasos cortos`; $('li-docs').hidden = true; }
       return '';
     }
     $('btn-alt').onclick = () => { $('lbl-fecha').hidden = !$('lbl-fecha').hidden; $('lbl-ced').hidden = !$('lbl-ced').hidden;
@@ -567,6 +623,7 @@
         }
         return '';
       },
+      documentos: () => (docsSubiendo ? 'Espera a que termine de subir el documento.' : ''),
       laboral: () => {
         if (!/^\d{1,2}$/.test(campo('experiencia_anios').value.trim())) return 'Escribe tus años de experiencia (un número).';
         const emp = leerLista(listas.empleos);
@@ -662,7 +719,220 @@
       }
     });
 
+    // ---- Documentos por el link personal (sql/278) ----
+    // La base manda, por cada documento que se sube por el link: si se piden varios, si se pide (o es opcional),
+    // cuántos tenemos ya y lo que la persona subió con ESTE link (eso se puede quitar).
+    const DOC_IC = { 'Hoja de vida': '📄', 'Licencia de conducción': '🪪', 'Certificados de estudio': '🎓',
+      'Certificados laborales y referencias': '💼', 'Certificación bancaria': '🏦', 'Capacitaciones y cursos': '📚', 'Exámenes médicos': '🩺' };
+    const DOC_AYUDA = {
+      'Hoja de vida': 'Si tienes tu hoja de vida en PDF, o una foto de cada hoja.',
+      'Licencia de conducción': 'Una foto de tu licencia por delante y otra por detrás.',
+      'Certificados de estudio': 'Diploma, acta de grado o certificado: uno por cada estudio.',
+      'Certificados laborales y referencias': 'Uno por cada empresa donde trabajaste, y tus cartas de referencia.',
+      'Certificación bancaria': 'La que te da tu banco con el número de tu cuenta.',
+      'Capacitaciones y cursos': 'Uno por cada curso o capacitación que hayas hecho.',
+      'Exámenes médicos': 'Uno por cada examen, con la fecha en que te lo hicieron.',
+    };
+    const DOC_EJ = { 'Certificados de estudio': 'Ej: Bachiller, Técnico en mecánica', 'Certificados laborales y referencias': 'Ej: Transportes ABC',
+      'Capacitaciones y cursos': 'Ej: Primeros auxilios', 'Exámenes médicos': 'Ej: Audiometría' };
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const hoyCol = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10); // fecha de hoy en Colombia
+    const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
+      : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
+    let docs = [], docsSubiendo = false;
+
+    function pintarDocs(lista) {
+      if (lista) docs = lista.map((d) => ({ ...d, n: Number(d.n) || 0, subidos: [...(d.subidos || [])] }));
+      const hoy = hoyCol();
+      $('docs-lista').innerHTML = docs.map((d, i) => {
+        const sub = d.subidos.length;
+        const est = sub ? `<span class="doc-est ok">✅ ${sub > 1 ? `Subiste ${sub}` : 'Subido'}</span>`
+          : d.n > 0 ? `<span class="doc-est ok">✅ Ya lo tenemos${d.varios && d.n > 1 ? ` (${d.n})` : ''}</span>`
+          : d.pide ? '<span class="doc-est">Falta</span>' : '<span class="doc-est opc">Si lo tienes</span>';
+        const ayuda = (DOC_AYUDA[d.doc_tipo] || '') + (d.varios ? ' <b>Puedes subir varios</b>, cada uno con su fecha.' : '');
+        const abrir = d.varios ? ((sub || d.n) ? '➕ Subir otro' : '📤 Subir uno') : ((sub || d.n) ? '➕ Subir otra foto u otro archivo' : '📤 Subir');
+        return `<div class="doc" data-i="${i}">
+          <div class="doc-cab"><b>${DOC_IC[d.doc_tipo] || '📎'} ${esc(d.doc_tipo)}</b>${est}</div>
+          ${ayuda ? `<div class="doc-hint">${ayuda}</div>` : ''}
+          ${sub ? `<ul class="doc-sub">${d.subidos.map((x) => `<li><span>📎 ${esc(x.nombre)}</span>
+            <button type="button" data-quitar="${esc(x.id)}" title="Quitar" aria-label="Quitar ${esc(x.nombre)}">✕</button></li>`).join('')}</ul>` : ''}
+          <button type="button" class="doc-abrir" data-abrir>${abrir}</button>
+          <div class="doc-form" hidden>
+            ${d.varios ? `<label>¿Qué es? <span class="hint">(opcional)</span><input data-det maxlength="40" placeholder="${esc(DOC_EJ[d.doc_tipo] || '')}" /></label>` : ''}
+            <label>Fecha del documento ${d.varios ? '<span class="req">*</span> <span class="hint">(la que dice el papel)</span>' : '<span class="hint">(opcional)</span>'}
+              <input type="date" data-fecha max="${hoy}" /></label>
+            <div class="doc-btns">
+              <label data-elegir>📷 Tomar foto<input type="file" accept="image/*" capture="environment" hidden /></label>
+              <label class="sec" data-elegir>📁 Foto o PDF guardado<input type="file" accept="image/*,application/pdf" hidden /></label>
+            </div>
+          </div>
+          <div class="doc-msg" hidden></div>
+        </div>`;
+      }).join('');
+    }
+    const cajaDoc = (i) => $('docs-lista').querySelector(`.doc[data-i="${i}"]`);
+    const decirDoc = (box, txt, cls = '') => { const m = box.querySelector('.doc-msg'); m.textContent = txt; m.className = `doc-msg ${cls}`; m.hidden = !txt; };
+    // La fecha (obligatoria en los de «varios») se revisa ANTES de abrir la cámara
+    function fechaDoc(d, box) {
+      const f = box.querySelector('[data-fecha]').value;
+      if (!f) return d.varios ? { error: 'Pon primero la fecha del documento (la que dice el papel).' } : { f: null };
+      if (f < '1950-01-01' || f > hoyCol()) return { error: 'Revisa la fecha del documento: no puede ser después de hoy.' };
+      return { f };
+    }
+    // Fotos: se achican (que se lean bien y pesen poco) y lo que no es JPG/PNG/WEBP (p. ej. HEIC del iPhone) pasa a JPG
+    async function prepararArchivo(f) {
+      if (f.type === 'application/pdf' || (!f.type && /\.pdf$/i.test(f.name))) return f.type ? f : new File([f], f.name, { type: 'application/pdf' });
+      if (!/^image\//.test(f.type || '')) return f;
+      const raro = !/^image\/(jpeg|png|webp)$/.test(f.type);
+      if (!raro && f.size < 900 * 1024) return f;
+      try {
+        const bmp = await createImageBitmap(f);
+        const k = Math.min(1, 2200 / Math.max(bmp.width, bmp.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+        const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+        if (!blob || (!raro && blob.size >= f.size)) return f;
+        return new File([blob], (f.name || 'foto').replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+      } catch { return f; }
+    }
+    const EXT = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+    function bloquearDocs(si) {
+      docsSubiendo = si;
+      $('docs-lista').classList.toggle('ocupado', si);
+      $('docs-lista').querySelectorAll('button').forEach((b) => { b.disabled = si; });
+    }
+    async function subirDoc(i, archivo) {
+      const d = docs[i], box = cajaDoc(i);
+      const fe = fechaDoc(d, box);
+      if (fe.error) return decirDoc(box, fe.error, 'mal');
+      const f = await prepararArchivo(archivo);
+      const ext = EXT[f.type];
+      if (!ext) return decirDoc(box, 'Ese archivo no se puede subir: toma una foto o escoge un PDF.', 'mal');
+      if (f.size > 15 * 1024 * 1024) return decirDoc(box, 'El archivo pesa más de 15 MB. Mejor tómale una foto al documento.', 'mal');
+      bloquearDocs(true);
+      decirDoc(box, '⏳ Subiendo…');
+      try {
+        const path = `e/${TOKEN}/${uuid()}.${ext}`;
+        const up = await sb.storage.from('perfil-docs').upload(path, f, { upsert: false, contentType: f.type });
+        if (up.error) throw new Error('No se pudo subir el archivo. Revisa tu conexión e intenta de nuevo.');
+        const det = (box.querySelector('[data-det]')?.value || '').trim();
+        const { data, error } = await sb.rpc('perfil_hv_enlace_doc', { p_token: TOKEN, p_clave: clave, p_tipo: d.doc_tipo,
+          p_detalle: det || null, p_fecha: fe.f, p_path: path, p_archivo: (archivo.name || '').slice(-200) || null });
+        if (error) throw new Error(error.message || 'No se pudo guardar el documento.');
+        if (!data || !data.ok) throw new Error((data && data.motivo) || 'No se pudo guardar el documento.');
+        d.subidos.push(data.doc);
+        d.n += 1;
+        pintarDocs();
+        decirDoc(cajaDoc(i), d.varios ? '✅ Guardado. Si tienes otro, súbelo con su fecha.' : '✅ Guardado.', 'bien');
+      } catch (ex) {
+        decirDoc(cajaDoc(i), (ex && ex.message) || 'No se pudo subir. Intenta de nuevo.', 'mal');
+      } finally {
+        bloquearDocs(false);
+        // Si tocó «Continuar» mientras subía, el «Espera…» ya no aplica
+        const eDoc = errDe(paso);
+        if (PASOS[paso]?.dataset.paso === 'documentos' && eDoc.textContent.startsWith('Espera')) mostrarError(eDoc, '');
+      }
+    }
+    $('docs-lista').addEventListener('click', async (e) => {
+      if (e.target.matches('input[type="file"]')) return; // el clic que el <label> le pasa a su archivo
+      const box = e.target.closest('.doc');
+      if (!box) return;
+      if (docsSubiendo) { e.preventDefault(); return; }
+      const i = Number(box.dataset.i), d = docs[i];
+      if (e.target.closest('[data-abrir]')) {
+        const fm = box.querySelector('.doc-form');
+        fm.hidden = !fm.hidden;
+        decirDoc(box, '');
+        if (!fm.hidden) fm.querySelector('[data-det]')?.focus();
+        return;
+      }
+      if (e.target.closest('[data-elegir]')) {
+        // Sin la fecha (en los de «varios») no se abre la cámara
+        const fe = fechaDoc(d, box);
+        if (fe.error) { e.preventDefault(); decirDoc(box, fe.error, 'mal'); box.querySelector('[data-fecha]').focus(); return; }
+        decirDoc(box, '');
+        return;
+      }
+      const q = e.target.closest('[data-quitar]');
+      if (q) {
+        const x = d.subidos.find((s) => String(s.id) === q.dataset.quitar);
+        if (!x || !confirm(`¿Quitar «${x.nombre}»?`)) return;
+        bloquearDocs(true);
+        try {
+          const { data, error } = await sb.rpc('perfil_hv_enlace_doc_quitar', { p_token: TOKEN, p_clave: clave, p_id: Number(x.id) });
+          if (error) throw new Error(error.message || 'No se pudo quitar.');
+          if (!data || !data.ok) throw new Error((data && data.motivo) || 'No se pudo quitar.');
+          d.subidos = d.subidos.filter((s) => s !== x);
+          d.n = Math.max(0, d.n - 1);
+          pintarDocs();
+          decirDoc(cajaDoc(i), 'Listo, lo quitamos.', 'bien');
+        } catch (ex) {
+          decirDoc(box, ex.message, 'mal');
+        } finally {
+          bloquearDocs(false);
+        }
+      }
+    });
+    $('docs-lista').addEventListener('change', (e) => {
+      const inp = e.target.closest('input[type="file"]');
+      if (!inp || !inp.files || !inp.files[0]) return;
+      const f = inp.files[0];
+      inp.value = ''; // así se puede volver a escoger el mismo archivo
+      subirDoc(Number(inp.closest('.doc').dataset.i), f);
+    });
+    // Enter en «¿Qué es?» o en la fecha no pasa al paso siguiente
+    $('docs-lista').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+
+    // ---- Vista de prueba (solo en este computador, ?t=prueba): datos inventados, nada va a la base ----
+    function sbPrueba() {
+      const de = (k, re) => (L[k] || []).find((v) => re.test(v)) || (L[k] || [])[0] || '';
+      const datos = {
+        tipo_documento: 'C.C.', lugar_nacimiento: 'MEDELLÍN', sexo: 'FEMENINO', estado_civil: de('estado_civil', /SOLTER/),
+        tipo_sangre: 'O+', uso_lentes: 'NO', eps: de('eps', /SURA/), afp: de('afp', /PROTEC/), celular: '3001234567',
+        direccion: 'CALLE 10 # 20-30 (EJEMPLO)', barrio: 'LAURELES', ciudad: 'MEDELLÍN', departamento: 'ANTIOQUIA', estrato: '3',
+        tipo_vivienda: de('tipo_vivienda', /FAMILIAR/), escolaridad: de('escolaridad', /^BACHILLER$/),
+        emergencia_nombre: 'JUANA PRUEBA (EJEMPLO)', emergencia_parentesco: de('parentesco', /^MADRE$/), emergencia_telefono1: '3009876543',
+        experiencia_anios: '6', vinculado_antes: 'NO', laboro_exterior: 'NO', categoria_licencia: 'C2', licencia_vencimiento: '2028-05-31',
+        estudios: [{ nivel: de('nivel_estudio', /BACHILLER/), institucion: 'INSTITUCIÓN EDUCATIVA DE EJEMPLO', titulo: 'BACHILLER ACADÉMICO', fecha_grado: '2010-11-30' }],
+        familiares: [{ nombre: 'PEDRO PRUEBA (EJEMPLO)', parentesco: de('parentesco_familia', /^HIJO$/), edad: '8', depende: 'SI', convive: 'SI' }],
+        empleos: [{ empresa: 'TRANSPORTES DE EJEMPLO S.A.S.', cargo: 'CONDUCTOR', fecha_ingreso: '2018-02-01', fecha_retiro: '2024-06-30', motivo_retiro: 'RENUNCIA' }],
+      };
+      const ejDocs = [
+        { doc_tipo: 'Licencia de conducción', varios: false, pide: true, n: 1, subidos: [] },
+        { doc_tipo: 'Hoja de vida', varios: false, pide: true, n: 0, subidos: [] },
+        { doc_tipo: 'Certificación bancaria', varios: false, pide: true, n: 0, subidos: [] },
+        { doc_tipo: 'Certificados de estudio', varios: true, pide: false, n: 1, subidos: [] },
+        { doc_tipo: 'Certificados laborales y referencias', varios: true, pide: false, n: 0, subidos: [] },
+        { doc_tipo: 'Capacitaciones y cursos', varios: true, pide: false, n: 0, subidos: [] },
+      ];
+      let id = 900;
+      const ok = (data) => new Promise((r) => setTimeout(() => r({ data, error: null }), 400));
+      const mal = (message) => Promise.resolve({ data: null, error: { message } });
+      const dmy = (iso) => iso.split('-').reverse().join('/');
+      return {
+        storage: { from: () => ({ upload: () => ok({}) }) },
+        rpc(fn, a) {
+          if (fn === 'perfil_hv_enlace_abrir') {
+            return ok(a.p_clave == null ? { ok: true, nombre_pila: 'MARÍA' }
+              : { ok: true, nombre: 'PRUEBA PÉREZ MARÍA', nombre_pila: 'MARÍA', cedula_fin: '1222', tipo: 'CONDUCTOR',
+                tiene_foto: true, tiene_cedula: true, datos, docs: ejDocs });
+          }
+          if (fn === 'perfil_hv_enlace_doc') {
+            const d = ejDocs.find((x) => x.doc_tipo === a.p_tipo);
+            if (d.varios && !a.p_fecha) return mal('Pon la fecha del documento (la que dice el papel).');
+            const det = String(a.p_detalle || '').replace(/[\s<>"]+/g, ' ').trim().slice(0, 40);
+            const nombre = `${a.p_tipo}${/[A-Za-z0-9ÁÉÍÓÚÜÑáéíóúüñ]/.test(det) ? ' - ' + det : ''} (${a.p_fecha ? dmy(a.p_fecha) : 'por su link, ' + dmy(hoyCol())})`;
+            return ok({ ok: true, doc: { id: ++id, tipo: a.p_tipo, nombre, fecha_doc: a.p_fecha } });
+          }
+          if (fn === 'perfil_hv_enlace_doc_quitar' || fn === 'perfil_hv_enlace_enviar') return ok({ ok: true });
+          return mal('Eso no está en la vista de prueba.');
+        },
+      };
+    }
+
     // ---- Arranque ----
+    if (PRUEBA) $('prueba').hidden = false;
     if (ENLACE) {
       form.hidden = true; $('cargando').hidden = false;
       document.querySelector('[data-modo="general"]').hidden = true;
@@ -681,6 +951,7 @@
         irA(0);
       }
     } else {
+      quitarPaso('documentos');
       irA(0);
     }
   </script>

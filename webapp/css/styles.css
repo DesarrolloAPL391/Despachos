@@ -3978,6 +3978,14 @@ input.pqr-dest { width: 100%; min-width: 150px; font: inherit; font-size: 13px; 
 .vac-reg-grid input, .vac-reg-grid select { padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; font: inherit; min-width: 0; }
 .vac-reg-grid .vac-full { grid-column: 1 / -1; }
 .vac-reg-grid .vac-chk { flex-direction: row; align-items: center; gap: 6px; padding-top: 18px; }
+/* sql/279: firma del empleado en la solicitud de vacaciones */
+.vac-firmo { cursor: help; }
+.vac-reg-firma { display: grid; gap: 6px; justify-items: start; padding-top: 4px; }
+.vac-reg-firma-t { font-size: 12.5px; color: #475569; }
+.vac-reg-firma [data-vfirma-w] { width: 100%; }
+.vac-firma-canvas { display: block; width: 100%; height: 130px; border: 1px dashed #94a3b8; border-radius: 10px; background: #fff; touch-action: none; cursor: crosshair; }
+.vac-firma-ficha { margin: 12px 0 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: #f8fafc; }
+.vac-firma-ficha img { display: block; max-height: 90px; max-width: 100%; margin-top: 6px; background: #fff; border-radius: 6px; }
 .vac-calc { margin-top: 12px; padding: 9px 12px; border-radius: 10px; background: #f0fdf4; border: 1px solid #bbf7d0; color: #14532d; font-size: 13.5px; }
 
 /* ---------- ✔ Aprobar con un check (sql/164) ---------- */
@@ -4725,6 +4733,13 @@ button.pf-ca-falta b { font-weight: 700; color: var(--primary); }
 .pf-ca-grupo > .pf-ca-chips { margin: 8px 0 2px; }
 .pf-ca-marca { margin-left: 6px; font-size: 12px; }
 .pf-ca-marca.gris { padding: 0 6px; border-radius: 999px; background: #f3f4f6; color: var(--muted); font-size: 11px; }
+/* sql/278: «varios» con su fecha — ➕ subir otro al lado del chip */
+.pf-ca-ok b { font-weight: 700; }
+.pf-ca-otro {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: -3px; border-radius: 999px;
+  border: 1px dashed #86efac; background: #fff; color: #166534; font-size: 12px; cursor: pointer; padding: 0;
+}
+.pf-ca-otro:hover { background: #f0fdf4; }
 .pf-ca-fmt-tit { font-size: 12.5px; font-weight: 700; margin: 8px 0 0; padding-top: 6px; border-top: 1px dashed var(--border); }
 .pf-docs-lista li.formato .pf-doc-txt b { font-weight: 600; }
 /* ===== 📎 Documentos escaneados pendientes de los ingresos (sql/250) ===== */
@@ -4755,7 +4770,7 @@ button.pf-ca-falta b { font-weight: 700; color: var(--primary); }
 .dp-per:hover .dp-per-txt b, .dp-per:focus-visible .dp-per-txt b { text-decoration: underline; }
 .dp-persona .pf-ca-chips { margin-top: 6px; }
 .dp-vacio { padding: 12px 0; }
-.pf-careq-card { max-width: 720px; width: 96vw; }
+.pf-careq-card { max-width: 900px; width: 96vw; } /* sql/278: + Varios y En el link */
 .pf-careq-body { padding: 12px 20px; overflow: auto; font-size: 13px; }
 .pf-careq-body > p { margin: 0 0 10px; }
 .pf-careq-tab { width: 100%; border-collapse: collapse; }

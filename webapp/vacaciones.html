@@ -112,6 +112,7 @@
     .resumen { text-align: left; border: 1px solid var(--borde); border-radius: 12px; padding: 12px 14px; font-size: 14px; line-height: 1.6; margin: 12px 0; }
     .prueba { background: #fff7ed; border: 1px dashed #fdba74; color: #9a3412; border-radius: 10px; padding: 8px 10px; font-size: 13px; margin-bottom: 14px; text-align: center; }
     footer { text-align: center; color: var(--muted); font-size: 12px; padding: 0 16px 30px; }
+    .no-firma { border: 0; background: none; color: var(--muted, #6b6b6b); text-decoration: underline; font-size: 13px; cursor: pointer; padding: 8px 0 0; }
   </style>
 </head>
 <body>
@@ -221,6 +222,15 @@
         </ul>
       </section>
 
+      <!-- Firma de quien pide las vacaciones (sql/279): queda en el formato FO-GH-82 -->
+      <section class="card">
+        <h2>✍️ Tu firma</h2>
+        <p class="hint" style="margin:0 0 10px">Firma con el dedo dentro del recuadro. Tu firma queda en la solicitud de vacaciones (formato FO-GH-82).</p>
+        <div id="firma"></div>
+        <button type="button" class="no-firma" id="btn-no-firma">No puedo firmar aquí</button>
+        <p class="hint" id="no-firma-txt" hidden>Está bien: envíala sin firma y firmas el formato impreso en Gestión Humana.</p>
+      </section>
+
       <div class="err" id="err2" hidden></div>
       <button type="button" class="btn" id="enviar">Enviar la solicitud</button>
     </div>
@@ -242,6 +252,7 @@
   <script type="module">
     import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
     import { SUPABASE_URL, SUPABASE_ANON_KEY, montarReemplazo, reemplazoValor } from './js/config.js?v=374'; // ?v: que no use un config.js viejo de la caché del navegador (sql/201)
+    import { firmaPad } from './js/hoja-vida.js';   // la misma firma con el dedo de la hoja de vida (sql/279)
 
     const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
     const PRUEBA = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
@@ -501,6 +512,16 @@
       $('avisos').innerHTML = a.map((t) => `<div class="aviso">⚠️ ${esc(t)}</div>`).join('');
     }
 
+    // ---- Firma (sql/279): la pide antes de enviar; si no puede firmar aquí, firma el papel ----
+    const firma = firmaPad($('firma'));
+    let sinFirma = false;
+    $('btn-no-firma').addEventListener('click', () => {
+      sinFirma = !sinFirma;
+      $('firma').hidden = sinFirma;
+      $('no-firma-txt').hidden = !sinFirma;
+      $('btn-no-firma').textContent = sinFirma ? 'Mejor sí firmo aquí' : 'No puedo firmar aquí';
+    });
+
     // ---- Enviar ----
     $('enviar').addEventListener('click', async () => {
       const err = $('err2');
@@ -511,18 +532,20 @@
       if (dias > 30 || din > 15) return mostrarError(err, 'Revisa los días: máximo 30 de disfrute y 15 en dinero.');
       if (dias && !inicio) return mostrarError(err, 'Elige la fecha en que empiezan tus vacaciones.');
       if (dias && inicio <= hoyIso()) return mostrarError(err, 'La fecha de inicio debe ser posterior a hoy.');
+      if (!sinFirma && firma.vacia()) return mostrarError(err, 'Firma en el recuadro con el dedo (o toca «No puedo firmar aquí»).');
       mostrarError(err, '');
       const b = $('enviar'); b.disabled = true; b.textContent = 'Enviando…';
       try {
         let data;
         if (esPrueba()) {
-          data = { ok: true, radicado: 999, fin: calculo && calculo.fin, regreso: calculo && calculo.regreso };
+          data = { ok: true, radicado: 999, fin: calculo && calculo.fin, regreso: calculo && calculo.regreso, firmada: !sinFirma };
         } else {
           const r = await sb.rpc('vacaciones_radicar', {
             p_cedula: ced(), p_fecha_nacimiento: $('fnac').value,
             p_periodo: per, p_inicio: dias ? inicio : null, p_dias_disfrute: dias, p_dias_dinero: din,
             p_reemplaza: Array.isArray(quien.reemplazo) ? (reemplazoValor($('reemplaza')) || null) : null, p_solicitada_por: por,
-            p_celular: ($('celular').value || '').replace(/\D/g, '') || null, p_observacion: $('obs').value.trim() || null });
+            p_celular: ($('celular').value || '').replace(/\D/g, '') || null, p_observacion: $('obs').value.trim() || null,
+            ...(sinFirma ? {} : { p_firma: firma.dataUrl() }) });
           if (r.error) throw r.error;
           data = r.data;
         }
@@ -532,7 +555,8 @@
           + (dias ? `<div><b>Inicio:</b> ${esc(fLarga(inicio))}</div>`
             + `<div><b>Culminación:</b> ${esc(fLarga(data.fin))} (${dias} días hábiles)</div>`
             + `<div><b>Entras a trabajar:</b> el ${esc(fLarga(data.regreso))}</div>` : '')
-          + (din ? `<div><b>En dinero:</b> ${din} día(s)</div>` : '');
+          + (din ? `<div><b>En dinero:</b> ${din} día(s)</div>` : '')
+          + (data.firmada ? '<div>✍️ <b>Firmada</b> por ti.</div>' : '<div>✍️ Sin firma: la firmas en el formato impreso en Gestión Humana.</div>');
         ['p1', 'hola', 'form'].forEach((id) => { $(id).hidden = true; });
         $('gracias').hidden = false;
         window.scrollTo({ top: 0, behavior: 'smooth' });

@@ -18092,8 +18092,10 @@ function linksDiferencia(actual) {
     'Entra con su fecha de nacimiento (o los 4 últimos de la cédula)',
     'Le sale <b>lleno</b> con lo que ya tenemos y le dice qué le falta',
     'Vence a los 7 días y sirve para un envío',
+    'Sube sus <b>documentos</b> (los marcados «En el link» en la ⚙️ lista de chequeo)',
     'Está en el 🔗 de su fila en el Perfil'])}</div>
-    <p class="muted lk-pie">Con los dos, lo que envíen llega a 📨 Actualizaciones de datos y nada se cambia solo.</p>`;
+    <p class="muted lk-pie">Con los dos, lo que envíen llega a 📨 Actualizaciones de datos y nada se cambia solo.
+      Los documentos del link personal sí entran de una vez a su 🗂️ carpeta, marcados «📲 por su link» (se pueden quitar).</p>`;
 }
 function openPerfilLink() {
   if (!isTalentoHumano()) return;
@@ -25171,12 +25173,13 @@ async function hvEnlace(row) {
     const vence = fechaLegible(String(data.vence_en || '').slice(0, 10));
     const msg = `Hola${saludo ? ' ' + saludo : ''} 👋 Gestión Humana de Autobuses El Poblado necesita completar tu hoja de vida. `
       + `Entra a este enlace, es solo para ti (vence el ${vence}): ${url} `
-      + 'Para entrar te pide tu fecha de nacimiento. Toma unos 10 minutos; ten a mano los datos de tus estudios y de tus últimos empleos.';
+      + 'Para entrar te pide tu fecha de nacimiento. Toma unos 10 minutos; ten a mano los datos de tus estudios y de tus últimos empleos, '
+      + 'y tus documentos (certificados de estudio y laborales) para tomarles foto.';
     const cel = String(row.celular || '').replace(/\D/g, '');
     body.innerHTML = `
       <p>Este enlace es <b>solo para ${esc(row.nombre || '')}</b>. Vence el <b>${esc(vence)}</b> y sirve para un envío.
         Al abrirlo le pide su <b>fecha de nacimiento</b> (o los 4 últimos dígitos de su cédula), y le muestra el formulario con lo que ya
-        tenemos y lo que le falta, paso a paso, con su foto y su firma.</p>
+        tenemos y lo que le falta, paso a paso, con su foto, sus documentos y su firma. Los documentos entran de una vez a su 🗂️ carpeta.</p>
       ${data.abierto_en ? `<p class="muted">Ya lo abrió el ${esc(fmtFechaHora(data.abierto_en))}, pero todavía no ha enviado.</p>` : ''}
       <div class="pact-url"><input type="text" readonly value="${esc(url)}"><button type="button" class="btn btn-primary btn-sm" data-copy>📋 Copiar</button></div>
       <div class="pact-share">
@@ -25333,6 +25336,20 @@ let _pfDocsErr = '';        // si la tabla aún no está en la base, la sección
 let _pfDocsQuitados = false;
 let _pfSin = [];            // siniestros de la ficha abierta (para volver a pintarla)
 let _pfCarpeta = null;      // 🗂️ carpeta completa (sql/228); null = sin sql/228 → la papelería de siempre
+let _pfReq = null;          // ⚙️ la lista de chequeo (sql/228/278), para saber qué tipos son «varios»
+// sql/278 (23/12/2026): «hay unos documentos que debemos de pedir varias veces, por ejemplo, los certificados de
+// estudio… que se puedan montar varios y con la fecha». De los tipos «varios» (⚙️ lista) se suben varios, cada uno
+// con SU fecha (obligatoria). Sin sql/278 la lista no trae la marca y todo sigue como antes.
+async function pfReqCargar(forzar) {
+  if (_pfReq && !forzar) return _pfReq;
+  try {
+    const { data, error } = await sb.from('perfil_doc_requisitos').select('*');
+    _pfReq = error ? [] : (data || []);
+  } catch { _pfReq = []; }
+  return _pfReq;
+}
+const pfDocVarios = (row, tipo) => (_pfReq || []).some((r) => r.varios && r.doc_tipo === tipo
+  && (!row || !row.tipo || r.tipo_persona === String(row.tipo).toUpperCase()));
 
 async function pfDocsLeer(row) {
   _pfDocs = []; _pfDocsErr = ''; _pfDocsQuitados = false; _pfCarpeta = null;
@@ -25505,8 +25522,9 @@ function pfDocModal() {
       <label class="pf-doc-campo"><span>Nombre del documento <i class="req">*</i></span>
         <input type="text" data-dnombre maxlength="120" autocomplete="off" placeholder="Ej.: Contrato a término fijo 2025">
         <small class="muted">Que diga qué es, para encontrarlo sin abrirlo. Con este nombre se descarga.</small></label>
-      <label class="pf-doc-campo"><span>Fecha del documento <small class="muted">(si la tiene)</small></span>
-        <input type="date" data-dfecha></label>
+      <label class="pf-doc-campo"><span data-dfecha-t>Fecha del documento <small class="muted">(si la tiene)</small></span>
+        <input type="date" data-dfecha>
+        <small class="muted" data-dvarios hidden>De este tipo se suben <b>varios</b>: cada uno con <b>su fecha</b> (la que dice el papel).</small></label>
       <label class="pf-doc-campo" data-dingc hidden><span>¿De qué ingreso es?</span>
         <select data-dingreso></select>
         <small class="muted">Con «Automático» queda en el ingreso que corresponde a la fecha en que se sube.</small></label>
@@ -25518,6 +25536,7 @@ function pfDocModal() {
     </div>
     <div class="modal-foot"><span class="spacer"></span>
       <button type="button" class="btn" data-x>Cancelar</button>
+      <button type="button" class="btn" data-dotro hidden title="Lo guarda y deja el formulario listo para el siguiente del mismo tipo">Guardar y subir otro</button>
       <button type="button" class="btn btn-primary" data-dguardar>Guardar</button></div>
   </div>`;
   m.addEventListener('click', (e) => { if (e.target.closest('[data-x]')) m.hidden = true; });
@@ -25561,7 +25580,18 @@ function pfDocForm(row, doc, tipoInicial) {
   fallo('');
   const ejemplo = () => { const t = pfDocTipo(tipo.value); nom.placeholder = 'Ej.: ' + (t ? t[2] : 'Contrato a término fijo 2025'); };
   ejemplo();
-  tipo.onchange = () => { ejemplo(); fallo(''); };
+  // sql/278: en los tipos «varios» la fecha es obligatoria y se puede «Guardar y subir otro»
+  const otroBtn = q('[data-dotro]');
+  const varios = () => pfDocVarios(row, tipo.value);
+  const pintarVarios = () => {
+    const v = varios();
+    q('[data-dfecha-t]').innerHTML = v ? 'Fecha del documento <i class="req">*</i>' : 'Fecha del documento <small class="muted">(si la tiene)</small>';
+    q('[data-dvarios]').hidden = !v;
+    otroBtn.hidden = !!doc || !v;
+  };
+  pintarVarios();
+  pfReqCargar().then(pintarVarios);
+  tipo.onchange = () => { ejemplo(); pintarVarios(); fallo(''); };
   nom.oninput = () => fallo('');
   arch.onchange = () => {
     const f = arch.files && arch.files[0];
@@ -25573,13 +25603,14 @@ function pfDocForm(row, doc, tipoInicial) {
     archivo = f; fallo('');
     archTxt.textContent = `${f.name} · ${pfDocPeso(f.size)}${c.imagen ? ' (se achica antes de subir)' : ''}`;
   };
-  btn.onclick = async () => {
+  const guardar = async (otro) => {
     const msg = (!tipo.value ? 'Elige el tipo de documento.' : '') || pfDocNombreError(nom.value, doc && doc.id)
       || (fec.value && (fec.value < fec.min || fec.value > fec.max) ? 'La fecha del documento no es válida.' : '')
+      || (varios() && !fec.value ? 'Pon la fecha del documento: de este tipo se suben varios y cada uno va con su fecha.' : '')
       || (!doc && !archivo ? 'Elige el archivo.' : '');
     if (msg) { fallo(msg); return; }
     const nombre = nom.value.trim().replace(/\s+/g, ' ');
-    btn.disabled = true;
+    btn.disabled = true; otroBtn.disabled = true;
     showBusy(doc ? 'Guardando…' : 'Subiendo el documento…');
     try {
       let guardado = doc;
@@ -25609,14 +25640,22 @@ function pfDocForm(row, doc, tipoInicial) {
         if (error) toast('El documento quedó guardado, pero no se pudo poner en ese ingreso: ' + error.message, 'err');
         else Object.assign(guardado, data.doc);
       }
-      m.hidden = true;
+      if (!otro) m.hidden = true;
       _pfDocsQuitados = false;
       await pfDocsRefrescar(row);
-      toast(doc ? 'Documento actualizado' : 'Documento guardado', 'ok');
+      if (otro) {
+        // el mismo tipo y el mismo ingreso; nombre, fecha y archivo en blanco para el siguiente
+        nom.value = ''; fec.value = ''; archivo = null; archTxt.textContent = ARCH_AYUDA;
+        document.body.appendChild(m);          // otra vez encima de la ficha (se volvió a pintar)
+        nom.focus();
+        toast('Documento guardado. Sube el siguiente.', 'ok');
+      } else toast(doc ? 'Documento actualizado' : 'Documento guardado', 'ok');
     } catch (e) {
       fallo('No se pudo guardar: ' + (e.message || e));
-    } finally { btn.disabled = false; hideBusy(); }
+    } finally { btn.disabled = false; otroBtn.disabled = false; hideBusy(); }
   };
+  btn.onclick = () => guardar(false);
+  otroBtn.onclick = () => guardar(true);
   m.hidden = false;
   (doc ? nom : tipo).focus();
 }
@@ -25680,8 +25719,10 @@ const pfCaArchivo = (it) => (pfCaLimpio(it.nombre) || 'documento').slice(0, 120)
 function pfCaChkHtml(ca, grupo, conBotones) {
   const chk = pfCaChk(ca, grupo);
   if (!chk.length) return '';
+  // sql/278: de los «varios» sale cuántos hay y ➕ para subir otro (cada uno con su fecha)
   return `<div class="pf-ca-chips">${chk.map((c) => (Number(c.n) > 0
-    ? `<span class="pf-ca-ok" title="${esc(c.alcance === 'PERSONA' ? 'Vale una sola vez' : 'Se pide en cada ingreso')}">✔ ${esc(c.doc_tipo)}</span>`
+    ? `<span class="pf-ca-ok" title="${esc(c.varios ? 'Se suben varios, cada uno con su fecha' : c.alcance === 'PERSONA' ? 'Vale una sola vez' : 'Se pide en cada ingreso')}">✔ ${esc(c.doc_tipo)}${c.varios ? ` <b>· ${Number(c.n)}</b>` : ''}</span>${
+      c.varios && conBotones ? `<button type="button" class="pf-ca-otro" data-cafalta="${esc(c.doc_tipo)}" title="Subir otro (con su fecha)" aria-label="Subir otro: ${esc(c.doc_tipo)}">➕</button>` : ''}`
     : conBotones ? `<button type="button" class="pf-ca-falta" data-cafalta="${esc(c.doc_tipo)}" title="Subirlo">✘ ${esc(c.doc_tipo)} <b>· subir</b></button>`
       : `<span class="pf-ca-falta">✘ ${esc(c.doc_tipo)}</span>`)).join('')}</div>`;
 }
@@ -25712,6 +25753,7 @@ function pfCarpetaHtml() {
          ${papel ? `<button type="button" class="btn btn-sm" data-doceditar="${esc(it.ref)}" title="Cambiar el nombre, el tipo, la fecha o el ingreso">✏️</button>
          <button type="button" class="btn btn-sm" data-docquitar="${esc(it.ref)}" title="Quitar (no se borra: queda el rastro)">🗑️</button>` : ''}`;
     const marcas = [it.fijo && it.fuente === 'PAPELERIA' ? '<span class="pf-ca-marca" title="Puesto a mano en este ingreso">📌</span>' : '',
+      it.fuente === 'PAPELERIA' && /^e\//.test(it.path || '') ? '<span class="pf-ca-marca gris" title="La subió la persona desde su link personal (sql/278)">📲 por su link</span>' : '',
       !it.cuenta && !it.formato && !it.quitado_en ? '<span class="pf-ca-marca gris" title="No cuenta para la lista de chequeo">no cuenta</span>' : ''].join('');
     return `<li class="${it.quitado_en ? 'quitado' : ''}${it.formato ? ' formato' : ''}">
       <span class="pf-doc-ic" aria-hidden="true">${ic}</span>
@@ -25909,6 +25951,7 @@ async function pfCaReqAbrir(row) {
     ...PF_DOC_TIPOS.map((t) => t[0]).filter((t) => t !== 'Otro')])];
   const de = (tp, t) => req.find((r) => r.tipo_persona === tp && r.doc_tipo === t);
   const ult = req.filter((r) => r.actualizado_en).sort((a, b) => String(b.actualizado_en).localeCompare(String(a.actualizado_en)))[0];
+  const marcas = req.some((r) => 'varios' in r);   // sql/278 (sin ella, la lista de siempre)
   let m = $('pf-careq-modal');
   if (!m) {
     m = document.createElement('div');
@@ -25921,17 +25964,23 @@ async function pfCaReqAbrir(row) {
       <button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
     <div class="pf-careq-body">
       <p class="muted">Marca qué documento debe tener cada persona. <b>Una vez</b>: vale para todos sus ingresos (cédula, licencia).
-        <b>Cada ingreso</b>: se pide de nuevo si vuelve a entrar (contrato, exámenes).</p>
-      <table class="pf-careq-tab"><thead><tr><th>Documento</th><th>Conductor</th><th>Administrativo</th><th>Vale</th></tr></thead>
+        <b>Cada ingreso</b>: se pide de nuevo si vuelve a entrar (contrato, exámenes).${marcas ? `
+        <b>Varios</b>: se suben varios de ese tipo, cada uno con su fecha (certificados, cursos, exámenes).
+        <b>En el link</b>: la persona lo sube desde su 🔗 link personal; si para ella no es obligatorio, le sale como opcional.` : ''}</p>
+      <table class="pf-careq-tab"><thead><tr><th>Documento</th><th>Conductor</th><th>Administrativo</th><th>Vale</th>${marcas
+        ? '<th title="Se suben varios, cada uno con su fecha">Varios</th><th title="Lo sube la persona desde su link personal">En el link</th>' : ''}</tr></thead>
       <tbody>${tipos.map((t, i) => {
         const c = de('CONDUCTOR', t), a = de('ADMINISTRATIVO', t);
         const alc = (c || a || {}).alcance || 'INGRESO';
         const ic = (pfDocTipo(t) || [])[1] || '📄';
+        const vr = [c, a].some((x) => x && x.varios), ln = [c, a].some((x) => x && x.en_link);
         return `<tr data-t="${i}"><td>${ic} ${esc(t)}</td>
           <td><input type="checkbox" data-c aria-label="${esc(t)}: conductor"${c && c.activo ? ' checked' : ''}></td>
           <td><input type="checkbox" data-a aria-label="${esc(t)}: administrativo"${a && a.activo ? ' checked' : ''}></td>
           <td><select data-alc aria-label="${esc(t)}: vale"><option value="INGRESO"${alc === 'INGRESO' ? ' selected' : ''}>Cada ingreso</option>
-            <option value="PERSONA"${alc === 'PERSONA' ? ' selected' : ''}>Una vez</option></select></td></tr>`;
+            <option value="PERSONA"${alc === 'PERSONA' ? ' selected' : ''}>Una vez</option></select></td>${marcas ? `
+          <td><input type="checkbox" data-var aria-label="${esc(t)}: se suben varios"${vr ? ' checked' : ''}></td>
+          <td><input type="checkbox" data-lnk aria-label="${esc(t)}: en el link"${ln ? ' checked' : ''}></td>` : ''}</tr>`;
       }).join('')}</tbody></table>
       ${ult ? `<p class="muted pf-careq-ult">Último cambio: ${esc(_carpetaQuienTxt(ult.actualizado_por))} el ${esc(fmtFechaHora(ult.actualizado_en))}.</p>` : ''}
       <div class="pf-doc-err error" hidden></div>
@@ -25945,9 +25994,15 @@ async function pfCaReqAbrir(row) {
     const items = [];
     m.querySelectorAll('tbody tr').forEach((tr) => {
       const t = tipos[Number(tr.dataset.t)], alc = tr.querySelector('[data-alc]').value;
+      const vr = marcas && tr.querySelector('[data-var]').checked, ln = marcas && tr.querySelector('[data-lnk]').checked;
+      // Una fila nueva solo para el tipo que lo pide; si nadie lo pide pero va «varios» o «en el link», para los dos
+      const nadie = !de('CONDUCTOR', t) && !de('ADMINISTRATIVO', t);
       [['CONDUCTOR', '[data-c]'], ['ADMINISTRATIVO', '[data-a]']].forEach(([tp, sel]) => {
         const activo = tr.querySelector(sel).checked;
-        if (activo || de(tp, t)) items.push({ tipo_persona: tp, doc_tipo: t, alcance: alc, activo, orden: Number(tr.dataset.t) + 1 });
+        if (activo || de(tp, t) || (nadie && (vr || ln))) {
+          items.push({ tipo_persona: tp, doc_tipo: t, alcance: alc, activo, orden: Number(tr.dataset.t) + 1,
+            ...(marcas ? { varios: vr, en_link: ln } : {}) });
+        }
       });
     });
     if (!items.length) { err.textContent = 'Marca al menos un documento.'; err.hidden = false; return; }
@@ -25956,6 +26011,7 @@ async function pfCaReqAbrir(row) {
     try {
       const { error } = await sb.rpc('perfil_doc_requisitos_guardar', { p_items: items });
       if (error) throw error;
+      _pfReq = null;
       m.hidden = true;
       await pfDocsRefrescar(row);
       toast('Lista de chequeo guardada', 'ok');
@@ -28072,9 +28128,14 @@ async function cargarVacaciones() {
       _vac.rows = (data && data.ok && data.filas) || [];
       _vac.acu = (!acu.error && acu.data && acu.data.ok && acu.data.filas) || [];
     } else {
-      const { data, error } = await sb.from('vacaciones').select('*').order('radicado', { ascending: false }).limit(3000);
+      // sql/279: qué solicitudes firmó el empleado (sin la imagen; esa se pide al abrir o imprimir)
+      const [{ data, error }, fir] = await Promise.all([
+        sb.from('vacaciones').select('*').order('radicado', { ascending: false }).limit(3000),
+        sb.from('vacaciones_firmas').select('vacacion_id, origen, firmado_en').limit(3000)]);
       if (error) throw error;
       _vac.rows = data || [];
+      // sin sql/279 en la base no se dice nada de la firma (ni «Sin firma»)
+      _vac.firmas = fir.error ? null : new Map((fir.data || []).map((f) => [f.vacacion_id, f]));
     }
     renderVacaciones();
     refrescarVacaciones();
@@ -28125,7 +28186,7 @@ function renderVacaciones() {
       <th>Regresa</th><th>Disfrute</th><th>Dinero</th><th title="Afiliado, jefe inmediato o coordinador de ruta">Área</th><th>G. Humana</th><th>Gerencia</th><th>Nómina</th><th>Estado</th></tr></thead>
     <tbody>${rows.map((r) => `<tr class="pst-clic" data-vac="${r.id}" tabindex="0" title="Abrir la solicitud">
       <td>${r.radicado}</td>
-      <td>${esc(r.nombre || '—')}${(r.alertas || []).length
+      <td>${esc(r.nombre || '—')}${_vac.firmas && _vac.firmas.has(r.id) ? ' <span class="vac-firmo" title="La firmó el empleado">✍️</span>' : ''}${(r.alertas || []).length
     ? ` <span class="vac-al" title="${esc(r.alertas.map((a) => VAC_ALERTAS[a] || a).join(' · '))}">⚠️</span>` : ''}</td>
       <td>${esc(r.cargo || '—')}</td>
       <td class="vac-per">${esc(r.periodo || '')}</td>
@@ -28309,6 +28370,8 @@ function vacFichaHtml(r) {
           <span class="chip ${PERM_CHIP[r.estado] || 'chip-gray'}">${esc(VAC_ESTADO[r.estado] || r.estado)}</span>
           <span class="chip chip-indigo">Solicitada por: ${esc(VAC_POR[r.solicitada_por] || r.solicitada_por)}</span>
           <span class="chip chip-gray">${r.origen === 'APP' ? 'Registrada en la app' : 'Radicada por el link'}</span>
+          ${!_vac.firmas ? '' : _vac.firmas.has(r.id) ? '<span class="chip chip-green">✍️ Firmada por el empleado</span>'
+    : '<span class="chip chip-gray" title="Sin firma en la app: el empleado firma el formato impreso">Sin firma del empleado</span>'}
           ${r.acuerdo_id && VAC_GH ? `<button type="button" class="chip chip-indigo vac-acu" data-acuerdo="${r.acuerdo_id}" title="Abrir la constancia del acuerdo que firmó el conductor">✍️ Acuerdo fraccionado # ${r.acuerdo_id} · bloque ${esc(r.acuerdo_bloque ?? '')} · 📄 constancia</button>`
     : r.acuerdo_id ? `<span class="chip chip-indigo">✍️ Acuerdo fraccionado # ${r.acuerdo_id} · bloque ${esc(r.acuerdo_bloque ?? '')}</span>` : ''}
           ${r.nom_en ? '<span class="chip chip-green">📥 Recibida en nómina</span>' : ''}
@@ -28328,6 +28391,7 @@ function vacFichaHtml(r) {
     ['Celular', esc(r.celular || '')], ['Radicada el', esc(vacFecha(r.fecha_solicitud))],
     ['Registrada por', esc(r.registrada_por || '')], ['Observación', esc(r.observacion || '')]])}
     </div>
+    <div class="vac-firma-ficha" data-vfirma hidden></div>
     <h4 class="pqr-h">Autorizaciones <small style="font-weight:400;color:var(--muted)">· en orden: ${esc(VAC_AREA[r.area_tipo] || 'Área')} → Gestión Humana${r.req_gerencia ? ' → Gerencia' : ''} → Nómina</small></h4>
     <div class="perm-decs">
       ${r.area_tipo ? decision(VAC_AREA[r.area_tipo], r.area_estado,
@@ -28371,6 +28435,16 @@ function vacFichaHtml(r) {
 
 function vacConectarFicha(body, r) {
   const msg = body.querySelector('[data-msg]');
+  // sql/279: la firma del empleado (la imagen se pide aparte)
+  const fb = body.querySelector('[data-vfirma]');
+  if (fb && _vac.firmas && _vac.firmas.has(r.id)) {
+    vacFirmaLeer(r.id).then((f) => {
+      if (!f || !fb.isConnected) return;
+      fb.innerHTML = `<div><b>✍️ Firma del empleado</b> <span class="pst-nota">${f.origen === 'LINK' ? 'firmó al pedirla por el link' : 'firmó en la app'}
+        · ${esc(evbCuando(f.firmado_en))}</span></div><img src="${esc(f.firma)}" alt="Firma del empleado">`;
+      fb.hidden = false;
+    });
+  }
   const acu = body.querySelector('[data-acuerdo]');
   if (acu) acu.addEventListener('click', () => vaaImprimir(Number(acu.dataset.acuerdo)));
   const nota = () => ((body.querySelector('[data-nota]') || {}).value || '').trim() || null;
@@ -28471,6 +28545,12 @@ function vacRegModal() {
             <option value="EMPRESA">Empresa</option><option value="AFILIADO">Afiliado</option><option value="EMPLEADO">Empleado</option></select></label>
           <label data-reemplaza-w hidden>Lo reemplaza <select data-reemplaza></select></label>
           <label class="vac-full">Observación <input type="text" data-obs maxlength="400"></label>
+          <div class="vac-full vac-reg-firma">
+            <div class="vac-reg-firma-t"><b>✍️ Firma del empleado</b> <small>(opcional: si la persona está aquí, que firme con el dedo o el mouse;
+              si no, firma el formato impreso)</small></div>
+            <div data-vfirma-w></div>
+            <button type="button" class="btn btn-sm" data-vfirma-borrar>Borrar firma</button>
+          </div>
         </div>
         <div class="vac-calc" data-calc></div>
       </div>
@@ -28484,6 +28564,7 @@ function vacRegModal() {
     if (e.target === m || e.target.closest('[data-x]')) { m.hidden = true; return; }
     if (e.target.closest('[data-buscar]')) vacRegBuscar();
     if (e.target.closest('[data-guardar]')) vacRegGuardar();
+    if (e.target.closest('[data-vfirma-borrar]') && _vac.pad) _vac.pad.limpiar();
   });
   m.querySelector('[data-ced]').addEventListener('keydown', (e) => { if (e.key === 'Enter') vacRegBuscar(); });
   m.querySelector('[data-periodo]').addEventListener('change', (e) => {
@@ -28537,6 +28618,12 @@ async function vacRegBuscar() {
     montarReemplazo(m.querySelector('[data-reemplaza]'), data.reemplazo); // su área primero; "Es de otra área" (sql/201)
     m.querySelector('[data-form]').hidden = data.estado !== 'ACTIVO';
     m.querySelector('[data-guardar]').disabled = data.estado !== 'ACTIVO';
+    // sql/279: el recuadro de la firma se arma cuando ya se ve (el canvas toma su tamaño al crearse)
+    const cv = document.createElement('canvas');
+    cv.className = 'vac-firma-canvas';
+    m.querySelector('[data-vfirma-w]').replaceChildren(cv);
+    _vac.pad = null;
+    requestAnimationFrame(() => { _vac.pad = firmaPad(cv); });
     vacRegCalcular();
   } catch (e) {
     _vac.persona = null;
@@ -28584,7 +28671,9 @@ async function vacRegGuardar() {
       p_dias_disfrute: dias, p_dias_dinero: Math.floor(Number(m.querySelector('[data-dinero]').value) || 0),
       p_reemplaza: Array.isArray(p.reemplazo) ? (reemplazoValor(m.querySelector('[data-reemplaza]')) || null) : null,
       p_solicitada_por: m.querySelector('[data-por]').value, p_sabado_habil: m.querySelector('[data-sabado]').checked,
-      p_observacion: m.querySelector('[data-obs]').value.trim() || null });
+      p_observacion: m.querySelector('[data-obs]').value.trim() || null,
+      // sql/279: solo si firmó (sin firma, la llamada es la de siempre)
+      ...(_vac.pad && !_vac.pad.vacio() ? { p_firma: _vac.pad.dataUrl() } : {}) });
     if (error) throw error;
     if (!data?.ok) throw new Error(data?.error || 'no se pudo');
     m.hidden = true;
@@ -28604,7 +28693,15 @@ function vacNombreApellidos(nombre) {
   return { apellidos: p.slice(0, n).join(' '), nombres: p.slice(n).join(' ') };
 }
 
-function vacFormatoHtml(r, logo) {
+// sql/279: la firma del empleado (imagen PNG); null si no firmó o la base no la tiene
+async function vacFirmaLeer(id) {
+  try {
+    const { data, error } = await sb.from('vacaciones_firmas').select('firma, origen, firmado_en').eq('vacacion_id', id).maybeSingle();
+    return error ? null : data;
+  } catch { return null; }
+}
+
+function vacFormatoHtml(r, logo, firma) {
   const np = vacNombreApellidos(r.nombre);
   const fila = (k, v, sub) => `<tr><th>${esc(k)}${sub ? ` <small>${esc(sub)}</small>` : ''}</th><td>${v == null ? '' : esc(String(v))}</td></tr>`;
   const caja = (v) => `<span class="fv-box">${r.solicitada_por === v ? 'X' : ''}</span>`;
@@ -28647,7 +28744,8 @@ function vacFormatoHtml(r, logo) {
       </div>
       <div class="fv-firmas-t">FIRMAS:</div>
       <table class="fv-firmas">
-        <tr><td><div class="fv-esp"></div>Empleado</td>
+        <tr><td><div class="fv-esp">${firma && /^data:image\/png;base64,/.test(firma.firma || '') ? `<img class="fv-firma" src="${esc(firma.firma)}" alt="">` : ''}</div>Empleado${
+    firma ? `<div class="fv-sello">Firmó ${firma.origen === 'LINK' ? 'al pedirla por el link' : 'en la app'}<br>${esc(evbCuando(firma.firmado_en))}</div>` : ''}</td>
           <td><div class="fv-esp">${r.area_tipo !== 'COORDINADOR' ? selloArea : ''}</div>Afiliado/Jefe Inmediato</td>
           <td><div class="fv-esp">${r.req_gerencia ? sello(r.ger_estado, r.ger_por, r.ger_en) : '<div class="fv-sello">No aplica: conductor de afiliado</div>'}</div>Gerencia</td></tr>
         <tr><td><div class="fv-esp">${r.area_tipo === 'COORDINADOR' ? selloArea : ''}</div>Coordinador de Ruta</td>
@@ -28680,16 +28778,17 @@ const VAC_FORMATO_CSS = `
     .fv-firmas td { width: 33%; text-align: center; font-weight: 700; font-size: 9pt; padding: 0 12px 14px; vertical-align: bottom; }
     .fv-esp { height: 52px; border-bottom: 1px solid #000; margin-bottom: 4px; display: flex; align-items: flex-end; justify-content: center; }
     .fv-sello { font-weight: 400; font-size: 7.5pt; line-height: 1.25; color: #1d4ed8; padding-bottom: 3px; }
+    .fv-firma { max-height: 50px; max-width: 100%; object-fit: contain; }
 `;
 
 async function vacImprimir(r) {
   if (!r) return;
-  const logo = await certLogoDataUri();
+  const [logo, firma] = await Promise.all([certLogoDataUri(), vacFirmaLeer(r.id)]);
   const w = window.open('', '_blank');
   if (!w) { toast('Permite las ventanas emergentes para imprimir.', 'err'); return; }
   w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8">`
     + `<title>Vacaciones ${r.radicado}</title><style>${VAC_FORMATO_CSS}</style></head><body>`
-    + vacFormatoHtml(r, logo)
+    + vacFormatoHtml(r, logo, firma)
     + `<script>window.onload=function(){window.print()}<\/script></body></html>`);
   w.document.close();
 }
