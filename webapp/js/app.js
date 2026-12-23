@@ -11734,15 +11734,22 @@ async function updateNdInfo() {
 // Nombre del conductor registrado para un móvil: Resumen primero, luego despachos/tablas
 // Conductor para un móvil: SOLO desde Resumen y SOLO de la fecha indicada.
 // Si no hay registro en Resumen para ese móvil en esa fecha, no autocompleta (devuelve null).
+// Con varios Resumen del mismo carro el mismo día (cambio de conductor) manda el ABIERTO (si hubiera dos, el último que
+// se abrió); si todos están cerrados, el último que se abrió. Antes se ordenaba por hora_cierre, que se llena al abrir y
+// se pisa al cerrar: si el Resumen viejo se cerraba DESPUÉS de abrir el nuevo, se traía el conductor del CERRADO
+// (el usuario, 22/12/2026: «está trayendo es el conductor que está cerrado… eso es un error»; 30 de los 148 cambios de
+// conductor del último mes). Lo usan Nuevo despacho, el despacho a SONAR, las tablas de puesto y el aviso del carnet.
 async function nombreConductorDeVehiculo(vehId, fecha) {
   if (!vehId || !fecha) return null; // sin fecha exacta no se adivina (evita traer datos de otro día)
   try {
     const { data } = await sb.from('resumen')
-      .select('cond:conductor_id(nombre)')
+      .select('estado, created_at, cond:conductor_id(nombre)')
       .eq('vehiculo_id', vehId).eq('fecha', fecha)
       .not('conductor_id', 'is', null)
-      .order('hora_cierre', { ascending: false }).limit(1);
-    if (data && data[0]?.cond?.nombre) return data[0].cond.nombre;
+      .order('created_at', { ascending: false }).limit(20);
+    const l = (data || []).filter((r) => r.cond?.nombre);
+    const r = l.find((x) => x.estado === 'Abierto') || l[0];
+    if (r) return r.cond.nombre;
   } catch (e) { /* sin resultado → null */ }
   return null;
 }
