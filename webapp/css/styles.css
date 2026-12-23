@@ -4296,6 +4296,22 @@ table.port-ctl tr.anulado td { opacity: .6; }
 .port-sent.ENTRADA.on { background: #16a34a; border-color: #16a34a; color: #fff; }
 .port-sent.SALIDA.on { background: #2563eb; border-color: #2563eb; color: #fff; }
 .port-sent:not(.on):hover { border-color: var(--primary); }
+/* 🔧🅿️🎓📡 ¿A qué entra? (sql/285): solo «Al taller» va a la bitácora del taller */
+.port-motivo { margin-top: 12px; }
+.port-mot-tit { margin: 0 0 6px; font-weight: 700; font-size: 16px; }
+.port-mot-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.port-mot { font: inherit; font-size: 16px; font-weight: 700; min-height: 60px; border-radius: 12px; border: 2px solid var(--border);
+  background: var(--surface); color: var(--text); cursor: pointer; padding: 6px; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 2px; line-height: 1.15; }
+.port-mot span { font-size: 22px; }
+.port-mot:not(.on):hover { border-color: var(--primary); }
+.port-mot.on { color: #fff; }
+.port-mot.TALLER.on { background: #b45309; border-color: #b45309; }
+.port-mot.GUARDAR.on { background: #0369a1; border-color: #0369a1; }
+.port-mot.CAPACITACION.on { background: #6d28d9; border-color: #6d28d9; }
+.port-mot.SENSORES.on { background: #0f766e; border-color: #0f766e; }
+.port-tag.port-mot-tag { background: #f1f5f9; color: #334155; border-color: #cbd5e1; }
+.port-patio-tit { margin: 14px 0 4px; font-size: 15px; }
 .port-elegido-ruta { color: var(--muted); font-size: 14px; }
 .port-op-taller { color: #b45309; }
 .port-fila-taller { flex-wrap: wrap; }
@@ -4366,6 +4382,7 @@ button.port-tl:hover, button.port-tl:focus-visible { border-color: var(--primary
   .port-cnt { min-height: 64px; padding: 8px 10px; }
   .port-cnt b { font-size: 24px; }
   .port-sent { font-size: 18px; min-height: 58px; }
+  .port-mot-btns { grid-template-columns: 1fr 1fr; }
   .port-fila-taller input[data-km] { flex: 1 1 100%; }
 }
 
