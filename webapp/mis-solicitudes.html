@@ -154,7 +154,10 @@
     const ESTADO = { PENDIENTE: 'Pendiente', 'EN TRAMITE': 'En trámite', APROBADO: 'Aprobada', NEGADO: 'Negada', ANULADO: 'Anulada' };
     const ced = () => ($('cedula').value || '').replace(/\D/g, '');
     const esPrueba = () => PRUEBA && ['99000111222', '99000111223'].includes(ced());
-    const AREA = { AFILIADO: 'Tu afiliado (dueño del vehículo)', COORDINADOR: 'Coordinador de ruta', JEFE: 'Tu jefe inmediato' };
+    const AREA = { AFILIADO: 'Tu afiliado (dueño del vehículo)', COORDINADOR: 'Coordinador de ruta', JEFE: 'Tu jefe inmediato',
+      LIDER: 'Tu líder', GERENTE: 'El Gerente General' };
+    // sql/280: con el organigrama, el líder lleva el nombre de su caja
+    const areaNombre = (v) => (v.area_tipo === 'LIDER' && v.area_quien ? `Tu líder (${v.area_quien})` : AREA[v.area_tipo] || 'El área');
 
     if (PRUEBA) $('prueba').hidden = false;
 
@@ -171,7 +174,7 @@
         : { ok: true, nombre: 'Juan Carlos', cargo: 'CONDUCTOR',
             permisos: [
               { radicado: 412, fecha_solicitud: d(-1), tipo: 'CITA MEDICA', caso: null, desde: d(3) + 'T07:00:00', hasta: d(3) + 'T11:00:00',
-                estado: 'EN TRAMITE', gh: 'APROBADO', gh_en: d(0), ger: null, entregados: [] },
+                estado: 'EN TRAMITE', jefe_tipo: 'LIDER', jefe_quien: 'DIRECTOR OPERATIVO', jefe: 'APROBADO', jefe_en: d(0), gh: null, ger: null, entregados: [] },
               { radicado: 398, fecha_solicitud: d(-12), tipo: 'LUTO', parentesco: 'HERMANO(A)', desde: d(-12) + 'T06:00:00', hasta: d(-5) + 'T06:00:00',
                 estado: 'APROBADO', gh: 'APROBADO', gh_en: d(-11), ger: 'APROBADO', ger_en: d(-10), entregados: ['defuncion'] }],
             vacaciones: [{ radicado: 21, fecha_solicitud: d(-2), periodo: '10/03/2025 al 09/03/2026', inicio: d(25), fin: d(41), regreso: d(42),
@@ -222,11 +225,14 @@
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
-    // Permisos: Gestión Humana y Gerencia revisan a la vez.
+    // Permisos: Gestión Humana y Gerencia revisan a la vez. Con el organigrama (sql/280): primero el líder
+    // (o el Gerente General) y luego Gestión Humana, en ese orden.
     function permisoHtml(p) {
       const R = permisoReglas(p.tipo, p.caso, p.parentesco);
       const nombre = [R.T ? R.T.label : p.tipo, R.C && R.C.label, R.P && R.P.label].filter(Boolean).join(' · ');
-      const faltan = [!p.gh && 'Gestión Humana', !p.ger && 'Gerencia'].filter(Boolean);
+      const jefe = p.jefe_tipo === 'GERENTE' ? 'El Gerente General' : p.jefe_tipo ? `Tu líder${p.jefe_quien ? ' (' + p.jefe_quien + ')' : ''}` : '';
+      const faltan = jefe ? [!p.jefe && (p.jefe_tipo === 'GERENTE' ? 'el Gerente General' : 'tu líder'), !p.gh && 'Gestión Humana'].filter(Boolean)
+        : [!p.gh && 'Gestión Humana', !p.ger && 'Gerencia'].filter(Boolean);
       const sigue = p.estado === 'ANULADO' ? `<div class="sigue gris">Esta solicitud se anuló${p.anulado_en ? ' el ' + esc(fLarga(p.anulado_en)) : ''}.</div>`
         : p.estado === 'NEGADO' ? `<div class="sigue no">No se aprobó.${p.nota ? ' Motivo: ' + esc(p.nota) : ''}</div>`
           : p.estado === 'APROBADO' ? '<div class="sigue ok">Tu permiso está aprobado.</div>'
@@ -239,7 +245,8 @@
         <div class="que">${esc(nombre)}</div>
         <div class="cuando">Del ${esc(fHora(p.desde))} al ${esc(fHora(p.hasta))}</div>
         ${sigue}
-        ${p.estado === 'ANULADO' ? '' : `<ul class="pasos">${paso('Gestión Humana', p.gh, p.gh_en, 'ahora')}${paso('Gerencia', p.ger, p.ger_en, 'ahora')}</ul>`}
+        ${p.estado === 'ANULADO' ? '' : jefe ? `<ul class="pasos">${paso(jefe, p.jefe, p.jefe_en, 'ahora')}${paso('Gestión Humana', p.gh, p.gh_en, p.jefe === 'APROBADO' ? 'ahora' : 'despues')}</ul>`
+          : `<ul class="pasos">${paso('Gestión Humana', p.gh, p.gh_en, 'ahora')}${paso('Gerencia', p.ger, p.ger_en, 'ahora')}</ul>`}
         ${falta.length ? `<div class="falta">📎 <b>Te falta entregar:</b><ul>${falta.map((s) => {
           const venc = s.vence && s.vence < hoyIso();
           return `<li>${esc(s.txt)}${s.vence ? ` — <span class="${venc ? 'vencido' : ''}">${venc ? 'se venció el' : 'hasta el'} ${esc(fLarga(s.vence))}</span>` : ''}</li>`;
@@ -250,7 +257,7 @@
     // Vacaciones: el área → Gestión Humana → Gerencia (si aplica) → Nómina, en ese orden.
     function vacHtml(v) {
       const pasos = [];
-      if (v.area_tipo) pasos.push({ n: AREA[v.area_tipo] || 'El área', e: v.area, f: v.area_en });
+      if (v.area_tipo) pasos.push({ n: areaNombre(v), e: v.area, f: v.area_en });
       pasos.push({ n: 'Gestión Humana', e: v.gh, f: v.gh_en });
       if (v.req_gerencia) pasos.push({ n: 'Gerencia', e: v.ger, f: v.ger_en });
       pasos.push({ n: 'Nómina', e: v.nomina_en ? 'RECIBIDO' : null, f: v.nomina_en });

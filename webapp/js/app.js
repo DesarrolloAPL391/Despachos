@@ -34,7 +34,7 @@ let puestoTables = []; // tablas de puesto descubiertas (laureles, etc.)
 // Descubre las tablas de despacho desde `tablas_despacho` y registra su config en caliente
 async function registerPuestoTables() {
   puestoTables = [];
-  if (isTaller()) return;   // 🔧 el taller no ve tablas de despacho (sql/274: la base tampoco se las deja leer)
+  if (isTaller() || isLider()) return;   // 🔧 el taller y ✅ el líder no ven tablas de despacho (sql/274 y sql/281: la base tampoco se las deja leer)
   const { data, error } = await sb.from('tablas_despacho').select('tabla, label, puesto, sin_sonar').eq('activo', true).order('label');
   if (error) return;
   for (const t of (data || [])) {
@@ -106,6 +106,10 @@ function isNomina() { return CTX?.rol === 'nomina'; }
 // trabajo, repuestos, trabajos y listo para salir). La llegada y la salida las registra portería desde su link. Sin turno.
 // Lo mismo lo cierra la base (sql/274): fuera de los casos del taller no lee ninguna tabla.
 function isTaller() { return CTX?.rol === 'taller'; }
+// LÍDER DE ÁREA (sql/281, 23/12/2026): la cuenta de un líder del organigrama que no tiene otro rol en la app. SOLO ve
+// ✅ Mi equipo (aprueba los permisos y las vacaciones de la gente de su caja, sql/280) y 🏢 Organigrama (sin correos).
+// Sin turno. Lo mismo lo cierra la base (sql/281): no lee ninguna tabla ni archivo.
+function isLider() { return CTX?.rol === 'lider'; }
 // Quién LEE los empleados (ficha y documentos): Talento humano y Nómina (= es_th_lee() en la base). Escribir sigue siendo isTalentoHumano().
 function puedeVerTH() { return isTalentoHumano() || isNomina(); }
 // Quién maneja Talento humano: el administrador y Gestión Humana (= es_talento_humano() en la base).
@@ -167,7 +171,7 @@ function permisoTabla(t, accion) {
 }
 async function cargarPermisosTablas() {
   PERMISOS = {};
-  if (!CTX || isAdmin() || isAfiliado() || isVigilante() || isLiquidaciones() || isNomina() || isTaller()) return;
+  if (!CTX || isAdmin() || isAfiliado() || isVigilante() || isLiquidaciones() || isNomina() || isTaller() || isLider()) return;
   try {
     const { data, error } = await sb.from('perfil_permisos').select('tabla, ver, descargar');   // la RLS deja solo los suyos
     if (error) return;
@@ -314,6 +318,7 @@ function visibleTablesBase() {
   if (isLiquidaciones()) return [];   // solo el módulo de Liquidaciones (sql/243)
   if (isNomina()) return ['perfilsociodemografico', 'perfil_vinculaciones'];   // en solo lectura (sql/266)
   if (isTaller()) return [];   // solo 🔧 Casos del taller (sql/274)
+  if (isLider()) return [];   // solo ✅ Mi equipo y 🏢 Organigrama (sql/281)
   // Afiliado: ve TODAS las tablas de despacho en VIVO y SOLO LECTURA — la vista general
   // "Despachos" + las tablas de puesto con datos (RLS ahora le muestra todos los vehículos,
   // no solo los suyos). Mapa y Pasajeros se agregan aparte como acciones del menú.
@@ -606,6 +611,8 @@ async function verificarSesionVigente() {
   if (nmiPuedeVer() && !_nmi.sin && Date.now() - _nmi.pedido > (_nmi.filas.length ? 60000 : 300000)) nmiRevisar();
   // ⚠️ Incidencias del preoperacional por revisar (sql/275): el número del menú, cada 3 minutos al taller y cada 10 a administración
   if (tcPuede() && !_tpre.sin && Date.now() - _tpre.pedido > (isTaller() ? 180000 : 600000)) tpreContar();
+  // ✅ Mi equipo (sql/280): lo que el líder tiene por aprobar, cada 3 minutos al rol líder y cada 10 a las demás cuentas que aprueban
+  if (!_org.sin && _org.contado && (_org.lider || isLider()) && Date.now() - _org.pedido > (isLider() ? 180000 : 600000)) orgContar();
   // Reporta la latencia medida en el heartbeat anterior + la versión de app en uso
   // (para que el admin vea en "Conectados" quién va lento o quedó en versión vieja).
   const { data, error } = await sb.rpc('heartbeat', {
@@ -720,6 +727,7 @@ async function showApp(user) {
   if (isVigilante()) openPorteria();
   else if (isLiquidaciones()) openLiquidaciones();   // su única pantalla (sql/243)
   else if (isTaller()) openTallerCasos();            // su única pantalla (sql/274)
+  else if (isLider()) openMiEquipo();                // ✅ su pantalla (sql/281)
   else if (isAfiliado()) showMapView();
   else selectTable(visibleTables()[0] || 'despachos');
   updateNet();
@@ -735,7 +743,10 @@ async function showApp(user) {
   // 🔧 Taller (sql/274): sus avisos y el número de incidencias del preoperacional por revisar
   if (isTaller()) revisarAvisos().then(() => tpreContar(), () => tpreContar());
   else if (efIsAdmin()) tpreContar();
-  if (!isVigilante() && !isLiquidaciones() && !isNomina() && !isTaller()) revisarAvisos().then(() => singArrancar()).then(() => nmiArrancar()).then(() => {   // al vigilante no le aplican (documentos, novedades del despacho)
+  // ✅ Organigrama (sql/280-281): si esta cuenta aprueba por una caja (líder o Gerente) y si ve el organigrama
+  if (isLider()) revisarAvisos().then(() => orgContar(), () => orgContar());
+  else if (!isVigilante() && !isLiquidaciones()) orgContar();
+  if (!isVigilante() && !isLiquidaciones() && !isNomina() && !isTaller() && !isLider()) revisarAvisos().then(() => singArrancar()).then(() => nmiArrancar()).then(() => {   // al vigilante no le aplican (documentos, novedades del despacho)
     refrescarAlertasDocs().then(avisarAlEntrar, avisarAlEntrar); // pase lo que pase, sale un aviso: 🧭 recorrido o ✨ novedades
     avisarNovedadDesbloqueos(); // novedad v239: cómo desbloquear un móvil con documento vencido
   });
@@ -800,6 +811,7 @@ function addNavNomina(nav) {
   const gEm = addNavGroup(nav, '👥', 'Empleados', 'th', true);
   for (const name of visibleTables()) addTableBtn(gEm, name);
   if (VAC_OK) addNavAction(nav, '🏖️', `Vacaciones${VAC_MIOS ? ` <span class="nav-badge">${VAC_MIOS}</span>` : ''}`, openVacaciones, 'nav-vacaciones');
+  addNavOrg(nav, true);   // 🏢 el organigrama (solo lo ve) y ✅ Mi equipo si aprueba por una caja (sql/280)
 }
 function buildSidebar() {
   aplicarMenuOculto();   // ☰ en el computador: menú oculto o a la vista, como lo dejó (auditores y administración)
@@ -816,8 +828,11 @@ function buildSidebar() {
     const g = addNavGroup(nav, '🛠️', 'Taller', 'taller-rol', true);
     addNavAction(g, '🔧', tcNavTexto(), () => openTallerCasos(), 'nav-tallercasos');
     if (currentView === 'tallercasos') $('nav-tallercasos')?.classList.add('active');
+    addNavOrg(nav, true);   // ✅ Mi equipo y 🏢 Organigrama si el jefe de mantenimiento aprueba por una caja (sql/280)
     return;
   }
+  // Líder de área (sql/281): solo ✅ Mi equipo y 🏢 Organigrama, sin el 🗺️ flotante
+  if (isLider()) { const mf = $('map-fab'); if (mf) mf.hidden = true; addNavOrg(nav, true); return; }
   if (vistaAmplia()) { addNavPlegar(nav); aplicarMenuOculto(); }   // «« Ocultar el menú» arriba de todo (en el celular no sale)
   const vis = visibleTables();
   // Tablas de configuración/catálogo van DENTRO de submenús (no sueltas arriba)
@@ -846,6 +861,9 @@ function buildSidebar() {
   if (puedeVerRevision()) addNavAction(gDe, '📘', 'Cómo revisar los viajes', () => grvAbrir(), 'nav-grv');
   // acciones especiales (no son tablas), organizadas en SUBMENÚS plegables
   if (isAdmin() || CTX?.rol === 'despachador' || CTX?.rol === 'afiliado') addNavNotif(nav);
+  // ✅ Mi equipo (sql/280): a quien aprueba por una caja del organigrama (líder o Gerente). 🏢 El organigrama va aquí para quien
+  // lo ve sin manejar Talento humano (líderes con otro rol, Gerencia); Talento humano lo tiene dentro de su menú.
+  addNavOrg(nav, !isTalentoHumano());
   if (!isGestionHumana() && !isCoordinador()) addNavAction(nav, '🗺️', 'Mapa', showMapView, 'nav-mapa'); // acceso rápido, fuera de grupos
   { const mf = $('map-fab'); if (mf) mf.hidden = isCoordinador(); } // el coordinador tampoco tiene el 🗺️ flotante (sql/233)
   // 🧭 Conozca la app (sql/213): el recorrido de bienvenida; a la Gerencia se le abre solo la primera vez
@@ -1030,6 +1048,11 @@ function buildSidebar() {
     if (currentView === 'nmi') $('nav-nmi')?.classList.add('active');
   } else {
     for (const name of vis) { if (TBL_GROUP[name] === 'th') addTableBtn(gTh, name); }
+    // 🏢 Organigrama (sql/280): Gestión Humana lo edita
+    if (isTalentoHumano() && _org.ver && !_org.sin) {
+      addNavAction(gTh, '🏢', 'Organigrama', () => openOrganigrama(), 'nav-organigrama');
+      if (currentView === 'organigrama') $('nav-organigrama')?.classList.add('active');
+    }
     // Estadísticas: un submenú con un tema por entrada (cumpleaños, rotación, salud…)
     if (isTalentoHumano()) {
       const gSt = addNavGroup(gTh, '📊', 'Estadísticas', 'thstats');
@@ -8180,7 +8203,7 @@ async function cargarAlertasDocumentos() {
   return out;
 }
 async function refrescarAlertasDocs() {
-  if (isVigilante() || isTaller()) return;   // no ven vehículos ni documentos (el taller, sql/274)
+  if (isVigilante() || isTaller() || isLider()) return;   // no ven vehículos ni documentos (el taller, sql/274; el líder, sql/281)
   if (isNomina()) { await refrescarVacaciones(false); buildSidebar(); return; }   // 🧾 Nómina (sql/266): solo sus vacaciones
   // Gestión Humana no ve vehículos ni licencias: solo sus contadores de Talento humano
   if (isGestionHumana()) { await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarPqrsfAcceso(false), refrescarPermisos(false), refrescarVacaciones(false), refrescarAntecedentes(false), refrescarIngresos(false), refrescarGhPend(false), refrescarDocsPend(false)]); buildSidebar(); return; }
@@ -11636,6 +11659,7 @@ function etiquetaUsuario(user) {
   if (CTX?.rol === 'liquidaciones') return `👤 ${nombre} · 💵 Liquidaciones`;
   if (CTX?.rol === 'nomina') return `👤 ${nombre} · 🧾 Nómina`;
   if (CTX?.rol === 'taller') return `👤 ${nombre} · 🔧 Taller`;
+  if (CTX?.rol === 'lider') return `👤 ${nombre} · ✅ Líder de área`;
   if (CTX?.rol === 'afiliado') return `👤 ${nombre} · 🚗 Afiliado · ${(CTX.moviles || []).length} vehículo(s)`;
   if (CTX?.rol === 'despachador') {
     const hor = (CTX.hora_inicio || CTX.hora_fin) ? ` · 🕒 ${CTX.hora_inicio || '—'}${CTX.hora_fin ? '–' + CTX.hora_fin : ''}` : '';
@@ -17451,6 +17475,9 @@ function thMapa() {
         que: 'Una ficha por persona con sus datos, salario, salud y familia, de donde salen la hoja de vida y el certificado.', quien: 'Gestión Humana' },
       { k: 'vinculaciones', tabla: 'perfil_vinculaciones', l: 'Historial de vinculaciones', e: 'si',
         que: 'Cada entrada y salida de la persona: fecha de ingreso, cargo, retiro y motivo.', quien: 'Gestión Humana' },
+      { k: 'organigrama', icon: '🏢', l: 'Organigrama', e: 'si', id: 'nav-organigrama',
+        que: 'Las cajas del organigrama de APL con su gente (por el cargo del perfil; los conductores, por el tipo). Los líderes (en rojo) aprueban los permisos y las vacaciones de las cajas de abajo desde ✅ Mi equipo y el Gerente General los de los líderes; después revisa Gestión Humana y Nómina recibe las vacaciones. Se enciende y se apaga desde la pantalla.',
+        quien: 'Gestión Humana y administración lo editan; Nómina, Gerencia y los líderes lo ven', ver: () => _org.ver && !_org.sin, abrir: () => openOrganigrama() },
       { k: 'actualizaciones', icon: '📨', l: 'Actualizaciones de datos', e: 'si', id: 'nav-perfil-act', badge: () => PERFIL_ACT_PEND,
         que: 'Lo que el personal corrige por el link queda pendiente hasta que Gestión Humana lo revisa y lo pasa al perfil.',
         quien: 'Gestión Humana', ver: isTalentoHumano, abrir: openPerfilActualizaciones, link: perfilLinkUrl },
@@ -17475,10 +17502,10 @@ function thMapa() {
     ] },
     { k: 'tiempo', icon: '📅', t: 'Tiempo y ausencias', items: [
       { k: 'permisos', icon: '📝', l: 'Permisos y licencias', e: 'si', id: 'nav-permisos', badge: () => PERM_MIOS,
-        que: 'Formato F-GH-07: el empleado lo radica por el link con los soportes que pide cada permiso; aprueban Gestión Humana y Gerencia. Cómo va lo consulta en mis-solicitudes.html.',
-        quien: 'Gestión Humana y Gerencia', ver: () => PERM_OK, abrir: openPermisos, link: permLinkUrl },
+        que: 'Formato F-GH-07: el empleado lo radica por el link con los soportes que pide cada permiso; con el organigrama encendido lo aprueba primero su líder (✅ Mi equipo) y luego Gestión Humana; los de antes, Gestión Humana y Gerencia. Cómo va lo consulta en mis-solicitudes.html.',
+        quien: 'Los líderes, Gestión Humana y Gerencia', ver: () => PERM_OK, abrir: openPermisos, link: permLinkUrl },
       { k: 'vacaciones', icon: '🏖️', l: 'Vacaciones', e: 'si', id: 'nav-vacaciones', badge: () => VAC_MIOS,
-        que: 'Formato FO-GH-82 con días hábiles, domingos y festivos; aprueban el área (afiliado, jefe o coordinador), Gestión Humana y Gerencia si aplica, y Nómina recibe. El empleado ve paso a paso en quién va en mis-solicitudes.html.',
+        que: 'Formato FO-GH-82 con días hábiles, domingos y festivos; aprueban el área (afiliado, líder del organigrama, jefe o coordinador), Gestión Humana y Gerencia si aplica, y Nómina recibe. El empleado ve paso a paso en quién va en mis-solicitudes.html.',
         quien: 'Gestión Humana, Gerencia, Nómina y afiliados', ver: () => VAC_OK, abrir: openVacaciones, link: vacLinkUrl },
       { k: 'acuerdos-vac', icon: '✍️', l: 'Acuerdos de vacaciones fraccionadas', e: 'si', id: 'nav-vaa', badge: () => VAA_N,
         que: 'Gestión Humana arma los bloques de vacaciones de cada conductor (inicio, último día, días y reintegro) y los publica; el conductor los lee y los acepta con firma —o dice que no, con motivo— desde el menú del preoperacional. Queda la constancia con la hora, el texto exacto y una huella; del aceptado se crean con un botón las solicitudes FO-GH-82.',
@@ -27461,6 +27488,13 @@ async function cfGuardar(r, card, msg) {
 // quedaba en blanco.
 // ===================================================================================
 let PERM_OK = false, PERM_GH = false, PERM_GER = false, PERM_MIOS = 0;
+// sql/280: con el organigrama encendido el permiso lo aprueba primero el JEFE (el líder de la caja, o el Gerente General a los
+// líderes y a quien depende de él directo) y luego Gestión Humana, sin Gerencia. Los de antes siguen con GH y Gerencia.
+let PERM_MIS_NODOS = [], PERM_NODOS = {};
+const permEsOrg = (r) => !!r.jefe_tipo;
+const permEsJefe = (r) => permEsOrg(r) && r.jefe_nodo != null && PERM_MIS_NODOS.map(String).includes(String(r.jefe_nodo));
+const permJefeNombre = (r) => (r.jefe_tipo === 'GERENTE' ? 'Gerente General' : `Líder${PERM_NODOS[r.jefe_nodo] ? ` (${PERM_NODOS[r.jefe_nodo]})` : ' del área'}`);
+const permJefeEl = (r) => (r.jefe_tipo === 'GERENTE' ? 'el Gerente General' : `el líder${PERM_NODOS[r.jefe_nodo] ? ` (${PERM_NODOS[r.jefe_nodo]})` : ' del área'}`);
 const _perm = { rows: [], vista: 'decidir', q: '', abierto: null, recien: new Set(), sops: new Map() };
 const PERM_VISTAS = [
   { key: 'decidir', label: 'Por decidir' },
@@ -27479,7 +27513,8 @@ async function refrescarPermisos(rebuild = true) {
     PERM_GH = !!(data && data.es_gh);
     PERM_GER = !!(data && data.es_gerencia);
     PERM_MIOS = Number((data && data.mios) || 0);
-  } catch { PERM_OK = false; PERM_GH = false; PERM_GER = false; PERM_MIOS = 0; }
+    PERM_MIS_NODOS = (data && data.mis_nodos) || []; PERM_NODOS = (data && data.nodos) || {};
+  } catch { PERM_OK = false; PERM_GH = false; PERM_GER = false; PERM_MIOS = 0; PERM_MIS_NODOS = []; PERM_NODOS = {}; }
   if (rebuild) buildSidebar();
 }
 
@@ -27591,6 +27626,8 @@ async function cargarPermisos() {
 // Lo que ESTA cuenta todavía no ha decidido: es la vista con la que se entra a trabajar.
 function permMeFalta(r) {
   if (r.estado === 'ANULADO') return false;
+  // sql/280: primero el jefe del organigrama y luego Gestión Humana (sin Gerencia)
+  if (permEsOrg(r)) return (permEsJefe(r) && !r.jefe_estado && r.estado !== 'NEGADO') || (PERM_GH && !r.gh_estado && r.jefe_estado === 'APROBADO');
   return (PERM_GH && !r.gh_estado) || (PERM_GER && !r.ger_estado);
 }
 
@@ -27628,7 +27665,8 @@ function renderPermisos() {
   }
 
   const tabla = pstEl('table', 'pst-tabla');
-  const cab = ['#', 'Empleado', 'Cargo / área', 'Tipo', 'Desde', 'Hasta', 'Duración', 'Repone', 'Soportes', 'G. Humana', 'Gerencia', 'Estado'];
+  const conJefe = todas.some(permEsOrg);   // sql/280: la columna del líder sale cuando hay permisos con el organigrama
+  const cab = ['#', 'Empleado', 'Cargo / área', 'Tipo', 'Desde', 'Hasta', 'Duración', 'Repone', 'Soportes', ...(conJefe ? ['Líder'] : []), 'G. Humana', 'Gerencia', 'Estado'];
   const thead = pstEl('thead'); const tr = pstEl('tr');
   cab.forEach((c) => tr.appendChild(pstEl('th', null, c)));
   thead.appendChild(tr); tabla.appendChild(thead);
@@ -27645,7 +27683,7 @@ function renderPermisos() {
     [permFechaHora(r.desde), permFechaHora(r.hasta), permDuracion(r), r.reposicion ? 'Sí' : 'No']
       .forEach((v) => f.appendChild(pstEl('td', null, v)));
     const ts = pstEl('td'); ts.innerHTML = permSoportesChip(r); f.appendChild(ts);
-    ['GH', 'GERENCIA'].forEach((inst) => { const c = pstEl('td'); c.innerHTML = permCasilla(r, inst); f.appendChild(c); });
+    [...(conJefe ? ['JEFE'] : []), 'GH', 'GERENCIA'].forEach((inst) => { const c = pstEl('td'); c.innerHTML = permCasilla(r, inst); f.appendChild(c); });
     const td = pstEl('td');
     td.innerHTML = `<span class="chip ${PERM_CHIP[r.estado] || 'chip-gray'}">${esc(r.estado)}</span>`;
     f.appendChild(td);
@@ -27654,7 +27692,8 @@ function renderPermisos() {
     tb.appendChild(f);
   });
   tabla.appendChild(tb);
-  body.innerHTML = PERM_GH || PERM_GER ? '<div class="ap-ayuda">✔ Marca la casilla de tu área para aprobar; si te equivocas, desmárcala. Para negar, abre la solicitud (pide el motivo).</div>' : '';
+  body.innerHTML = PERM_GH || PERM_GER ? `<div class="ap-ayuda">✔ Marca la casilla de tu área para aprobar; si te equivocas, desmárcala. Para negar, abre la solicitud (pide el motivo).${conJefe
+    ? ' Los que se radicaron con el organigrama los aprueba primero el líder (desde ✅ Mi equipo, o Gestión Humana en su nombre) y luego Gestión Humana: no llevan la firma de Gerencia.' : ''}</div>` : '';
   const wrap = pstEl('div', 'pst-tabla-wrap perm-tabla');
   wrap.appendChild(tabla);
   body.appendChild(wrap);
@@ -27663,17 +27702,30 @@ function renderPermisos() {
 // La casilla de cada instancia en la lista (sql/164), igual que en Vacaciones.
 function permCasilla(r, inst) {
   const marca = (v) => (v === 'APROBADO' ? '✅' : v === 'NEGADO' ? '⛔' : '⏳');
+  // sql/280: el jefe del organigrama marca desde su cuenta, o Gestión Humana en su nombre; con GH ya decidida no se mueve
+  if (inst === 'JEFE') {
+    if (!permEsOrg(r)) return '<span title="Se radicó antes del organigrama: lo deciden Gestión Humana y Gerencia">—</span>';
+    if (!(permEsJefe(r) || PERM_GH) || r.estado === 'ANULADO' || r.estado === 'NEGADO' || r.gh_estado) {
+      return `<span title="${esc(permJefeNombre(r))}${r.jefe_en_nombre ? ' · registrado por Gestión Humana en su nombre' : ''}">${marca(r.jefe_estado)}</span>`;
+    }
+    return `<input type="checkbox" class="ap-chk" data-ap="JEFE" data-id="${r.id}"${r.jefe_estado === 'APROBADO' ? ' checked' : ''}
+      title="${esc(r.jefe_estado === 'APROBADO' ? 'Aprobado: desmarca para quitar la aprobación' : permEsJefe(r) ? 'Marca para aprobar' : `${permJefeNombre(r)}: marca en su nombre`)}"
+      aria-label="Aprobar (${esc(permJefeNombre(r))})">`;
+  }
+  if (inst === 'GERENCIA' && permEsOrg(r)) return `<span title="No lleva la firma de Gerencia: lo aprueba ${esc(permJefeEl(r))} y luego Gestión Humana">—</span>`;
   const est = inst === 'GH' ? r.gh_estado : r.ger_estado;
   const puede = inst === 'GH' ? PERM_GH : PERM_GER;
   if (!puede || r.estado === 'ANULADO' || r.estado === 'NEGADO') return marca(est);
-  return `<input type="checkbox" class="ap-chk" data-ap="${inst}" data-id="${r.id}"${est === 'APROBADO' ? ' checked' : ''}
-    title="${est === 'APROBADO' ? 'Aprobado: desmarca para quitar la aprobación' : 'Marca para aprobar'}"
+  const espera = inst === 'GH' && permEsOrg(r) && !est && r.jefe_estado !== 'APROBADO' ? `Primero aprueba ${permJefeEl(r)}` : '';
+  return `<input type="checkbox" class="ap-chk${espera ? ' ing-bloq' : ''}" data-ap="${inst}" data-id="${r.id}"${est === 'APROBADO' ? ' checked' : ''}${espera ? ' disabled' : ''}
+    title="${esc(espera || (est === 'APROBADO' ? 'Aprobado: desmarca para quitar la aprobación' : 'Marca para aprobar'))}"
     aria-label="Aprobar (${inst === 'GH' ? 'Gestión Humana' : 'Gerencia'})">`;
 }
 
 async function permCheck(cb) {
   const id = Number(cb.dataset.id), inst = cb.dataset.ap, marcar = cb.checked;
-  const quien = inst === 'GH' ? 'Gestión Humana' : 'Gerencia';
+  const fila = _perm.rows.find((x) => x.id === id) || {};
+  const quien = inst === 'JEFE' ? (permEsJefe(fila) ? 'ti' : `Gestión Humana en nombre d${permJefeEl(fila)}`) : inst === 'GH' ? 'Gestión Humana' : 'Gerencia';
   cb.disabled = true;
   try {
     const { data, error } = await sb.rpc('permiso_decidir',
@@ -27800,10 +27852,10 @@ async function permAdjuntar(inp) {
 
 function permFichaHtml(r) {
   const R = permisoReglas(r.tipo, r.caso, r.parentesco);
-  const decision = (titulo, estado, por, en, nota) => `
+  const decision = (titulo, estado, por, en, nota, extra) => `
     <div class="perm-dec ${estado === 'APROBADO' ? 'ok' : estado === 'NEGADO' ? 'no' : ''}">
       <div class="perm-dec-t">${esc(titulo)}</div>
-      <div class="perm-dec-e">${estado ? esc(estado) : 'Sin decidir'}</div>
+      <div class="perm-dec-e">${estado ? esc(estado) : esc(extra || 'Sin decidir')}</div>
       ${por ? `<div class="pst-nota">${esc(por)} · ${esc(evbCuando(en))}</div>` : ''}
       ${nota ? `<div class="perm-dec-n">${esc(nota)}</div>` : ''}
     </div>`;
@@ -27833,17 +27885,25 @@ function permFichaHtml(r) {
     </div>
     ${(r.alertas || []).length ? `<div class="perm-alertas">${r.alertas.map((a) => `<div>⚠️ ${esc(a)}</div>`).join('')}</div>` : ''}
     <div class="perm-sops-w"><div class="loading">Cargando soportes…</div></div>
-    <h4 class="pqr-h">Estado del permiso</h4>
+    <h4 class="pqr-h">Estado del permiso${permEsOrg(r) ? ` <small style="font-weight:400;color:var(--muted)">· en orden: ${esc(permJefeNombre(r))} → Gestión Humana (con el organigrama no lleva la firma de Gerencia)</small>` : ''}</h4>
     <div class="perm-decs">
+      ${permEsOrg(r) ? decision(permJefeNombre(r), r.jefe_estado,
+    r.jefe_en_nombre ? `Gestión Humana en su nombre${r.jefe_por ? ' (' + r.jefe_por + ')' : ''}` : (r.jefe_por || ''), r.jefe_en, r.jefe_nota, 'Por decidir') : ''}
       ${decision('Gestión Humana', r.gh_estado, r.gh_por, r.gh_en, r.gh_nota)}
-      ${decision('Gerencia', r.ger_estado, r.ger_por, r.ger_en, r.ger_nota)}
+      ${permEsOrg(r) ? decision('Gerencia', null, null, null, `Lo aprueba ${permJefeEl(r)} y luego Gestión Humana.`, 'No aplica')
+    : decision('Gerencia', r.ger_estado, r.ger_por, r.ger_en, r.ger_nota)}
     </div>
     ${r.anulado_en ? `<div class="cert-bloqueo">Solicitud anulada por ${esc(r.anulado_por || '')} · ${esc(evbCuando(r.anulado_en))}</div>` : `
     <div class="perm-acciones">
+      ${permEsOrg(r) && (permEsJefe(r) || PERM_GH) && !r.gh_estado && (r.estado !== 'NEGADO' || r.jefe_estado === 'NEGADO') ? `<div class="perm-acc-g">
+        <b>${esc(permEsJefe(r) ? `Como ${r.jefe_tipo === 'GERENTE' ? 'Gerente General' : 'líder del área'}` : `${permJefeNombre(r)} (en su nombre)`)}</b>
+        <button type="button" class="btn btn-sm" data-dec="JEFE:APROBADO">✅ Aprobar</button>
+        <button type="button" class="btn btn-sm" data-dec="JEFE:NEGADO">⛔ Negar</button>
+        ${r.jefe_estado ? '<button type="button" class="btn btn-sm" data-dec="JEFE:PENDIENTE">↩️ Quitar</button>' : ''}</div>` : ''}
       ${PERM_GH ? `<div class="perm-acc-g"><b>Gestión Humana</b>
-        <button type="button" class="btn btn-sm" data-dec="GH:APROBADO">✅ Aprobar</button>
+        <button type="button" class="btn btn-sm" data-dec="GH:APROBADO"${permEsOrg(r) && r.jefe_estado !== 'APROBADO' ? ` disabled title="Primero aprueba ${esc(permJefeEl(r))}"` : ''}>✅ Aprobar</button>
         <button type="button" class="btn btn-sm" data-dec="GH:NEGADO">⛔ Negar</button></div>` : ''}
-      ${PERM_GER ? `<div class="perm-acc-g"><b>Gerencia</b>
+      ${PERM_GER && !permEsOrg(r) ? `<div class="perm-acc-g"><b>Gerencia</b>
         <button type="button" class="btn btn-sm" data-dec="GERENCIA:APROBADO">✅ Aprobar</button>
         <button type="button" class="btn btn-sm" data-dec="GERENCIA:NEGADO">⛔ Negar</button></div>` : ''}
       <label class="perm-nota">Observación <span data-obl hidden>(obligatoria para negar: la persona la ve)</span>
@@ -27871,7 +27931,8 @@ function permConectarFicha(body, r) {
         { p_id: r.id, p_instancia: instancia, p_estado: estado, p_nota: nota() });
       if (error) throw error;
       if (!data?.ok) throw new Error(data?.error || 'no se pudo');
-      toast(`Solicitud ${estado === 'APROBADO' ? 'aprobada' : 'negada'} por ${instancia === 'GH' ? 'Gestión Humana' : 'Gerencia'}.`, 'ok');
+      const quien = instancia === 'JEFE' ? (permEsJefe(r) ? 'ti' : `Gestión Humana en nombre d${permJefeEl(r)}`) : instancia === 'GH' ? 'Gestión Humana' : 'Gerencia';
+      toast(estado === 'PENDIENTE' ? 'Se quitó la decisión.' : `Solicitud ${estado === 'APROBADO' ? 'aprobada' : 'negada'} por ${quien}.`, 'ok');
       $('permf-modal').hidden = true;
       await cargarPermisos();
     } catch (e) {
@@ -27930,8 +27991,10 @@ function permFormatoHtml(r, logo) {
         ${fila('TIEMPO DE REPOSICIÓN (SI/NO):', r.reposicion ? 'SI' : 'NO')}
         ${fila('FORMA DE REPOSICIÓN:', r.forma_reposicion)}
         ${(r.alertas || []).length ? fila('ALERTAS:', r.alertas.join(' · ')) : ''}
-        <tr><th>ESTADO DEL PERMISO GERENCIA Y GESTIÓN HUMANA:</th>
-          <td><div><b>GERENCIA:</b> ${esc(dec(r.ger_estado, r.ger_por, r.ger_en, r.ger_nota))}</div>
+        ${permEsOrg(r) ? `<tr><th>ESTADO DEL PERMISO JEFE INMEDIATO Y GESTIÓN HUMANA:</th>
+          <td><div><b>${esc(permJefeNombre(r).toUpperCase())}:</b> ${esc(dec(r.jefe_estado, r.jefe_en_nombre
+    ? `Gestión Humana en su nombre${r.jefe_por ? ' (' + r.jefe_por + ')' : ''}` : r.jefe_por, r.jefe_en, r.jefe_nota))}</div>` : `<tr><th>ESTADO DEL PERMISO GERENCIA Y GESTIÓN HUMANA:</th>
+          <td><div><b>GERENCIA:</b> ${esc(dec(r.ger_estado, r.ger_por, r.ger_en, r.ger_nota))}</div>`}
               <div style="margin-top:8px"><b>GESTIÓN HUMANA:</b> ${esc(dec(r.gh_estado, r.gh_por, r.gh_en, r.gh_nota))}</div></td></tr>
       </table>
       <table class="pr-firmas"><tr>
@@ -27989,7 +28052,7 @@ async function exportarPermisos(btn) {
     const XLSX = await import('https://esm.sh/xlsx@0.18.5');
     const cab = ['Radicado', 'Fecha solicitud', 'Cédula', 'Empleado', 'Cargo', 'Área', 'Tipo', 'Qué pasó / familiar', 'Motivo',
       'Desde', 'Hasta', 'Horas', 'Reemplaza', 'Repone', 'Forma de reposición', 'Autorizó (jefe)', 'Día que compensa',
-      'Soportes', 'Alertas', 'Gestión Humana', 'Decidió GH', 'Gerencia', 'Decidió Gerencia', 'Estado'];
+      'Soportes', 'Alertas', 'Aprueba como jefe (organigrama)', 'Jefe', 'Jefe: registrado por GH', 'Gestión Humana', 'Decidió GH', 'Gerencia', 'Decidió Gerencia', 'Estado'];
     const sopTxt = (r) => {
       const e = permSoportesEstado(r);
       return !e.exigidos ? 'No pide' : !e.faltan ? 'Completos' : `Faltan ${e.faltan}${e.vencidos ? ' (vencido)' : ''}`;
@@ -27998,7 +28061,8 @@ async function exportarPermisos(btn) {
       r.cargo, r.area, r.tipo, permCasoTexto(r), r.motivo, permFechaHora(r.desde), permFechaHora(r.hasta), Number(r.horas || 0),
       r.reemplaza, r.reposicion ? 'SI' : 'NO', r.forma_reposicion, r.autoriza,
       r.compensa_fecha ? celdaFechaXlsx(r.compensa_fecha) : '', sopTxt(r), (r.alertas || []).join(' · '),
-      r.gh_estado, r.gh_por, r.ger_estado, r.ger_por, r.estado])];
+      permEsOrg(r) ? permJefeNombre(r) : '', r.jefe_estado || '', r.jefe_en_nombre ? 'SI' : '',
+      r.gh_estado, r.gh_por, permEsOrg(r) ? 'NO APLICA' : r.ger_estado, r.ger_por, r.estado])];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Permisos');
     XLSX.writeFile(wb, `permisos_${hoyServidor()}.xlsx`);
@@ -28017,8 +28081,23 @@ async function exportarPermisos(btn) {
 let VAC_OK = false, VAC_GH = false, VAC_GER = false, VAC_NOM = false, VAC_AFI = false, VAC_MIOS = 0;
 let VAC_ACU_AFI = 0;   // 227: acuerdos de vacaciones fraccionadas que esperan al afiliado que entró
 // Quién aprueba por el área (sql/169): el afiliado con su cuenta; jefe y coordinador, Gestión Humana en su nombre.
-const VAC_AREA = { AFILIADO: 'Afiliado', COORDINADOR: 'Coordinador de ruta', JEFE: 'Jefe inmediato' };
-const VAC_AREA_DE = { AFILIADO: 'del afiliado', COORDINADOR: 'del coordinador de ruta', JEFE: 'del jefe inmediato' };
+// sql/280: con el organigrama encendido aprueba el LÍDER de la caja (o el GERENTE General, a los líderes y a quien depende de
+// él directo) desde su cuenta o Gestión Humana en su nombre; esas no llevan la firma de Gerencia.
+const VAC_AREA = { AFILIADO: 'Afiliado', COORDINADOR: 'Coordinador de ruta', JEFE: 'Jefe inmediato', LIDER: 'Líder del área', GERENTE: 'Gerente General' };
+const VAC_AREA_DE = { AFILIADO: 'del afiliado', COORDINADOR: 'del coordinador de ruta', JEFE: 'del jefe inmediato', LIDER: 'del líder del área', GERENTE: 'del Gerente General' };
+const VAC_AREA_EL = { AFILIADO: 'el afiliado', COORDINADOR: 'el coordinador de ruta', JEFE: 'el jefe inmediato', GERENTE: 'el Gerente General' };
+let VAC_MIS_NODOS = [], VAC_NODOS = {};   // sql/280: las cajas por las que aprueba esta cuenta y el nombre de cada caja
+const vacEsOrg = (r) => r.area_tipo === 'LIDER' || r.area_tipo === 'GERENTE';
+const vacEsJefe = (r) => vacEsOrg(r) && r.area_nodo != null && VAC_MIS_NODOS.map(String).includes(String(r.area_nodo));
+// Quién aprueba por el área, con la caja del líder: «Líder (COORD. CONTABILIDAD)», «el líder (…)», «del líder (…)»
+const vacAreaNombre = (r) => (r.area_tipo === 'LIDER' && VAC_NODOS[r.area_nodo] ? `Líder (${VAC_NODOS[r.area_nodo]})` : VAC_AREA[r.area_tipo] || 'Área');
+const vacAreaEl = (r) => (r.area_tipo === 'LIDER' ? `el líder${VAC_NODOS[r.area_nodo] ? ` (${VAC_NODOS[r.area_nodo]})` : ' del área'}`
+  : VAC_AREA_EL[r.area_tipo] || 'el área');
+const vacAreaDe = (r) => 'd' + vacAreaEl(r);
+// Por qué una solicitud no lleva la firma de Gerencia
+const vacSinGer = (r) => (r.area_tipo === 'LIDER' ? 'Con el organigrama no lleva la firma de Gerencia: la aprueba el líder del área.'
+  : r.area_tipo === 'GERENTE' ? 'La aprueba el Gerente General como jefe inmediato (en la casilla del área).'
+    : r.area_tipo === 'AFILIADO' ? 'Conductor de afiliado: lo autoriza su afiliado.' : 'No lleva la firma de Gerencia.');
 const _vac = { rows: [], vista: 'decidir', q: '', abierto: null, persona: null, recien: new Set(), acu: [] };
 const VAC_VISTAS = [
   { key: 'decidir', label: 'Por hacer' },
@@ -28049,7 +28128,8 @@ async function refrescarVacaciones(rebuild = true) {
     VAC_AFI = !!(data && data.es_afiliado);
     VAC_MIOS = Number((data && data.mios) || 0);
     VAC_ACU_AFI = Number((data && data.acuerdos_afiliado) || 0);
-  } catch { VAC_OK = false; VAC_GH = false; VAC_GER = false; VAC_NOM = false; VAC_AFI = false; VAC_MIOS = 0; VAC_ACU_AFI = 0; }
+    VAC_MIS_NODOS = (data && data.mis_nodos) || []; VAC_NODOS = (data && data.nodos) || {};
+  } catch { VAC_OK = false; VAC_GH = false; VAC_GER = false; VAC_NOM = false; VAC_AFI = false; VAC_MIOS = 0; VAC_ACU_AFI = 0; VAC_MIS_NODOS = []; VAC_NODOS = {}; }
   await refrescarAcuerdosVac();   // ✍️ acuerdos de vacaciones fraccionadas (sql/225): solo Gestión Humana
   if (rebuild) buildSidebar();
 }
@@ -28063,7 +28143,8 @@ function vacMeFalta(r) {
   if (r.estado === 'ANULADO' || r.estado === 'NEGADO') return false;
   const areaLista = r.area_estado === 'APROBADO' || !r.area_tipo;
   return (VAC_AFI && r.area_tipo === 'AFILIADO' && !r.area_estado)
-    || (VAC_GH && !r.gh_estado && (areaLista || (r.area_tipo !== 'AFILIADO' && !r.area_estado)))
+    || (vacEsJefe(r) && !r.area_estado)   // sql/280: el líder (o el Gerente) que entra con su cuenta
+    || (VAC_GH && !r.gh_estado && (areaLista || ((r.area_tipo === 'JEFE' || r.area_tipo === 'COORDINADOR') && !r.area_estado)))
     || (VAC_GER && r.req_gerencia && !r.ger_estado && r.gh_estado === 'APROBADO')
     || (VAC_NOM && r.estado === 'APROBADO' && !r.nom_en);
 }
@@ -28180,10 +28261,10 @@ function renderVacaciones() {
 
   body.innerHTML = `${acu}${VAC_GH || VAC_GER || VAC_NOM || VAC_AFI ? `<div class="ap-ayuda">✔ ${VAC_AFI
     ? 'Marca la casilla para aprobar las vacaciones de tu conductor; si te equivocas, desmárcala. Para negar, abre la solicitud (pide el motivo).'
-    : 'Marca la casilla de tu área para aprobar; si te equivocas, desmárcala. Van en orden: primero el área (afiliado, jefe o coordinador), luego Gestión Humana, Gerencia y Nómina. Para negar, abre la solicitud (pide el motivo).'}</div>` : ''}
+    : 'Marca la casilla de tu área para aprobar; si te equivocas, desmárcala. Van en orden: primero el área (afiliado, líder del organigrama, jefe o coordinador), luego Gestión Humana, Gerencia si aplica (las del organigrama no la llevan) y Nómina. Para negar, abre la solicitud (pide el motivo).'}</div>` : ''}
     <div class="pst-tabla-wrap perm-tabla"><table class="pst-tabla vac-tabla">
     <thead><tr><th>#</th><th>Empleado</th><th>Cargo</th><th>Período</th><th>Inicio</th><th>Último día</th>
-      <th>Regresa</th><th>Disfrute</th><th>Dinero</th><th title="Afiliado, jefe inmediato o coordinador de ruta">Área</th><th>G. Humana</th><th>Gerencia</th><th>Nómina</th><th>Estado</th></tr></thead>
+      <th>Regresa</th><th>Disfrute</th><th>Dinero</th><th title="Afiliado, líder del organigrama, jefe inmediato o coordinador de ruta">Área</th><th>G. Humana</th><th>Gerencia</th><th>Nómina</th><th>Estado</th></tr></thead>
     <tbody>${rows.map((r) => `<tr class="pst-clic" data-vac="${r.id}" tabindex="0" title="Abrir la solicitud">
       <td>${r.radicado}</td>
       <td>${esc(r.nombre || '—')}${_vac.firmas && _vac.firmas.has(r.id) ? ' <span class="vac-firmo" title="La firmó el empleado">✍️</span>' : ''}${(r.alertas || []).length
@@ -28270,23 +28351,23 @@ function vacCasilla(r, inst) {
   }
   if (inst === 'AREA') {
     if (!r.area_tipo) return '—';
-    const quien = VAC_AREA[r.area_tipo];
-    const puedeA = (VAC_AFI && r.area_tipo === 'AFILIADO') || VAC_GH;
+    const quien = vacAreaNombre(r);
+    const puedeA = (VAC_AFI && r.area_tipo === 'AFILIADO') || VAC_GH || vacEsJefe(r);
     // Con Gestión Humana ya decidida, lo del área no se mueve (sql/169).
     if (!puedeA || cerrada || r.nom_en || r.area_estado === 'NEGADO' || r.gh_estado) {
       return `<span title="${esc(quien)}${r.area_en_nombre ? ' · registrado por Gestión Humana en su nombre' : ''}">${marca(r.area_estado)}</span>`;
     }
     return `<input type="checkbox" class="ap-chk" data-ap="AREA" data-id="${r.id}"${r.area_estado === 'APROBADO' ? ' checked' : ''}
       title="${esc(r.area_estado === 'APROBADO' ? 'Aprobada: desmarca para quitar la aprobación'
-    : VAC_AFI ? 'Marca para aprobar' : `${quien}: marca en su nombre (queda con la fecha de hoy; la fecha y el soporte se ponen en la ficha)`)}"
+    : VAC_AFI || vacEsJefe(r) ? 'Marca para aprobar' : `${quien}: marca en su nombre (queda con la fecha de hoy; la fecha y el soporte se ponen en la ficha)`)}"
       aria-label="Aprobar (${esc(quien)})">`;
   }
-  if (inst === 'GERENCIA' && !r.req_gerencia) return '<span title="La autoriza el afiliado">—</span>';
+  if (inst === 'GERENCIA' && !r.req_gerencia) return `<span title="${esc(vacSinGer(r))}">—</span>`;
   const est = inst === 'GH' ? r.gh_estado : r.ger_estado;
   const puede = inst === 'GH' ? VAC_GH : VAC_GER;
   if (!puede || cerrada || r.nom_en || est === 'NEGADO') return marca(est);
   // El orden: el área antes que Gestión Humana, y Gestión Humana antes que Gerencia.
-  const espera = !est && (inst === 'GH' ? (r.area_tipo && r.area_estado !== 'APROBADO' ? `Primero aprueba el ${VAC_AREA[r.area_tipo].toLowerCase()}` : '')
+  const espera = !est && (inst === 'GH' ? (r.area_tipo && r.area_estado !== 'APROBADO' ? `Primero aprueba ${vacAreaEl(r)}` : '')
     : (r.gh_estado !== 'APROBADO' ? 'Primero da su visto bueno Gestión Humana' : ''));
   const fija = inst === 'GH' && est === 'APROBADO' && r.ger_estado ? 'Gerencia ya decidió: para quitar esta, primero Gerencia quita la suya' : '';
   return `<input type="checkbox" class="ap-chk${espera || fija ? ' ing-bloq' : ''}" data-ap="${inst}" data-id="${r.id}"${est === 'APROBADO' ? ' checked' : ''}${espera || fija ? ' disabled' : ''}
@@ -28297,7 +28378,7 @@ function vacCasilla(r, inst) {
 async function vacCheck(cb) {
   const id = Number(cb.dataset.id), inst = cb.dataset.ap, marcar = cb.checked;
   const fila = _vac.rows.find((x) => x.id === id) || {};
-  const quien = inst === 'AREA' ? (VAC_AFI ? 'ti' : `Gestión Humana en nombre ${VAC_AREA_DE[fila.area_tipo] || 'del área'}`)
+  const quien = inst === 'AREA' ? (VAC_AFI || vacEsJefe(fila) ? 'ti' : `Gestión Humana en nombre ${vacAreaDe(fila)}`)
     : { GH: 'Gestión Humana', GERENCIA: 'Gerencia', NOMINA: 'Nómina' }[inst];
   cb.disabled = true;
   try {
@@ -28392,33 +28473,34 @@ function vacFichaHtml(r) {
     ['Registrada por', esc(r.registrada_por || '')], ['Observación', esc(r.observacion || '')]])}
     </div>
     <div class="vac-firma-ficha" data-vfirma hidden></div>
-    <h4 class="pqr-h">Autorizaciones <small style="font-weight:400;color:var(--muted)">· en orden: ${esc(VAC_AREA[r.area_tipo] || 'Área')} → Gestión Humana${r.req_gerencia ? ' → Gerencia' : ''} → Nómina</small></h4>
+    <h4 class="pqr-h">Autorizaciones <small style="font-weight:400;color:var(--muted)">· en orden: ${esc(r.area_tipo ? vacAreaNombre(r) : 'Área')} → Gestión Humana${r.req_gerencia ? ' → Gerencia' : ''} → Nómina</small></h4>
     <div class="perm-decs">
-      ${r.area_tipo ? decision(VAC_AREA[r.area_tipo], r.area_estado,
+      ${r.area_tipo ? decision(vacAreaNombre(r), r.area_estado,
     r.area_en_nombre ? `Gestión Humana en su nombre${r.area_por ? ' (' + r.area_por + ')' : ''}` : (r.area_por || (r.area_estado ? 'Desde su cuenta' : '')),
     r.area_en, [r.area_nota, r.area_fecha ? `Autorizó el ${vacFecha(r.area_fecha)}` : ''].filter(Boolean).join(' · '),
-    r.area_tipo === 'AFILIADO' ? 'Lo aprueba el afiliado desde su cuenta' : 'Lo marca Gestión Humana en su nombre') : ''}
+    r.area_tipo === 'AFILIADO' ? 'Lo aprueba el afiliado desde su cuenta'
+      : vacEsOrg(r) ? `Lo aprueba ${vacAreaEl(r)} desde su cuenta (o Gestión Humana en su nombre)` : 'Lo marca Gestión Humana en su nombre') : ''}
       ${r.area_doc ? '<button type="button" class="btn btn-sm" data-soporte-ver style="align-self:center">📎 Ver soporte del área</button>' : ''}
       ${decision('Gestión Humana', r.gh_estado, r.gh_por, r.gh_en, r.gh_nota)}
       ${r.req_gerencia ? decision('Gerencia', r.ger_estado, r.ger_por, r.ger_en, r.ger_nota)
-    : decision('Gerencia', null, null, null, 'Conductor de afiliado: lo autoriza su afiliado.', 'No aplica')}
+    : decision('Gerencia', null, null, null, vacSinGer(r), 'No aplica')}
       ${decision('Nómina', r.nom_en ? 'RECIBIDO' : null, r.nom_por, r.nom_en, r.nom_nota,
     r.estado === 'APROBADO' ? 'Por recibir' : 'Cuando esté aprobada')}
     </div>
     ${r.anulado_en ? `<div class="cert-bloqueo">Solicitud anulada por ${esc(r.anulado_por || '')} · ${esc(evbCuando(r.anulado_en))}</div>` : `
     <div class="perm-acciones">
-      ${vivo && !r.nom_en && !r.gh_estado && r.area_tipo && ((VAC_AFI && r.area_tipo === 'AFILIADO') || VAC_GH) ? `<div class="perm-acc-g">
-        <b>${esc(VAC_AFI ? 'Como afiliado' : `${VAC_AREA[r.area_tipo]} (en su nombre)`)}</b>
+      ${vivo && !r.nom_en && !r.gh_estado && r.area_tipo && ((VAC_AFI && r.area_tipo === 'AFILIADO') || VAC_GH || vacEsJefe(r)) ? `<div class="perm-acc-g">
+        <b>${esc(VAC_AFI ? 'Como afiliado' : vacEsJefe(r) ? `Como ${r.area_tipo === 'GERENTE' ? 'Gerente General' : 'líder del área'}` : `${vacAreaNombre(r)} (en su nombre)`)}</b>
         <button type="button" class="btn btn-sm" data-dec="AREA:APROBADO">✅ Aprobar</button>
         <button type="button" class="btn btn-sm" data-dec="AREA:NEGADO">⛔ Negar</button>
         ${r.area_estado ? '<button type="button" class="btn btn-sm" data-dec="AREA:PENDIENTE">↩️ Quitar</button>' : ''}
-        ${VAC_AFI ? '' : `<label style="font-size:12.5px;display:inline-flex;gap:6px;align-items:center">Autorizó el
+        ${VAC_AFI || vacEsJefe(r) ? '' : `<label style="font-size:12.5px;display:inline-flex;gap:6px;align-items:center">Autorizó el
           <input type="date" data-afecha max="${esc(hoyServidor())}" value="${esc(r.area_fecha || hoyServidor())}" style="padding:4px 6px"></label>
           <label class="btn btn-sm" style="cursor:pointer">📎 Soporte<input type="file" data-asoporte accept=".pdf,image/jpeg,image/png,image/webp" hidden></label>
           <span class="pst-nota" data-asop-n></span>`}</div>` : ''}
       ${VAC_GH && vivo && !r.nom_en ? `<div class="perm-acc-g"><b>Gestión Humana</b>
         <button type="button" class="btn btn-sm" data-dec="GH:APROBADO"${r.area_tipo && r.area_estado !== 'APROBADO'
-    ? ` disabled title="Primero aprueba el ${esc(VAC_AREA[r.area_tipo].toLowerCase())}"` : ''}>✅ Aprobar</button>
+    ? ` disabled title="Primero aprueba ${esc(vacAreaEl(r))}"` : ''}>✅ Aprobar</button>
         <button type="button" class="btn btn-sm" data-dec="GH:NEGADO">⛔ Negar</button></div>` : ''}
       ${VAC_GER && r.req_gerencia && vivo && !r.nom_en ? `<div class="perm-acc-g"><b>Gerencia</b>
         <button type="button" class="btn btn-sm" data-dec="GERENCIA:APROBADO"${r.gh_estado !== 'APROBADO'
@@ -28465,7 +28547,7 @@ function vacConectarFicha(body, r) {
     try {
       const args = { p_id: r.id, p_instancia: instancia, p_estado: estado, p_nota: nota() };
       // Gestión Humana en nombre del área: la fecha en que autorizó y, si hay, el soporte (sql/169).
-      if (instancia === 'AREA' && !VAC_AFI && estado !== 'PENDIENTE') {
+      if (instancia === 'AREA' && !VAC_AFI && !vacEsJefe(r) && estado !== 'PENDIENTE') {
         args.p_fecha = (body.querySelector('[data-afecha]') || {}).value || null;
         const f = ((body.querySelector('[data-asoporte]') || {}).files || [])[0];
         if (f) {
@@ -28480,7 +28562,7 @@ function vacConectarFicha(body, r) {
       const { data, error } = await sb.rpc('vacaciones_decidir', args);
       if (error) throw error;
       if (!data?.ok) throw new Error(data?.error || 'no se pudo');
-      const quien = instancia === 'AREA' ? (VAC_AFI ? 'el afiliado' : `Gestión Humana en nombre ${VAC_AREA_DE[r.area_tipo]}`)
+      const quien = instancia === 'AREA' ? (VAC_AFI ? 'el afiliado' : vacEsJefe(r) ? 'ti' : `Gestión Humana en nombre ${vacAreaDe(r)}`)
         : instancia === 'GH' ? 'Gestión Humana' : 'Gerencia';
       await listo(estado === 'PENDIENTE' ? 'Se quitó la decisión.' : `Solicitud ${estado === 'APROBADO' ? 'aprobada' : 'negada'} por ${quien}.`);
     } catch (e) { msg.textContent = 'No se pudo: ' + (e.message || e); b.disabled = false; }
@@ -28706,8 +28788,8 @@ function vacFormatoHtml(r, logo, firma) {
   const fila = (k, v, sub) => `<tr><th>${esc(k)}${sub ? ` <small>${esc(sub)}</small>` : ''}</th><td>${v == null ? '' : esc(String(v))}</td></tr>`;
   const caja = (v) => `<span class="fv-box">${r.solicitada_por === v ? 'X' : ''}</span>`;
   const sello = (estado, por, en) => (estado ? `<div class="fv-sello">${esc(estado)} en la app<br>${esc(por || '')}<br>${esc(evbCuando(en))}</div>` : '');
-  const selloArea = sello(r.area_estado, r.area_en_nombre ? `Gestión Humana en su nombre · autorizó el ${vacFecha(r.area_fecha)}`
-    : (r.area_por || 'desde su cuenta'), r.area_en);
+  const selloArea = sello(r.area_estado, (vacEsOrg(r) ? vacAreaNombre(r) + ' · ' : '')
+    + (r.area_en_nombre ? `Gestión Humana en su nombre · autorizó el ${vacFecha(r.area_fecha)}` : (r.area_por || 'desde su cuenta')), r.area_en);
   return `
     <div class="fv-hoja">
       <table class="fv-enc"><tr>
@@ -28747,7 +28829,8 @@ function vacFormatoHtml(r, logo, firma) {
         <tr><td><div class="fv-esp">${firma && /^data:image\/png;base64,/.test(firma.firma || '') ? `<img class="fv-firma" src="${esc(firma.firma)}" alt="">` : ''}</div>Empleado${
     firma ? `<div class="fv-sello">Firmó ${firma.origen === 'LINK' ? 'al pedirla por el link' : 'en la app'}<br>${esc(evbCuando(firma.firmado_en))}</div>` : ''}</td>
           <td><div class="fv-esp">${r.area_tipo !== 'COORDINADOR' ? selloArea : ''}</div>Afiliado/Jefe Inmediato</td>
-          <td><div class="fv-esp">${r.req_gerencia ? sello(r.ger_estado, r.ger_por, r.ger_en) : '<div class="fv-sello">No aplica: conductor de afiliado</div>'}</div>Gerencia</td></tr>
+          <td><div class="fv-esp">${r.req_gerencia ? sello(r.ger_estado, r.ger_por, r.ger_en) : `<div class="fv-sello">${r.area_tipo === 'LIDER' ? 'No aplica: la aprueba el líder del área'
+    : r.area_tipo === 'GERENTE' ? 'Firma como jefe inmediato' : 'No aplica: conductor de afiliado'}</div>`}</div>Gerencia</td></tr>
         <tr><td><div class="fv-esp">${r.area_tipo === 'COORDINADOR' ? selloArea : ''}</div>Coordinador de Ruta</td>
           <td><div class="fv-esp">${sello(r.gh_estado, r.gh_por, r.gh_en)}</div>Jefe Gestión Humana</td>
           <td><div class="fv-esp">${r.nom_en ? sello('RECIBIDO', r.nom_por, r.nom_en) : ''}</div>Recibido Nómina<br>Fecha: ${r.nom_en ? esc(fechaLegible(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date(r.nom_en)))) : ''}</td></tr>
@@ -28817,7 +28900,7 @@ async function exportarVacaciones(btn) {
       celdaFechaXlsx(r.fecha_regreso), r.dias_disfrute, r.dias_dinero, r.sabado_habil ? 'SI' : 'NO', r.reemplaza,
       VAC_POR[r.solicitada_por] || r.solicitada_por, r.origen === 'APP' ? 'App' : 'Link',
       (r.alertas || []).map((a) => VAC_ALERTAS[a] || a).join(' · '),
-      VAC_AREA[r.area_tipo] || '', r.area_estado, r.area_en_nombre ? 'SI' : '', celdaFechaXlsx(r.area_fecha),
+      r.area_tipo ? vacAreaNombre(r) : '', r.area_estado, r.area_en_nombre ? 'SI' : '', celdaFechaXlsx(r.area_fecha),
       r.gh_estado, r.gh_por, r.req_gerencia ? r.ger_estado : 'NO APLICA', r.ger_por,
       celdaFechaXlsx(r.nom_en), VAC_ESTADO[r.estado] || r.estado])];
     const wb = XLSX.utils.book_new();
@@ -31853,7 +31936,7 @@ function statsPrepararVista() {
   $('perfilstats-view').hidden = false;
   const sub = $('pst-sub'); if (sub) sub.textContent = '';   // cada tablero pone el suyo
   const xl = $('pst-excel'); if (xl) xl.hidden = false;      // Liquidaciones lo esconde (tiene su planilla)
-  const pv = $('pst-close'); if (pv) pv.hidden = isLiquidaciones() || isTaller();   // esos roles no tienen a dónde volver: usan el menú (sql/243, sql/274)
+  const pv = $('pst-close'); if (pv) pv.hidden = isLiquidaciones() || isTaller() || isLider();   // esos roles no tienen a dónde volver: usan el menú (sql/243, sql/274, sql/281)
   document.querySelectorAll('#sidebar button').forEach((b) => b.classList.remove('active'));
 }
 async function openPerfilStats(bloque) {
@@ -34298,7 +34381,7 @@ async function renderUsuarios() {
           <option value="despachador">Despachador</option>
           <option value="auditor">Auditor / Control</option>
           <option value="afiliado">Afiliado (dueño)</option>
-          ${isAdmin() ? '<option value="gestion_humana">Gestión Humana</option><option value="gh_comunicaciones">Gestión Humana y Comunicaciones</option><option value="vigilante">Vigilante (portería)</option><option value="coordinador">Coordinador (despachadores y rutas)</option><option value="liquidaciones">Liquidaciones (cartera y banco)</option><option value="nomina">Nómina (vacaciones, empleados e ingresos y retiros)</option><option value="taller">Taller (jefe de mantenimiento)</option><option value="admin">Administrador</option>' : ''}
+          ${isAdmin() ? '<option value="gestion_humana">Gestión Humana</option><option value="gh_comunicaciones">Gestión Humana y Comunicaciones</option><option value="vigilante">Vigilante (portería)</option><option value="coordinador">Coordinador (despachadores y rutas)</option><option value="liquidaciones">Liquidaciones (cartera y banco)</option><option value="nomina">Nómina (vacaciones, empleados e ingresos y retiros)</option><option value="taller">Taller (jefe de mantenimiento)</option><option value="lider">Líder de área (solo aprueba permisos y vacaciones de su equipo)</option><option value="admin">Administrador</option>' : ''}
         </select></label>
         <label>Nombre <b class="usr-req">*</b> <input id="usr-nombre" type="text" placeholder="Nombre y apellido" autocomplete="off" required /></label>
         <label>Correo <b class="usr-req">*</b> <input id="usr-email" type="email" placeholder="correo@dominio.com" autocomplete="off" required /></label>
@@ -34397,7 +34480,7 @@ async function crearUsuarioForm() {
   } catch (e) { toast('Error: ' + (e.message || e), 'err'); }
   finally { btn.disabled = false; }
 }
-const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'], gh_comunicaciones: ['GH y Comunicaciones', 'ok'], vigilante: ['Vigilante', 'inc'], coordinador: ['Coordinador', 'ok'], liquidaciones: ['Liquidaciones', 'ok'], nomina: ['Nómina', 'ok'], taller: ['Taller', 'ok'] };
+const _ROL_BADGE = { admin: ['Admin', 'run'], auditor: ['Auditor', 'ok'], afiliado: ['Afiliado', 'inc'], despachador: ['Despachador', 'can'], gestion_humana: ['Gestión Humana', 'ok'], gh_comunicaciones: ['GH y Comunicaciones', 'ok'], vigilante: ['Vigilante', 'inc'], coordinador: ['Coordinador', 'ok'], liquidaciones: ['Liquidaciones', 'ok'], nomina: ['Nómina', 'ok'], taller: ['Taller', 'ok'], lider: ['Líder de área', 'ok'] };
 async function cargarUsuarios() {
   const cont = $('usr-lista'); if (!cont) return;
   const [{ data, error }] = await Promise.all([sb.rpc('usuarios_listar'), permCargar()]);   // 🔐 y los permisos (sql/260)
@@ -38113,7 +38196,7 @@ $('pqr-nueva-btn')?.addEventListener('click', () => openPqrRegistrar());
 $('perfil-new-btn').addEventListener('click', async () => {
   const rolIn = (prompt('Rol del acceso (despachador / auditor / admin / gestion_humana / gh_comunicaciones / vigilante / coordinador / liquidaciones / nomina / taller):', 'despachador') || '').trim().toLowerCase();
   if (!rolIn) return;
-  if (!['despachador', 'auditor', 'admin', 'gestion_humana', 'gh_comunicaciones', 'vigilante', 'coordinador', 'liquidaciones', 'nomina', 'taller'].includes(rolIn)) { toast('Rol inválido. Usa despachador, auditor, admin, gestion_humana, vigilante, coordinador, liquidaciones, nomina o taller.', 'err'); return; }
+  if (!['despachador', 'auditor', 'admin', 'gestion_humana', 'gh_comunicaciones', 'vigilante', 'coordinador', 'liquidaciones', 'nomina', 'taller', 'lider'].includes(rolIn)) { toast('Rol inválido. Usa despachador, auditor, admin, gestion_humana, vigilante, coordinador, liquidaciones, nomina, taller o lider.', 'err'); return; }
   const email = (prompt(`Correo del ${rolIn}:`) || '').trim();
   if (!email) return;
   const nombre = (prompt(`Nombre del ${rolIn}:`) || '').trim();
@@ -42191,7 +42274,7 @@ const CORR_APROB = { pendiente: ['Pendiente de aprobación', 'chip-amber'], apro
 const CORR_MEDIOS = { fisico: 'Físico', mensajeria: 'Mensajería', correo_electronico: 'Correo electrónico', entrega_personal: 'Entrega personal', otro: 'Otro' };
 const CORR_MEDIOS_DE = { entrada: ['fisico', 'correo_electronico', 'otro'], salida: ['fisico', 'mensajeria', 'correo_electronico', 'entrega_personal', 'otro'] };
 const CORR_ROL_ERP = { admin: 'Administrador', despachador: 'Despachador', auditor: 'Auditor', afiliado: 'Afiliado', operaciones: 'Operaciones',
-  gestion_humana: 'Gestión humana', gh_comunicaciones: 'Gestión humana y comunicaciones', seguridad_vial: 'Seguridad vial', vigilante: 'Vigilante', coordinador: 'Coordinador', liquidaciones: 'Liquidaciones', nomina: 'Nómina', taller: 'Taller' };
+  gestion_humana: 'Gestión humana', gh_comunicaciones: 'Gestión humana y comunicaciones', seguridad_vial: 'Seguridad vial', vigilante: 'Vigilante', coordinador: 'Coordinador', liquidaciones: 'Liquidaciones', nomina: 'Nómina', taller: 'Taller', lider: 'Líder de área' };
 const CORR_PAG = 25;
 const CORR_MAX_MB = 50;                     // el tope de Supabase para un archivo
 const CORR_COLS = 'id,numero_radicado,tipo,fecha_radicado,remitente,destinatario,asunto,estado,estado_aprobacion,area_actual_id,'
@@ -43387,7 +43470,7 @@ const EVR_COLS = 'id,estado,cedula,nombre,cargo,en_personal,fecha,ruta_id,ruta,v
   + 'anulada_en,anulada_por,anulada_motivo,creado_en,creado_por,actualizado_en';
 const EVR_PEST = [['abiertas', '📅 Por aplicar'], ['APROBADO', '✅ Aprobadas'], ['NO_APROBADO', '❌ No aprobadas'], ['ANULADA', '⛔ Anuladas'], ['todas', 'Todas']];
 const EVR_ROL = { admin: 'Administración', auditor: 'Monitor', despachador: 'Despachador', gestion_humana: 'Gestión Humana', gh_comunicaciones: 'Gestión Humana y Comunicaciones', operaciones: 'Operaciones',
-  coordinador: 'Coordinador', liquidaciones: 'Liquidaciones', nomina: 'Nómina', taller: 'Taller' };
+  coordinador: 'Coordinador', liquidaciones: 'Liquidaciones', nomina: 'Nómina', taller: 'Taller', lider: 'Líder de área' };
 
 // ---------------- acceso ----------------
 async function refrescarEvalRutas(rebuild = true) {
@@ -44825,7 +44908,7 @@ const _msj = { visto: null, n: 0, lista: [], cargando: false, sinBase: false, au
 const MSJ_PANTALLAS = { despachos: '🚌 Despachos', restricciones_rutas: '🚫 Restricciones', horarios: '🕒 Horarios',
   sonar_ingreso: '🛰️ Conductores para SONAR', nomina_novedad: '🧾 Ingresos y retiros' };   // sql/264, sql/267
 const MSJ_ROL = { admin: 'Administración', despachador: 'Despachador', auditor: 'Monitor', coordinador: 'Coordinador',
-  afiliado: 'Afiliado', gestion_humana: 'Gestión Humana', gh_comunicaciones: 'Gestión Humana y Comunicaciones', vigilante: 'Portería', liquidaciones: 'Liquidaciones', nomina: 'Nómina', taller: 'Taller' };
+  afiliado: 'Afiliado', gestion_humana: 'Gestión Humana', gh_comunicaciones: 'Gestión Humana y Comunicaciones', vigilante: 'Portería', liquidaciones: 'Liquidaciones', nomina: 'Nómina', taller: 'Taller', lider: 'Líder de área' };
 const msjRol = (r) => MSJ_ROL[String(r || '').toLowerCase()] || String(r || '');
 const msjNt = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 function msjHora(v) {
@@ -49339,5 +49422,598 @@ async function nmiExcel() {
   } catch (e) { toast('No se pudo generar el Excel: ' + (e.message || e), 'err'); }
   finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
 }
+
+// ===================================================================================
+// 🏢 ORGANIGRAMA y ✅ MI EQUIPO (org-, meq-; sql/280 y sql/281, 23/12/2026)
+// Pedido del usuario, con la imagen del organigrama de APL: «los rojos son los líderes; el gerente les aprueba
+// vacaciones y permisos y a los que están debajo de los de rojo se los aprueban los líderes. Haz también el
+// organigrama dentro de la app».
+// Decidido con el usuario: el líder aprueba con SU cuenta (o Gestión Humana en su nombre); después siguen Gestión Humana
+// y, las vacaciones, Nómina. Gerencia ya no firma lo de los equipos: el Gerente General aprueba lo de los líderes y lo
+// de quien depende de él directo. Los conductores de afiliados siguen con su afiliado; los demás conductores (y todos
+// los permisos de conductores) van al Director Operativo. El organigrama lo editan Gestión Humana y administración.
+// Cada persona cae en su caja por el CARGO del perfil (los conductores, por el tipo). Se enciende y se apaga desde la
+// pantalla (org_activar) y solo cambia lo que se radique desde ese momento: lo radicado sigue como iba.
+// ===================================================================================
+const _org = { sin: false, contado: false, pedido: 0, lider: false, ver: false, editar: false, activo: false, n: 0,
+  D: null, tok: 0, E: null, etok: 0, tab: 'por', q: '' };
+const ORG_ACC = { CREAR: 'Caja nueva', EDITAR: 'Cambió', BORRAR: 'Borró', ORDENAR: 'Cambió el orden', ENCENDER: '🟢 Encendió',
+  APAGAR: '⚪ Apagó', CARGA_INICIAL: 'Carga inicial' };
+const orgSinBase = (e) => /Could not find the function|PGRST202/i.test(String((e && (e.message || e.details)) || e || ''));
+function orgFalta(e) {
+  const m = String((e && (e.message || e.details)) || e || '');
+  return orgSinBase(e) ? 'La base todavía no tiene el organigrama: falta aplicar sql/280.' : m || 'No se pudo consultar.';
+}
+// Igual que _org_norm en la base: un solo espacio, sin tildes y en mayúsculas
+const orgNorm = (s) => String(s || '').replace(/\s+/g, ' ').trim()
+  .replace(/[áéíóúüÁÉÍÓÚÜ]/g, (c) => 'aeiouuAEIOUU'['áéíóúüÁÉÍÓÚÜ'.indexOf(c)]).toUpperCase();
+const meqNavTexto = () => `Mi equipo${_org.n ? ` <span class="nav-badge" title="Permisos y vacaciones de tu equipo por aprobar">${_org.n}</span>` : ''}`;
+
+// El menú: ✅ Mi equipo a quien aprueba por una caja (o tiene el rol líder) y 🏢 Organigrama a quien lo puede ver
+function addNavOrg(nav, conOrganigrama) {
+  if (_org.sin || PREVIEW) return;
+  if (_org.lider || isLider()) {
+    addNavAction(nav, '✅', meqNavTexto(), () => openMiEquipo(), 'nav-miequipo');
+    if (currentView === 'miequipo') $('nav-miequipo')?.classList.add('active');
+  }
+  if (conOrganigrama && (_org.ver || isLider())) {
+    addNavAction(nav, '🏢', 'Organigrama', () => openOrganigrama(), 'nav-organigrama');
+    if (currentView === 'organigrama') $('nav-organigrama')?.classList.add('active');
+  }
+}
+
+// Si esta cuenta aprueba por una caja, cuántas solicitudes le esperan y si ve el organigrama (al entrar y en el latido)
+async function orgContar() {
+  if (_org.sin || !CTX) return;
+  _org.pedido = Date.now();
+  try {
+    const { data, error } = await sb.rpc('org_estado');
+    if (error) { if (orgSinBase(error)) _org.sin = true; return; }
+    if (!data || data.ok === false) return;
+    const antes = `${_org.lider}|${_org.ver}|${_org.n}`, nAntes = _org.n;
+    _org.lider = !!data.lider; _org.ver = !!data.ver; _org.editar = !!data.editar; _org.activo = !!data.activo;
+    _org.n = Number(data.pendientes) || 0;
+    if (_org.contado && _org.lider && _org.n > nAntes) {
+      toast(`✅ ${_org.n - nAntes === 1 ? 'Llegó una solicitud' : `Llegaron ${_org.n - nAntes} solicitudes`} de tu equipo por aprobar`, 'ok');
+    }
+    _org.contado = true;
+    if (`${_org.lider}|${_org.ver}|${_org.n}` !== antes) {
+      buildSidebar();
+      if (currentView === 'miequipo' && _org.n !== nAntes) meqCargar();
+    }
+  } catch { /* sin red: en el próximo latido */ }
+}
+
+$('perfilstats-view')?.addEventListener('click', (e) => {
+  if (currentView !== 'miequipo' && currentView !== 'organigrama') return;
+  const b = e.target.closest('#pst-recargar, #pst-excel');
+  if (b) {
+    e.stopPropagation();   // los botones tienen su despachador general: esta vista responde primero
+    if (b.id === 'pst-recargar') { if (currentView === 'miequipo') meqCargar(); else orgCargar(); }
+    return;
+  }
+  if (currentView === 'miequipo') {
+    const t = e.target.closest('[data-meq-tab]'); if (t) { _org.tab = t.dataset.meqTab; meqPintar(); return; }
+    const d = e.target.closest('[data-meq-dec]'); if (d) { meqDecidir(d); return; }
+    const s = e.target.closest('[data-meq-sop]'); if (s) meqSoporte(Number(s.dataset.meqSop), s);
+    return;
+  }
+  orgClic(e);
+}, true);
+
+// ---- ✅ Mi equipo: los permisos y las vacaciones que el líder tiene que aprobar ----
+function openMiEquipo() {
+  prvVista('miequipo', 'nav-miequipo', '✅ Mi equipo');
+  const xl = $('pst-excel'); if (xl) xl.hidden = true;
+  meqCargar();
+}
+async function meqCargar() {
+  const tok = ++_org.etok, body = $('pst-body');
+  if (!_org.E) body.innerHTML = '<div class="cump-empty">Cargando las solicitudes de tu equipo…</div>';
+  try {
+    const { data, error } = await sb.rpc('org_mi_equipo');
+    if (tok !== _org.etok || currentView !== 'miequipo') return;
+    if (error) throw error;
+    if (!data || data.ok === false) {
+      _org.E = null; $('pst-sub').textContent = '';
+      body.innerHTML = `<div class="cump-empty">${esc((data && data.error) || 'La base no respondió.')}</div>`;
+      return;
+    }
+    _org.E = data;
+    const n = meqLista().filter((x) => x.abierta).length;   // el número del menú, con lo que acaba de llegar
+    if (n !== _org.n) { _org.n = n; const nb = $('nav-miequipo'); if (nb) nb.innerHTML = `<span>✅</span> ${meqNavTexto()}`; }
+    meqPintar();
+  } catch (e) {
+    if (tok === _org.etok && currentView === 'miequipo') {
+      if (_org.E) toast(orgFalta(e), 'err'); else body.innerHTML = `<div class="cump-empty">${esc(orgFalta(e))}</div>`;
+    }
+  }
+}
+// Vacaciones y permisos en una sola lista: lo que espera al líder primero (lo más viejo arriba), luego lo decidido
+function meqLista() {
+  const E = _org.E || {};
+  const vac = (E.vacaciones || []).map((r) => ({ k: 'vac', r, est: r.area_estado, nota: r.area_nota, en: r.area_en,
+    enNombre: r.area_en_nombre, abierta: !r.area_estado && r.estado !== 'NEGADO', fecha: String(r.fecha_solicitud || '') }));
+  const per = (E.permisos || []).map((r) => ({ k: 'perm', r, est: r.jefe_estado, nota: r.jefe_nota, en: r.jefe_en,
+    enNombre: r.jefe_en_nombre, abierta: !r.jefe_estado && r.estado !== 'NEGADO', fecha: String(r.fecha_solicitud || '') }));
+  return [...vac, ...per].sort((a, b) => {
+    if (a.abierta !== b.abierta) return a.abierta ? -1 : 1;
+    const c = a.fecha.localeCompare(b.fecha) || (a.r.radicado - b.r.radicado);
+    return a.abierta ? c : -c;
+  });
+}
+function meqPintar() {
+  const E = _org.E, body = $('pst-body');
+  if (!E) return;
+  $('pst-sub').textContent = `Apruebas por: ${(E.nodos || []).map((n) => (n.raiz ? 'Gerente General' : n.titulo)).join(' · ')}`;
+  const todo = meqLista(), por = todo.filter((x) => x.abierta), ya = todo.filter((x) => !x.abierta);
+  const lista = _org.tab === 'ya' ? ya : por;
+  body.innerHTML = `
+    ${E.activo ? '' : `<div class="meq-aviso">⚪ La aprobación por el organigrama todavía está <b>apagada</b>: las solicitudes nuevas
+      siguen el camino de antes (Gestión Humana y Gerencia). Aquí llegan las que se radiquen cuando Gestión Humana la encienda.</div>`}
+    <div class="ap-ayuda">✔ Tú apruebas primero los permisos y las vacaciones de tu equipo; después revisa Gestión Humana y, las
+      vacaciones, las recibe Nómina. Si niegas, escribe por qué: la persona lo ve al consultar cómo va su solicitud.</div>
+    <div class="meq-tabs">
+      <button type="button" class="btn btn-sm${_org.tab !== 'ya' ? ' btn-primary' : ''}" data-meq-tab="por">Por aprobar <b>${por.length || ''}</b></button>
+      <button type="button" class="btn btn-sm${_org.tab === 'ya' ? ' btn-primary' : ''}" data-meq-tab="ya">Ya decididas · últimos 60 días <b>${ya.length || ''}</b></button>
+    </div>
+    ${lista.length ? `<div class="meq-lista">${lista.map(meqTarjeta).join('')}</div>`
+    : `<div class="cump-empty">${_org.tab === 'ya' ? 'No hay solicitudes decididas en los últimos 60 días.' : 'No tienes solicitudes por aprobar. 👏'}</div>`}`;
+}
+function meqTarjeta(x) {
+  const r = x.r, vac = x.k === 'vac';
+  const dato = (k, v) => (v || v === 0 ? `<div><span>${esc(k)}</span><b>${esc(String(v))}</b></div>` : '');
+  const al = vac ? (r.alertas || []).map((a) => VAC_ALERTAS[a] || a) : (r.alertas || []);
+  const datos = vac ? [
+    dato('Período', r.periodo),
+    dato('Sale el', r.fecha_inicio ? vacFecha(r.fecha_inicio) : ''),
+    dato('Último día', r.fecha_fin ? vacFecha(r.fecha_fin) : ''),
+    dato('Regresa a trabajar', r.fecha_regreso ? vacFecha(r.fecha_regreso) : ''),
+    dato('Días de disfrute', r.dias_disfrute ? `${vacDias(r.dias_disfrute)} hábiles` : ''),
+    dato('Días en dinero', r.dias_dinero ? vacDias(r.dias_dinero) : ''),
+    dato('Lo reemplaza', r.reemplaza), dato('Observación', r.observacion),
+  ] : [
+    dato('Desde', permFechaHora(r.desde)), dato('Hasta', permFechaHora(r.hasta)), dato('Duración', permDuracion(r)),
+    dato('Motivo', r.motivo), dato('Repone el tiempo', r.reposicion ? `Sí${r.forma_reposicion ? ' · ' + r.forma_reposicion : ''}` : ''),
+    dato('Día que compensa', r.compensa_fecha ? fechaLegible(r.compensa_fecha) : ''), dato('Lo reemplaza', r.reemplaza),
+  ];
+  const S = vac ? null : permSoportesEstado(r, new Set((r.soportes || []).map((s) => s.requisito).filter(Boolean)));
+  const sopChip = !S || !S.exigidos ? '' : !S.faltan ? '<span class="chip chip-green">Soportes completos</span>'
+    : `<span class="chip ${S.vencidos ? 'chip-red' : 'chip-amber'}">Le falta${S.faltan === 1 ? '' : 'n'} ${S.faltan} soporte${S.faltan === 1 ? '' : 's'}</span>`;
+  const sops = !vac && (r.soportes || []).length ? `<div class="meq-sops">📎 ${r.soportes.map((s) =>
+    `<button type="button" class="btn btn-sm" data-meq-sop="${Number(s.id)}">${esc(String(s.nombre || 'soporte').slice(0, 30))}</button>`).join('')}</div>` : '';
+  const marca = (e) => (e === 'APROBADO' ? '✅' : e === 'NEGADO' ? '⛔' : e === 'RECIBIDO' ? '📥' : '⏳');
+  const pasos = [['Tú', x.est, x.en], ['Gestión Humana', r.gh_estado, r.gh_en]];
+  if (vac) pasos.push(['Nómina', r.nom_en ? 'RECIBIDO' : null, r.nom_en]);
+  const acc = x.abierta ? `<div class="meq-acc" data-meq-k="${x.k}" data-meq-id="${Number(r.id)}">
+      <input type="text" data-meq-nota maxlength="200" placeholder="Observación (obligatoria si niegas: la persona la ve)" aria-label="Observación">
+      <button type="button" class="btn btn-sm btn-primary" data-meq-dec="APROBADO">✅ Aprobar</button>
+      <button type="button" class="btn btn-sm" data-meq-dec="NEGADO">⛔ Negar</button></div>`
+    : x.est && !r.gh_estado && r.estado !== 'ANULADO' && !(vac && r.nom_en) ? `<div class="meq-acc" data-meq-k="${x.k}" data-meq-id="${Number(r.id)}">
+      <span class="pst-nota">Gestión Humana todavía no la revisa: si te equivocaste, puedes quitar tu decisión.</span>
+      <button type="button" class="btn btn-sm" data-meq-dec="PENDIENTE">↩️ Quitar mi decisión</button></div>` : '';
+  return `<article class="meq-card${x.abierta ? ' abierta' : ''}">
+    <header><span class="meq-tipo">${vac ? '🏖️ Vacaciones' : '📝 Permiso'}</span> <b>Radicado # ${esc(String(r.radicado))}</b>
+      <span class="chip ${PERM_CHIP[r.estado] || 'chip-gray'}">${esc((vac && VAC_ESTADO[r.estado]) || r.estado)}</span>
+      ${vac && r.firmada ? '<span class="chip chip-green">✍️ Firmada</span>' : ''}${sopChip}
+      <span class="spacer"></span><span class="pst-nota">Radicada el ${esc(fechaLegible(String(r.fecha_solicitud || '').slice(0, 10)))}</span></header>
+    <div class="meq-quien"><b>${esc(r.nombre || '')}</b>${r.cargo ? ` · ${esc(r.cargo)}` : ''}${r.area ? ` · ${esc(r.area)}` : ''}${vac && r.vehiculo ? ` · bus ${esc(r.vehiculo)}` : ''}</div>
+    ${vac ? '' : `<div class="meq-que">${esc([r.tipo, permCasoTexto(r)].filter(Boolean).join(' · '))}</div>`}
+    <div class="meq-datos">${datos.join('')}</div>
+    ${al.length ? `<div class="meq-al">${al.map((a) => `<div>⚠️ ${esc(a)}</div>`).join('')}</div>` : ''}
+    ${sops}
+    <ol class="meq-pasos">${pasos.map(([n, e, f]) => `<li class="${e === 'APROBADO' || e === 'RECIBIDO' ? 'ok' : e === 'NEGADO' ? 'no' : ''}">${marca(e)} <b>${esc(n)}</b>${f ? ` <span>${esc(evbCuando(f))}</span>` : ''}</li>`).join('')}</ol>
+    ${x.nota ? `<div class="perm-dec-n">Tu observación: ${esc(x.nota)}</div>` : ''}
+    ${x.enNombre ? '<div class="pst-nota">Gestión Humana lo marcó en tu nombre.</div>' : ''}
+    ${r.gh_nota ? `<div class="pst-nota">Gestión Humana: ${esc(r.gh_nota)}</div>` : ''}
+    ${acc}
+  </article>`;
+}
+async function meqDecidir(btn) {
+  const box = btn.closest('[data-meq-id]'); if (!box) return;
+  const id = Number(box.dataset.meqId), vac = box.dataset.meqK === 'vac', estado = btn.dataset.meqDec;
+  const inp = box.querySelector('[data-meq-nota]'), nota = ((inp || {}).value || '').trim();
+  if (estado === 'NEGADO' && !nota) { toast('Escribe por qué la niegas: la persona lo ve al consultar.', 'err'); if (inp) inp.focus(); return; }
+  if (estado === 'PENDIENTE' && !confirm('¿Quitar tu decisión? La solicitud vuelve a quedar esperando tu aprobación.')) return;
+  box.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+  try {
+    const { data, error } = vac
+      ? await sb.rpc('vacaciones_decidir', { p_id: id, p_instancia: 'AREA', p_estado: estado, p_nota: nota || null })
+      : await sb.rpc('permiso_decidir', { p_id: id, p_instancia: 'JEFE', p_estado: estado, p_nota: nota || null });
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+    toast(estado === 'PENDIENTE' ? 'Quitaste tu decisión.'
+      : estado === 'APROBADO' ? `${vac ? 'Vacaciones aprobadas' : 'Permiso aprobado'}: ahora lo revisa Gestión Humana.`
+        : `${vac ? 'Vacaciones negadas' : 'Permiso negado'}: la persona verá tu motivo.`, 'ok');
+    await meqCargar();
+  } catch (ex) {
+    toast('No se pudo: ' + (ex.message || ex), 'err');
+    box.querySelectorAll('button').forEach((x) => { x.disabled = false; });
+  }
+}
+// El soporte del permiso: solo el líder de esa caja (org_permiso_soporte). Se ve en una ventana, sin salir de la app.
+async function meqSoporte(id, btn) {
+  btn.disabled = true;
+  try {
+    const { data, error } = await sb.rpc('org_permiso_soporte', { p_soporte: id });
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+    const a = String(data.archivo || '');
+    const m = dcModal('meq-sop-modal', '📎 ' + (data.nombre || 'Soporte'), 'meq-sop-card');
+    const b = m.querySelector('.iv-modal-body');
+    m.querySelector('[data-err]').hidden = true; m.querySelector('[data-ok]').hidden = true;
+    if (/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(a)) b.innerHTML = `<img class="meq-sop-img" src="${esc(a)}" alt="Soporte">`;
+    else if (/^data:application\/pdf;base64,/i.test(a)) {
+      const url = URL.createObjectURL(await (await fetch(a)).blob());
+      b.innerHTML = `<iframe class="meq-sop-pdf" src="${esc(url)}" title="Soporte"></iframe>`;
+      setTimeout(() => URL.revokeObjectURL(url), 600000);
+    } else b.innerHTML = '<div class="pst-nota">Este soporte no se puede mostrar aquí.</div>';
+    m.hidden = false;
+  } catch (e) { toast('No se pudo abrir el soporte: ' + (e.message || e), 'err'); }
+  finally { btn.disabled = false; }
+}
+
+// ---- 🏢 El organigrama ----
+function openOrganigrama() {
+  prvVista('organigrama', 'nav-organigrama', '🏢 Organigrama');
+  const xl = $('pst-excel'); if (xl) xl.hidden = true;
+  orgCargar();
+}
+async function orgCargar() {
+  const tok = ++_org.tok, body = $('pst-body');
+  if (!_org.D) body.innerHTML = '<div class="cump-empty">Cargando el organigrama…</div>';
+  try {
+    const { data, error } = await sb.rpc('org_ver');
+    if (tok !== _org.tok || currentView !== 'organigrama') return;
+    if (error) throw error;
+    if (!data || data.ok === false) throw new Error((data && data.error) || 'La base no respondió.');
+    _org.D = data; _org.activo = !!data.activo; _org.editar = !!data.editar;
+    orgPintar();
+  } catch (e) {
+    if (tok === _org.tok && currentView === 'organigrama') {
+      if (_org.D) toast(orgFalta(e), 'err'); else body.innerHTML = `<div class="cump-empty">${esc(orgFalta(e))}</div>`;
+    }
+  }
+}
+const orgNodos = () => (_org.D && _org.D.nodos) || [];
+const orgNodo = (id) => (id == null ? null : orgNodos().find((n) => String(n.id) === String(id)));
+const orgHijos = (id) => orgNodos().filter((n) => n.padre_id != null && String(n.padre_id) === String(id))
+  .sort((a, b) => (a.orden - b.orden) || (a.id - b.id));
+const orgRaiz = () => orgNodos().find((n) => n.padre_id == null);
+const orgEsMio = (n) => ((_org.D && _org.D.mis_nodos) || []).map(String).includes(String(n.id));
+const orgEsCond = (n) => (n.tipos || []).includes('CONDUCTOR');
+// Quién le aprueba a la gente de una caja: el primer líder hacia arriba, o el Gerente (lo mismo que _org_aprobador en la base)
+function orgAprobador(n) {
+  if (!n || n.padre_id == null) return null;
+  let p = orgNodo(n.padre_id), k = 0;
+  while (p && k++ < 50) {
+    if (p.padre_id == null) return { tipo: 'GERENTE', nodo: p };
+    if (p.lider) return { tipo: 'LIDER', nodo: p };
+    p = orgNodo(p.padre_id);
+  }
+  return null;
+}
+const orgAprTxt = (a) => (!a ? 'el camino de antes (Gestión Humana y Gerencia)' : a.tipo === 'GERENTE' ? 'el Gerente General' : `el líder (${a.nodo.titulo})`);
+function orgRuta(n) {
+  const r = []; let x = n, k = 0;
+  while (x && k++ < 30) { r.unshift(x.padre_id == null ? 'Gerente General' : x.titulo); x = orgNodo(x.padre_id); }
+  return r.join(' › ');
+}
+
+function orgCard(n) {
+  const raiz = n.padre_id == null;
+  const gente = orgEsCond(n) ? `${n.n} conductores` : `${n.n} persona${n.n === 1 ? '' : 's'}`;
+  const cta = raiz || !n.lider ? '' : n.aprueba_con_cuenta ? '<span class="org-cta ok" title="Aprueba desde su cuenta">✅ con cuenta</span>'
+    : '<span class="org-cta falta" title="Mientras no tenga cuenta, Gestión Humana marca en su nombre">⚠️ falta la cuenta</span>';
+  const hijos = raiz ? [] : orgHijos(n.id);
+  return `<div class="org-nodo">
+    <button type="button" class="org-card${raiz ? ' raiz' : n.lider ? ' lider' : ''}" data-org-nodo="${Number(n.id)}" title="${_org.D.editar ? 'Ver y editar la caja' : 'Ver quiénes están'}">
+      <span class="org-t">${esc(n.titulo)}</span>
+      <span class="org-m">👥 ${esc(gente)} ${cta}${orgEsMio(n) ? ' <span class="org-yo" title="Esta caja la apruebas tú">Tú</span>' : ''}</span>
+    </button>
+    ${hijos.length ? `<div class="org-hijos">${hijos.map(orgCard).join('')}</div>` : ''}
+  </div>`;
+}
+function orgPintar() {
+  const D = _org.D, body = $('pst-body');
+  if (!D) return;
+  const ed = !!D.editar, nodos = orgNodos(), raiz = orgRaiz();
+  const hijosRaiz = raiz ? orgHijos(raiz.id) : [];
+  const staff = hijosRaiz.filter((n) => !n.gestion), cols = hijosRaiz.filter((n) => n.gestion);
+  const personas = nodos.reduce((s, n) => s + Number(n.n || 0), 0);
+  const sc = D.sin_caja || [], scN = sc.reduce((s, x) => s + Number(x.n || 0), 0);
+  $('pst-sub').textContent = `${nodos.length} cajas · ${nodos.filter((n) => n.lider).length} líderes · ${personas} personas activas en una caja`
+    + (D.cambiado_en ? ` · ${D.activo ? 'encendido' : 'apagado'} el ${evbCuando(D.cambiado_en)}${D.cambiado_por ? ' por ' + D.cambiado_por : ''}` : '');
+  const hist = D.historial || [];
+  body.innerHTML = `
+    <div class="org-barra">
+      <span class="org-estado ${D.activo ? 'on' : 'off'}">${D.activo
+    ? '🟢 Encendido: los permisos y las vacaciones que se radican los aprueba primero el líder de cada área'
+    : '⚪ Apagado: las solicitudes siguen el camino de antes (Gestión Humana y Gerencia)'}</span>
+      ${ed ? `<button type="button" class="btn btn-sm${D.activo ? '' : ' btn-primary'}" data-org-activar="${D.activo ? '0' : '1'}">${D.activo ? '⏸️ Apagar' : '▶️ Encender'}</button>
+      <button type="button" class="btn btn-sm" data-org-nueva>➕ Caja nueva</button>` : ''}
+      <span class="spacer"></span>
+      <input type="search" class="org-q" data-org-q placeholder="🔎 ¿Quién le aprueba a…? (nombre o cargo)" aria-label="Buscar a quién le aprueba" value="${esc(_org.q)}">
+    </div>
+    <div class="org-res" data-org-res></div>
+    <div class="org-leyenda"><span><span class="org-ley lider"></span> Líder: aprueba los permisos y las vacaciones de las cajas de abajo</span>
+      <span><span class="org-ley"></span> Cargo</span>
+      <span>El Gerente General aprueba lo de los líderes y lo de quien depende de él directo. Los conductores de afiliados siguen con su afiliado.</span>
+      <span>${ed ? 'Toca una caja para ver quiénes están y editarla.' : 'Toca una caja para ver quiénes están.'}</span></div>
+    <div class="org-chart">
+      ${raiz ? `<div class="org-arriba">${orgCard(raiz)}</div>` : '<div class="cump-empty">El organigrama no tiene la caja del Gerente General.</div>'}
+      ${staff.length ? `<div class="org-staff">${staff.map(orgCard).join('')}</div>` : ''}
+      ${cols.length ? `<div class="org-cols">${cols.map((n) => `<div class="org-col"><div class="org-gest">${esc(n.gestion)}</div>${orgCard(n)}</div>`).join('')}</div>` : ''}
+    </div>
+    ${sc.length ? `<section class="org-sin"><h4 class="pqr-h">🧩 Sin caja · ${scN} persona${scN === 1 ? '' : 's'} <small style="font-weight:400;color:var(--muted)">· su cargo
+      no está en ninguna caja: siguen el camino de antes (su jefe lo marca Gestión Humana en su nombre)</small></h4>
+      ${sc.map((s) => `<div class="org-sin-f"><b>${esc(s.cargo || 'Sin cargo')}</b> · ${Number(s.n)} persona${Number(s.n) === 1 ? '' : 's'}
+        <span class="pst-nota">${esc((s.personas || []).slice(0, 6).join(', '))}${(s.personas || []).length > 6 ? '…' : ''}</span>
+        ${ed && s.cargo ? `<button type="button" class="btn btn-sm" data-org-poner="${esc(s.cargo)}">📥 Poner en una caja</button>` : ''}</div>`).join('')}</section>` : ''}
+    ${ed && hist.length ? `<details class="org-hist"><summary>🕘 Cambios del organigrama (${hist.length})</summary><ul>${hist.map((h) =>
+    `<li>${esc(evbCuando(h.en))} · <b>${esc(ORG_ACC[h.accion] || h.accion)}</b> ${esc(((h.despues || h.antes || {}).titulo) || '')} <span class="pst-nota">· ${esc(h.por || '')}</span></li>`).join('')}</ul></details>` : ''}`;
+  const q = body.querySelector('[data-org-q]');
+  q.addEventListener('input', () => { _org.q = q.value; orgBuscar(); });
+  if (_org.q) orgBuscar();
+}
+// ¿Quién le aprueba a…? Busca por nombre o cargo en las cajas (y en «sin caja»)
+function orgBuscar() {
+  const res = $('pst-body').querySelector('[data-org-res]'); if (!res) return;
+  const t = orgNorm(_org.q);
+  if (t.length < 3) { res.innerHTML = ''; return; }
+  const out = [];
+  orgNodos().forEach((n) => {
+    const a = orgAprobador(n), raiz = n.padre_id == null;
+    const apr = raiz ? 'es el Gerente General: sus solicitudes siguen el camino de antes' : `le aprueba <b>${esc(orgAprTxt(a))}</b>${a ? ' y luego Gestión Humana' : ''}`;
+    if (orgEsCond(n) && 'CONDUCTORES'.startsWith(t.slice(0, 11))) {
+      out.push(`<button type="button" class="org-res-f" data-org-ir="${Number(n.id)}">🚌 <b>Conductores</b> (caja ${esc(n.titulo)}) → los de afiliados:
+        <b>su afiliado</b>; los demás, y todos los permisos: ${apr}</button>`);
+    }
+    (n.personas || []).forEach((p) => {
+      if (orgNorm(p.nombre).includes(t) || orgNorm(p.cargo).includes(t)) {
+        out.push(`<button type="button" class="org-res-f" data-org-ir="${Number(n.id)}">👤 <b>${esc(p.nombre)}</b> · ${esc(p.cargo || '')} → caja
+          <b>${esc(n.titulo)}</b> → ${apr}</button>`);
+      }
+    });
+  });
+  (_org.D.sin_caja || []).forEach((s) => (s.personas || []).forEach((p) => {
+    if (orgNorm(p).includes(t) || orgNorm(s.cargo).includes(t)) {
+      out.push(`<div class="org-res-f sin">👤 <b>${esc(p)}</b> · ${esc(s.cargo || '')} → <b>sin caja</b>: sigue el camino de antes</div>`);
+    }
+  }));
+  res.innerHTML = out.length ? out.slice(0, 12).join('') + (out.length > 12 ? `<div class="pst-nota">…y ${out.length - 12} más: escribe más letras.</div>` : '')
+    : '<div class="pst-nota">Nadie con ese nombre o cargo en el organigrama.</div>';
+}
+function orgClic(e) {
+  const a = e.target.closest('[data-org-activar]'); if (a) { orgActivar(a.dataset.orgActivar === '1'); return; }
+  if (e.target.closest('[data-org-nueva]')) { orgEditar(null); return; }
+  const ir = e.target.closest('[data-org-ir]'); if (ir) { orgIr(ir.dataset.orgIr); return; }
+  const p = e.target.closest('[data-org-poner]'); if (p) { orgPoner(p.dataset.orgPoner); return; }
+  const c = e.target.closest('[data-org-nodo]'); if (c) orgFicha(c.dataset.orgNodo);
+}
+function orgIr(id) {
+  const el = $('pst-body').querySelector(`[data-org-nodo="${Number(id)}"]`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.remove('org-flash'); void el.offsetWidth; el.classList.add('org-flash');
+}
+
+// La ficha de una caja: quiénes están, qué cargos caen ahí y quién les aprueba
+function orgFicha(id) {
+  const n = orgNodo(id), D = _org.D; if (!n || !D) return;
+  const ed = !!D.editar, raiz = n.padre_id == null, cond = orgEsCond(n), a = orgAprobador(n);
+  const nomCta = (e) => { const c = (D.cuentas || []).find((x) => x.email === e); return c ? `${c.nombre || e} (${e})` : e; };
+  const m = dcModal('org-ficha-modal', `🏢 ${n.titulo}`, 'org-ficha-card');
+  const b = m.querySelector('.iv-modal-body');
+  b.innerHTML = `<div class="org-f-l">
+      ${raiz ? '<div>👑 La cabeza del organigrama. Aprueba los permisos y las vacaciones de los líderes y de quien depende de él directo.</div>' : ''}
+      ${n.lider ? '<div>🔴 <b>Líder:</b> aprueba los permisos y las vacaciones de las cajas que dependen de esta.</div>' : ''}
+      ${raiz ? '' : `<div><b>A la gente de esta caja le aprueba:</b> ${esc(orgAprTxt(a))}${a ? ' y luego Gestión Humana' : ''}.${cond
+    ? ' <i>Las vacaciones de los conductores de afiliados las sigue aprobando su afiliado.</i>' : ''}</div>`}
+      <div><b>Caen aquí:</b> ${cond ? 'todos los conductores (por el tipo del perfil)' : (n.cargos || []).length ? n.cargos.map(esc).join(' · ') : 'ningún cargo todavía'}</div>
+      ${!raiz && !n.lider ? '' : ed ? `<div><b>Aprueba con la cuenta:</b> ${(n.cuentas || []).length ? n.cuentas.map((e) => esc(nomCta(e))).join(' · ')
+    : raiz ? 'la de Gerencia (administración)' : '⚠️ ninguna todavía: mientras tanto, Gestión Humana marca en su nombre'}</div>`
+    : `<div><b>Aprueba desde su cuenta:</b> ${raiz || n.aprueba_con_cuenta ? 'sí' : '⚠️ todavía no tiene cuenta: Gestión Humana marca en su nombre'}</div>`}
+    </div>
+    <h4 class="pqr-h">👥 ${cond ? `${Number(n.n)} conductores activos` : `Personas activas (${Number(n.n)})`}</h4>
+    ${(n.personas || []).length ? `<ul class="org-f-p">${n.personas.map((p) => `<li><b>${esc(p.nombre)}</b> <span class="pst-nota">${esc(p.cargo || '')}</span></li>`).join('')}</ul>`
+    : `<div class="pst-nota">${cond ? 'Son muchos para listarlos aquí: están en el Perfil sociodemográfico.' : 'Nadie activo con estos cargos.'}</div>`}`;
+  m.querySelector('[data-err]').hidden = true;
+  const ok = m.querySelector('[data-ok]');
+  ok.hidden = !ed; ok.disabled = false; ok.textContent = '✏️ Editar la caja';
+  ok.onclick = () => { m.hidden = true; orgEditar(n.id); };
+  m.hidden = false;
+}
+
+// Crear o editar una caja (Gestión Humana y administración)
+function orgEditar(id) {
+  const D = _org.D; if (!D || !D.editar) return;
+  const n = id == null ? null : orgNodo(id), raiz = !!n && n.padre_id == null;
+  const m = dcModal('org-ed-modal', n ? `✏️ ${n.titulo}` : '➕ Caja nueva', 'org-ed-card');
+  const b = m.querySelector('.iv-modal-body'), err = m.querySelector('[data-err]'), ok = m.querySelector('[data-ok]');
+  // No puede depender de sí misma ni de una caja que dependa de ella
+  const abajo = new Set();
+  if (n) { const pila = [n.id]; while (pila.length) { const x = pila.pop(); abajo.add(String(x)); orgHijos(x).forEach((h) => pila.push(h.id)); } }
+  const padres = orgNodos().filter((x) => !abajo.has(String(x.id))).sort((x, y) => orgRuta(x).localeCompare(orgRuta(y)));
+  const padreSel = n ? n.padre_id : (orgRaiz() || {}).id;
+  // Dónde está hoy cada cargo y cuántas personas activas lo tienen
+  const deQuien = new Map(), cuantos = new Map();
+  orgNodos().forEach((x) => (x.cargos || []).forEach((c) => deQuien.set(orgNorm(c), x)));
+  orgNodos().forEach((x) => (x.personas || []).forEach((p) => { const c = orgNorm(p.cargo); if (c) cuantos.set(c, (cuantos.get(c) || 0) + 1); }));
+  (D.sin_caja || []).forEach((s) => { const c = orgNorm(s.cargo); if (c) cuantos.set(c, (cuantos.get(c) || 0) + Number(s.n || 0)); });
+  const mios = new Set((n ? n.cargos || [] : []).map(orgNorm));
+  const ctas = new Set((n ? n.cuentas || [] : []).map((e) => String(e).toLowerCase()));
+  const condEn = orgNodos().find((x) => orgEsCond(x) && (!n || String(x.id) !== String(n.id)));
+  b.innerHTML = `<div class="org-ed">
+      <label>Nombre de la caja <input type="text" data-e-titulo maxlength="80" value="${esc(n ? n.titulo : '')}" placeholder="Como sale en el organigrama"></label>
+      ${raiz ? '' : `<label>Depende de <select data-e-padre>${padres.map((p) => `<option value="${Number(p.id)}"${String(p.id) === String(padreSel) ? ' selected' : ''}>${esc(orgRuta(p))}</option>`).join('')}</select></label>`}
+      ${raiz ? '' : `<label>Gestión <small class="pst-nota">(solo para las cajas que dependen del Gerente General: es el título de su columna)</small>
+        <input type="text" data-e-gestion maxlength="80" value="${esc(n ? n.gestion || '' : '')}" placeholder="Ej.: GESTIÓN CONTABLE"></label>`}
+      ${raiz ? '' : `<label class="org-chk"><input type="checkbox" data-e-lider${n && n.lider ? ' checked' : ''}> 🔴 Es líder: aprueba los permisos y las vacaciones de las cajas que dependen de esta</label>`}
+      <fieldset class="org-fs"><legend>Quiénes caen en esta caja (por el cargo del perfil)</legend>
+        <label class="org-chk${condEn ? ' ajena' : ''}"><input type="checkbox" data-e-cond${n && orgEsCond(n) ? ' checked' : ''}${condEn ? ' disabled' : ''}>
+          🚌 Todos los conductores (por el tipo)${condEn ? ` <span class="pst-nota">· están en ${esc(condEn.titulo)}</span>` : ''}</label>
+        <input type="search" data-e-cq placeholder="🔎 Buscar un cargo" aria-label="Buscar un cargo">
+        <div class="org-cargos" data-e-cargos></div>
+        <div class="org-otro"><input type="text" data-e-otro maxlength="120" placeholder="Otro cargo (como está en el perfil)" aria-label="Otro cargo">
+          <button type="button" class="btn btn-sm" data-e-add>➕ Agregar</button></div>
+      </fieldset>
+      <fieldset class="org-fs" data-e-ctas-fs${raiz || (n && n.lider) ? '' : ' hidden'}><legend>Cuentas que aprueban por esta caja</legend>
+        <div class="pst-nota">La del líder (o la de quien lo reemplace).${raiz ? ' La de Gerencia (administración) ya aprueba por esta caja.' : ' Si no tiene, Gestión Humana marca en su nombre.'}</div>
+        <input type="search" data-e-ctq placeholder="🔎 Buscar la cuenta por nombre o correo" aria-label="Buscar la cuenta">
+        <div class="org-ctas" data-e-ctas></div>
+      </fieldset>
+      ${n && !raiz ? `<div class="org-ed-orden">Orden entre las cajas de su mismo nivel:
+        <button type="button" class="btn btn-sm" data-e-mover="-1">⬅️ Antes</button>
+        <button type="button" class="btn btn-sm" data-e-mover="1">➡️ Después</button></div>
+        <button type="button" class="btn btn-sm org-borrar" data-e-borrar>🗑️ Borrar la caja</button>` : ''}
+    </div>`;
+  const pintarCargos = () => {
+    const q = orgNorm(b.querySelector('[data-e-cq]').value);
+    const lista = [...new Set([...deQuien.keys(), ...cuantos.keys(), ...mios])].filter((c) => c && (!q || c.includes(q)))
+      .sort((x, y) => (mios.has(y) - mios.has(x)) || x.localeCompare(y));
+    b.querySelector('[data-e-cargos]').innerHTML = lista.map((c) => {
+      const otra = deQuien.get(c), ajena = !!otra && (!n || String(otra.id) !== String(n.id)), k = cuantos.get(c) || 0;
+      return `<label class="org-chk${ajena ? ' ajena' : ''}"><input type="checkbox" data-e-cargo="${esc(c)}"${mios.has(c) ? ' checked' : ''}${ajena ? ' disabled' : ''}>
+        ${esc(c)} <span class="pst-nota">${k ? `${k} persona${k === 1 ? '' : 's'}` : 'nadie hoy'}${ajena ? ` · está en ${esc(otra.titulo)}` : ''}</span></label>`;
+    }).join('') || '<div class="pst-nota">Ningún cargo con ese nombre: agrégalo abajo.</div>';
+  };
+  const pintarCtas = () => {
+    const q = String(b.querySelector('[data-e-ctq]').value || '').toLowerCase().trim();
+    const todas = D.cuentas || [];
+    const extra = [...ctas].filter((e) => !todas.some((c) => c.email === e)).map((e) => ({ email: e, nombre: '(cuenta inactiva o borrada: quítala)', rol: '' }));
+    const l = [...todas, ...extra].filter((c) => ctas.has(c.email) || !q || `${c.nombre || ''} ${c.email}`.toLowerCase().includes(q))
+      .sort((x, y) => (ctas.has(y.email) - ctas.has(x.email)) || String(x.nombre || '').localeCompare(String(y.nombre || '')));
+    b.querySelector('[data-e-ctas]').innerHTML = l.slice(0, q ? 60 : 10 + ctas.size).map((c) => `<label class="org-chk"><input type="checkbox" data-e-cta="${esc(c.email)}"${ctas.has(c.email) ? ' checked' : ''}>
+        <b>${esc(c.nombre || c.email)}</b> <span class="pst-nota">${esc(c.email)}${c.rol ? ' · ' + esc(msjRol(c.rol)) : ''}</span></label>`).join('')
+      + (!q && l.length > 10 + ctas.size ? '<div class="pst-nota">Escribe para buscar las demás cuentas.</div>' : '');
+  };
+  pintarCargos(); pintarCtas();
+  b.oninput = (e) => {
+    if (e.target.matches('[data-e-cq]')) pintarCargos();
+    else if (e.target.matches('[data-e-ctq]')) pintarCtas();
+  };
+  b.onchange = (e) => {
+    const c = e.target.closest('[data-e-cargo]');
+    if (c) { if (c.checked) mios.add(c.dataset.eCargo); else mios.delete(c.dataset.eCargo); return; }
+    const k = e.target.closest('[data-e-cta]');
+    if (k) { if (k.checked) ctas.add(k.dataset.eCta); else ctas.delete(k.dataset.eCta); return; }
+    if (e.target.matches('[data-e-lider]')) b.querySelector('[data-e-ctas-fs]').hidden = !e.target.checked;
+  };
+  const guardar = async (p, msg) => {
+    const { data, error } = await sb.rpc('org_guardar', { p });
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+    toast(msg, 'ok');
+  };
+  b.onclick = async (e) => {
+    if (e.target.closest('[data-e-add]')) {
+      const inp = b.querySelector('[data-e-otro]'), c = orgNorm(inp.value);
+      if (c.length < 3) { toast('Escribe el cargo como está en el perfil.', 'err'); inp.focus(); return; }
+      const otra = deQuien.get(c);
+      if (otra && (!n || String(otra.id) !== String(n.id))) { toast(`Ese cargo ya está en ${otra.titulo}: quítalo de allá primero.`, 'err'); return; }
+      mios.add(c); inp.value = ''; b.querySelector('[data-e-cq]').value = ''; pintarCargos();
+      return;
+    }
+    const mv = e.target.closest('[data-e-mover]');
+    if (mv && n) {
+      const her = orgHijos(n.padre_id), i = her.findIndex((x) => String(x.id) === String(n.id)), j = i + Number(mv.dataset.eMover);
+      if (j < 0 || j >= her.length) { toast(j < 0 ? 'Ya es la primera.' : 'Ya es la última.', 'ok'); return; }
+      const ids = her.map((x) => x.id); [ids[i], ids[j]] = [ids[j], ids[i]];
+      mv.disabled = true;
+      try {
+        const { data, error } = await sb.rpc('org_ordenar', { p_ids: ids });
+        if (error) throw error;
+        if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+        toast('Orden guardado.', 'ok');
+        await orgCargar();
+      } catch (ex) { toast('No se pudo: ' + (ex.message || ex), 'err'); }
+      finally { mv.disabled = false; }
+      return;
+    }
+    if (e.target.closest('[data-e-borrar]') && n) {
+      if (!confirm(`¿Borrar la caja «${n.titulo}»?\n\nLas personas que caen en ella quedan «sin caja» y siguen el camino de antes. Lo que ya está radicado con esta caja lo sigue marcando Gestión Humana en nombre del jefe.`)) return;
+      try {
+        const { data, error } = await sb.rpc('org_borrar', { p_id: n.id });
+        if (error) throw error;
+        if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+        m.hidden = true; toast('Caja borrada.', 'ok');
+        await orgCargar(); orgContar();
+      } catch (ex) { err.textContent = 'No se pudo: ' + (ex.message || ex); err.hidden = false; }
+    }
+  };
+  err.hidden = true;
+  ok.hidden = false; ok.disabled = false; ok.textContent = '💾 Guardar';
+  ok.onclick = async () => {
+    const titulo = b.querySelector('[data-e-titulo]').value.trim();
+    if (titulo.length < 2) { err.textContent = 'Escribe el nombre de la caja.'; err.hidden = false; return; }
+    const lider = !raiz && !!(b.querySelector('[data-e-lider]') || {}).checked;
+    const p = { titulo, lider, gestion: raiz ? '' : b.querySelector('[data-e-gestion]').value.trim(),
+      padre_id: raiz ? null : Number(b.querySelector('[data-e-padre]').value),
+      cargos: [...mios], tipos: b.querySelector('[data-e-cond]').checked ? ['CONDUCTOR'] : [],
+      cuentas: raiz || lider ? [...ctas] : [] };
+    if (n) p.id = n.id;
+    ok.disabled = true; err.hidden = true;
+    try {
+      await guardar(p, n ? 'Caja guardada.' : 'Caja creada.');
+      m.hidden = true;
+      await orgCargar(); orgContar();
+    } catch (ex) { err.textContent = 'No se pudo: ' + (ex.message || ex); err.hidden = false; }
+    finally { ok.disabled = false; }
+  };
+  m.hidden = false;
+  b.querySelector('[data-e-titulo]').focus();
+}
+
+// Un cargo «sin caja» a una caja: se agrega a sus cargos (lo demás de la caja queda igual)
+function orgPoner(cargo) {
+  const D = _org.D; if (!D || !D.editar) return;
+  const m = dcModal('org-poner-modal', '📥 Poner en una caja', 'org-ficha-card');
+  const b = m.querySelector('.iv-modal-body'), err = m.querySelector('[data-err]'), ok = m.querySelector('[data-ok]');
+  const lista = orgNodos().filter((n) => n.padre_id != null && !orgEsCond(n)).sort((x, y) => orgRuta(x).localeCompare(orgRuta(y)));
+  b.innerHTML = `<p>¿En qué caja va el cargo <b>${esc(cargo)}</b>? Desde que se guarde, lo que esas personas radiquen se lo aprueba quien le
+    toca a esa caja.</p>
+    <select class="org-sel" data-p-caja aria-label="Caja">${lista.map((n) => `<option value="${Number(n.id)}">${esc(orgRuta(n))}</option>`).join('')}</select>
+    <p class="pst-nota" data-p-apr></p>`;
+  const sel = b.querySelector('[data-p-caja]');
+  const apr = () => { b.querySelector('[data-p-apr]').textContent = `Le aprobaría ${orgAprTxt(orgAprobador(orgNodo(sel.value)))}.`; };
+  sel.onchange = apr; apr();
+  b.oninput = null; b.onchange = null; b.onclick = null;
+  err.hidden = true;
+  ok.hidden = false; ok.disabled = false; ok.textContent = '💾 Guardar';
+  ok.onclick = async () => {
+    const n = orgNodo(sel.value); if (!n) return;
+    const p = { id: n.id, padre_id: n.padre_id, titulo: n.titulo, gestion: n.gestion || '', lider: !!n.lider,
+      cargos: [...(n.cargos || []), cargo], tipos: n.tipos || [], cuentas: n.cuentas || [] };
+    ok.disabled = true; err.hidden = true;
+    try {
+      const { data, error } = await sb.rpc('org_guardar', { p });
+      if (error) throw error;
+      if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+      m.hidden = true; toast(`El cargo quedó en ${n.titulo}.`, 'ok');
+      await orgCargar();
+    } catch (ex) { err.textContent = 'No se pudo: ' + (ex.message || ex); err.hidden = false; }
+    finally { ok.disabled = false; }
+  };
+  m.hidden = false;
+}
+
+// Encender o apagar: solo cambia lo que se radique desde ese momento
+async function orgActivar(on) {
+  const sin = orgNodos().filter((n) => n.lider && !n.aprueba_con_cuenta).map((n) => n.titulo);
+  const txt = on
+    ? '¿Encender la aprobación por el organigrama?\n\nDesde ahora, los permisos y las vacaciones que se radiquen los aprueba primero el líder de cada área (los de los líderes, el Gerente General) y después Gestión Humana; ya no llevan la firma de Gerencia. Las vacaciones de los conductores de afiliados siguen con su afiliado. Lo que ya está radicado sigue como iba.'
+      + (sin.length ? `\n\n⚠️ Estos líderes todavía no tienen cuenta: ${sin.join(', ')}. Mientras tanto, Gestión Humana marca en su nombre.` : '')
+    : '¿Apagar la aprobación por el organigrama?\n\nLo que se radique desde ahora vuelve al camino de antes (Gestión Humana y Gerencia). Lo que ya va con el líder sigue con el líder.';
+  if (!confirm(txt)) return;
+  try {
+    const { data, error } = await sb.rpc('org_activar', { p_activo: on });
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+    toast(on ? '🟢 Encendido: lo nuevo lo aprueba el líder de cada área.' : '⚪ Apagado: lo nuevo sigue el camino de antes.', 'ok');
+    await orgCargar(); orgContar();
+  } catch (e) { toast('No se pudo: ' + (e.message || e), 'err'); }
+}
+
 
 init();
