@@ -4295,7 +4295,9 @@ table.port-ctl tr.anulado td { opacity: .6; }
 .port-sent span { font-size: 24px; margin-right: 4px; }
 .port-sent.ENTRADA.on { background: #16a34a; border-color: #16a34a; color: #fff; }
 .port-sent.SALIDA.on { background: #2563eb; border-color: #2563eb; color: #fff; }
-.port-sent:not(.on):hover { border-color: var(--primary); }
+.port-sent:not(.on):not(:disabled):hover { border-color: var(--primary); }
+/* ⬆️ apagado (sql/286): solo los carros del taller llevan salida */
+.port-sent:disabled { opacity: .4; cursor: not-allowed; border-style: dashed; }
 /* 🔧🅿️🎓📡 ¿A qué entra? (sql/285): solo «Al taller» va a la bitácora del taller */
 .port-motivo { margin-top: 12px; }
 .port-mot-tit { margin: 0 0 6px; font-weight: 700; font-size: 16px; }
@@ -4311,7 +4313,6 @@ table.port-ctl tr.anulado td { opacity: .6; }
 .port-mot.CAPACITACION.on { background: #6d28d9; border-color: #6d28d9; }
 .port-mot.SENSORES.on { background: #0f766e; border-color: #0f766e; }
 .port-tag.port-mot-tag { background: #f1f5f9; color: #334155; border-color: #cbd5e1; }
-.port-patio-tit { margin: 14px 0 4px; font-size: 15px; }
 .port-elegido-ruta { color: var(--muted); font-size: 14px; }
 .port-op-taller { color: #b45309; }
 .port-fila-taller { flex-wrap: wrap; }
