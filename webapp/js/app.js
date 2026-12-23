@@ -1062,6 +1062,8 @@ function buildSidebar() {
     if (isTalentoHumano()) addNavAction(gTh, '🎯', `Indicadores de Gestión Humana${GH_SIN_MOTIVO ? ` <span class="nav-badge">${GH_SIN_MOTIVO}</span>` : ''}`, () => openGhInd('ind'), 'nav-ghind');
     // 📎 Los ingresos con documentos escaneados pendientes (sql/250): el número son las personas
     if (isTalentoHumano()) addNavAction(gTh, '📎', `Documentos pendientes${DOCS_PEND ? ` <span class="nav-badge">${DOCS_PEND}</span>` : ''}`, () => openDocsPendientes(), 'nav-docs-pend');
+    // 🚫 Restricciones de vinculación (sql/288): el número son las restringidas que hoy figuran ACTIVAS
+    if (isTalentoHumano()) addNavAction(gTh, '🚫', `Restricciones de vinculación${VRS_TRABAJANDO ? ` <span class="nav-badge">${VRS_TRABAJANDO}</span>` : ''}`, () => openRestricciones(), 'nav-vrs');
     if (isTalentoHumano()) addNavAction(gTh, '📨', `Actualizaciones de datos${PERFIL_ACT_PEND ? ` <span class="nav-badge">${PERFIL_ACT_PEND}</span>` : ''}`, openPerfilActualizaciones, 'nav-perfil-act');
     if (isTalentoHumano()) addNavAction(gTh, '📢', 'Link general (para todos)', openPerfilLink, 'nav-perfil-link');
     if (isTalentoHumano()) addNavAction(gTh, '✍️', 'Firmas del certificado', openCertFirmas, 'nav-cert-firmas');
@@ -3076,16 +3078,20 @@ async function ofrecerReingreso(payload) {
     body.innerHTML = '<div class="cump-empty">No se encontró esa cédula. Intenta guardar de nuevo.</div>';
     return;
   }
+  // 🚫 (sql/288): restringida → se ve el motivo y no se ofrece el reingreso (la base tampoco lo deja)
+  const rs = d.restriccion || null;
+  const puedeRg = d.puede_reingresar && !rs;
   // 🚌 (sql/257): un conductor que vuelve también dice qué vehículo va a manejar
-  const condRg = d.tipo === 'CONDUCTOR' && d.puede_reingresar;
+  const condRg = d.tipo === 'CONDUCTOR' && puedeRg;
   if (condRg) await pfVehiculos();
   const vehRg = condRg ? (pfVehDe(payload.__movil) || pfVehPorPlaca(payload.placa)) : null;
   // 🏢 (sql/262): un administrativo que vuelve elige el centro de costos (el área); sale lo que eligió en «Nuevo», si venía de ahí
-  const admRg = d.tipo === 'ADMINISTRATIVO' && d.puede_reingresar;
+  const admRg = d.tipo === 'ADMINISTRATIVO' && puedeRg;
   const ccRg = admRg ? (ccDe(payload.centro_costos) || ccPorArea(payload.area)) : null;
 
   const h = d.historial || [];
   body.innerHTML = `
+    ${rs ? vrsAvisoHtml(rs) : ''}
     <div class="rg-ficha">
       <b>${esc(d.nombre || '')}</b>
       <span>C.C. ${esc(d.cedula)} · ${esc(d.cargo || d.tipo || '')}</span>
@@ -3099,7 +3105,13 @@ async function ofrecerReingreso(payload) {
           <td>${esc(v.ingreso || '')}</td><td>${esc(v.retiro || '—')}</td>
           <td class="rg-mot">${esc(v.novedad || '')}</td></tr>`).join('')}
       </tbody></table>` : '<div class="gs-nota">No tiene vinculaciones registradas.</div>'}
-    ${d.puede_reingresar
+    ${rs
+      ? `<div class="pp-alerta vrs-rg" style="margin-top:14px">
+          <h4>🚫 No se puede registrar el reingreso</h4>
+          <div class="pp-punto">Esta persona está <b>restringida</b> para vincularse a la empresa. Solo Gestión Humana o la Gerencia
+          la pueden desbloquear, desde su ficha del Perfil (🚫 Restricciones de vinculación).</div>
+          <div class="gs-acciones"><button type="button" class="btn" data-vrsficha>🪪 Ver su ficha</button></div></div>`
+      : d.puede_reingresar
       ? `<div class="rg-form">
           <h4 class="rg-tit">Registrar el reingreso</h4>
           <div class="gs-nota">Queda <b>INACTIVO</b> para que terminen de organizarlo; el periodo
@@ -3126,6 +3138,8 @@ async function ofrecerReingreso(payload) {
 
   const b = body.querySelector('#rg-ok');
   if (b) b.addEventListener('click', () => registrarReingreso(d.cedula));
+  const bFicha = body.querySelector('[data-vrsficha]');
+  if (bFicha) bFicha.addEventListener('click', () => { m.hidden = true; vrsAbrirFicha(d.cedula); });
   const selCcRg = body.querySelector('#rg-cc');
   if (selCcRg) enhanceSelect(selCcRg);
   const selRg = body.querySelector('#rg-veh');
@@ -8207,11 +8221,11 @@ async function refrescarAlertasDocs() {
   if (isVigilante() || isTaller() || isLider()) return;   // no ven vehículos ni documentos (el taller, sql/274; el líder, sql/281)
   if (isNomina()) { await refrescarVacaciones(false); buildSidebar(); return; }   // 🧾 Nómina (sql/266): solo sus vacaciones
   // Gestión Humana no ve vehículos ni licencias: solo sus contadores de Talento humano
-  if (isGestionHumana()) { await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarPqrsfAcceso(false), refrescarPermisos(false), refrescarVacaciones(false), refrescarAntecedentes(false), refrescarIngresos(false), refrescarGhPend(false), refrescarDocsPend(false)]); buildSidebar(); return; }
+  if (isGestionHumana()) { await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarPqrsfAcceso(false), refrescarPermisos(false), refrescarVacaciones(false), refrescarAntecedentes(false), refrescarIngresos(false), refrescarGhPend(false), refrescarDocsPend(false), refrescarVrs(false)]); buildSidebar(); return; }
   try { DOC_ALERTAS = await cargarAlertasDocumentos(); } catch { DOC_ALERTAS = []; }
   try { PV_REPROG = await cargarPreventivasReprog(); } catch { PV_REPROG = []; }
   try { const { data } = await sb.rpc('doc_desbloqueos_pendientes_n'); DESBLOQ_PEND = data || 0; } catch { DESBLOQ_PEND = 0; }
-  if (isTalentoHumano()) await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarAntecedentes(false), refrescarGhPend(false), refrescarDocsPend(false)]);
+  if (isTalentoHumano()) await Promise.all([refrescarPerfilActPend(false), refrescarAspNuevos(false), refrescarAntecedentes(false), refrescarGhPend(false), refrescarDocsPend(false), refrescarVrs(false)]);
   await refrescarPqrsfAcceso(false);
   await refrescarPermisos(false);
   await refrescarVacaciones(false);
@@ -8931,6 +8945,12 @@ function pfeMaquetar(form) {
   cuerpo.appendChild(tipoBox);
   const dup = document.createElement('div'); dup.className = 'fpe-dup'; dup.hidden = true;
   cuerpo.appendChild(dup);
+  // 🚫 (sql/288) Al editar una ficha restringida, el aviso va arriba: activarla o darle un ingreso nuevo no se deja guardar
+  if (!nuevo && editing && editing.cedula) {
+    const vr = document.createElement('div'); vr.className = 'vrs-fpe'; vr.hidden = true;
+    cuerpo.appendChild(vr);
+    vrsAvisoFormulario(vr, editing.cedula);
+  }
 
   // 3) Una tarjeta por sección, con su grilla; la hoja de vida en un grupo aparte
   const navItems = [];
@@ -9053,9 +9073,11 @@ function pfeMaquetar(form) {
       try {
         const { data } = await sb.rpc('perfil_buscar_cedula', { p_cedula: v });
         if (ced.value.replace(/\D/g, '') !== v || !data || !data.ok || !data.existe) return;
-        dup.innerHTML = `<div>⚠️ <b>Esta cédula ya está en el Perfil:</b> ${esc(data.nombre || '')} · ${esc(data.tipo || '')} · ${esc(data.estado || '')}.
-          ${data.puede_reingresar ? 'No la cree otra vez: regístrele el <b>reingreso</b> (su historial se conserva).' : 'Está activa: no se puede crear de nuevo.'}</div>
-          <button type="button" class="btn btn-primary">🔁 ${data.puede_reingresar ? 'Ver su historial y registrar el reingreso' : 'Ver su ficha e historial'}</button>`;
+        const rs = data.restriccion || null;   // 🚫 (sql/288) restringida: ni crearla ni el reingreso
+        const puedeRg = data.puede_reingresar && !rs;
+        dup.innerHTML = `${rs ? vrsAvisoHtml(rs) : ''}<div>⚠️ <b>Esta cédula ya está en el Perfil:</b> ${esc(data.nombre || '')} · ${esc(data.tipo || '')} · ${esc(data.estado || '')}.
+          ${rs ? 'Está <b>restringida</b>: no se puede crear de nuevo ni registrarle el reingreso.' : data.puede_reingresar ? 'No la cree otra vez: regístrele el <b>reingreso</b> (su historial se conserva).' : 'Está activa: no se puede crear de nuevo.'}</div>
+          <button type="button" class="btn btn-primary">🔁 ${puedeRg ? 'Ver su historial y registrar el reingreso' : 'Ver su ficha e historial'}</button>`;
         dup.hidden = false;
         dup.querySelector('button').addEventListener('click', () => {
           const val = (k) => ((form.querySelector(`[data-key="${k}"]`) || {}).value || '').trim();
@@ -17476,6 +17498,9 @@ function thMapa() {
         que: 'Una ficha por persona con sus datos, salario, salud y familia, de donde salen la hoja de vida y el certificado.', quien: 'Gestión Humana' },
       { k: 'vinculaciones', tabla: 'perfil_vinculaciones', l: 'Historial de vinculaciones', e: 'si',
         que: 'Cada entrada y salida de la persona: fecha de ingreso, cargo, retiro y motivo.', quien: 'Gestión Humana' },
+      { k: 'restricciones', icon: '🚫', l: 'Restricciones de vinculación', e: 'si', id: 'nav-vrs', badge: () => VRS_TRABAJANDO,
+        que: 'Las personas que la empresa no quiere volver a vincular, con el porqué. Mientras estén restringidas la app no deja registrar su reingreso, activar su ficha ni contratarlas desde Aspirantes, y a quien las vaya a vincular le sale el motivo. Se restringen y se desbloquean (con motivo) desde la ficha; las marcadas RESTRINGIDO en la hoja de personal entran solas. El número son las restringidas que hoy figuran activas.',
+        quien: 'Gestión Humana y la Gerencia las ponen y las quitan; GH y Comunicaciones las ve', ver: isTalentoHumano, abrir: () => openRestricciones() },
       { k: 'organigrama', icon: '🏢', l: 'Organigrama', e: 'si', id: 'nav-organigrama',
         que: 'Las cajas del organigrama de APL con su gente (por el cargo del perfil; los conductores, por el tipo). Los líderes (en rojo) aprueban los permisos y las vacaciones de las cajas de abajo desde ✅ Mi equipo y el Gerente General los de los líderes; después revisa Gestión Humana y Nómina recibe las vacaciones. Se enciende y se apaga desde la pantalla.',
         quien: 'Gestión Humana y administración lo editan; Nómina, Gerencia y los líderes lo ven', ver: () => _org.ver && !_org.sin, abrir: () => openOrganigrama() },
@@ -22866,6 +22891,7 @@ function pfRender(row, hist, sin) {
   const chips = [
     `<span class="${chipClass(row.estado)}">${esc(row.estado || '—')}</span>`,
     `<span class="chip chip-blue">${esc(row.tipo || '—')}</span>`,
+    _pfVrs && _pfVrs.activa ? '<span class="chip chip-red">🚫 Restringida para vincularse</span>' : '',   // sql/288
     row.calidad === 'POR CORREGIR' ? '<span class="chip chip-amber">Datos por corregir</span>' : '',
     row.habeas_data_aceptado_en ? '<span class="chip chip-green">Autorizó sus datos</span>' : '',
   ].filter(Boolean).join(' ');
@@ -22917,6 +22943,7 @@ function pfRender(row, hist, sin) {
     </header>
     ${kpis ? `<div class="pf-kpis">${kpis}</div>` : ''}
     ${avisos}
+    ${vrsFichaHtml(row)}
     ${pfDocsHtml()}
     <div class="pf-secs">${pfSeccionesHtml(row)}</div>
     ${pfSiniestrosHtml(sin)}
@@ -22924,6 +22951,7 @@ function pfRender(row, hist, sin) {
   // 📷 foto (el botón con texto y el avatar) y 📁 papelería (sql/215)
   body.querySelectorAll('[data-pffoto]').forEach((b) => { b.onclick = () => pfFotoAbrir(row); });
   pfDocsWire(row);
+  vrsFichaWire(row);   // 🚫 restringir / corregir / desbloquear (sql/288)
   // Cada siniestro de la lista abre su reporte completo
   body.querySelectorAll('[data-sinkey]').forEach((b) => { b.onclick = () => sinAbrirPorKey(b.dataset.sinkey); });
   const bl = body.querySelector('[data-hvlink]');
@@ -24365,6 +24393,11 @@ async function ghiBuscarCedula(m, ced) {
   info.innerHTML = data.estado === 'ACTIVO'
     ? `⚠️ <b>${esc(data.nombre || '')}</b> está <b>activo</b> en el perfil (${esc(data.cargo || data.tipo || '')}).`
     : `🔁 <b>${esc(data.nombre || '')}</b> ya trabajó aquí${data.fecha_retiro ? ` (retiro ${esc(fechaLegible(data.fecha_retiro))})` : ''}: si ingresa es un <b>reingreso</b>.`;
+  // 🚫 (sql/288) Si está restringida, el motivo va primero: no se puede volver a vincular
+  const vr = await vrsLeer(c);
+  if (vr && vr.activa && info.isConnected && String((m.querySelector('[name="cedula"]') || {}).value || '').replace(/\D/g, '') === c) {
+    info.innerHTML = vrsAvisoHtml(vr.activa) + info.innerHTML;
+  }
   return data;
 }
 function ghiHvForm(r) {
@@ -25297,14 +25330,17 @@ async function openPerfilFicha(row) {
   m.hidden = false;
   try {
     // La fila de la tabla ya trae todo (select *); faltan el historial y los siniestros del conductor.
-    const [{ data: hist }, sin, { data: firma }, { data: foto }, { data: cedula }] = await Promise.all([
+    _pfVrs = null;
+    const [{ data: hist }, sin, { data: firma }, { data: foto }, { data: cedula }, , vrs] = await Promise.all([
       sb.from('perfil_vinculaciones').select('*').eq('cedula', row.cedula).order('fecha_ingreso', { ascending: false }),
       pfLeerSiniestros(row),
       sb.from('perfil_firmas').select('firma, firmado_en, origen').eq('cedula', row.cedula).maybeSingle(),
       sb.from('perfil_fotos').select('foto, tomada_en, origen').eq('cedula', row.cedula).maybeSingle(),
       sb.from('perfil_cedulas').select('tomada_en, origen, lectura').eq('cedula', row.cedula).maybeSingle(),
       pfDocsLeer(row),
+      vrsLeer(row.cedula),   // 🚫 restricciones de vinculación (sql/288)
     ]);
+    _pfVrs = vrs || null;
     _pfFirma = firma || null;
     _pfFoto = foto || null;
     _pfCedula = cedula || null;
@@ -25312,6 +25348,338 @@ async function openPerfilFicha(row) {
   } catch (e) {
     m.querySelector('.pf-body').innerHTML = `<div class="rst-empty">Error: ${esc(e.message || e)}</div>`;
   }
+}
+
+// ============================================================ 🚫 RESTRICCIONES DE VINCULACIÓN (sql/288)
+// Pedido (23/12/2026): «en el perfil debemos de crear un apartado de restricciones a ese personal y desbloqueo también, la
+// restricción es directa y debe de aparecer a la persona de vinculación en el caso de que lo reseñen, solo lo puede hacer
+// gestión humana y el gerente».
+//  · Es directa: queda activa al guardarla. Mientras lo esté, la BASE no deja registrar el reingreso, activar la ficha ni
+//    contratar desde Aspirantes (disparador perfil_0_restriccion_trg). Desbloquear pide el motivo; nada se borra.
+//  · La ponen, la corrigen y la quitan administración (la Gerencia) y Gestión Humana. «GH y Comunicaciones» (la que
+//    vincula) la VE: en la ficha, al escribir la cédula en «Nuevo», en el reingreso y en Aspirantes. Nómina no la ve.
+//  · Las RESTRINGIDO de la hoja de conductores de GH entran solas dos veces al día (📗); la hoja no las quita.
+// ESPEJO de _restr_cat (sql/288): si cambia una, cambiar la otra.
+const VRS_CATS = [
+  ['PSICOACTIVOS', '🍺', 'Alcohol o sustancias psicoactivas'],
+  ['CONDUCTA', '⚖️', 'Faltas graves, agresiones o mal comportamiento'],
+  ['VIAL', '🚦', 'Seguridad vial o siniestros'],
+  ['DINERO', '💵', 'Dinero, deudas o liquidaciones'],
+  ['FALSEDAD', '📄', 'Falsedad, fraude o documentos falsos'],
+  ['JURIDICO', '🏛️', 'Riesgo jurídico o laboral'],
+  ['OTRO', '📝', 'Otro motivo'],
+];
+const VRS_HOJA = ['HOJA', '📗', 'Marcada en la hoja de personal'];
+const VRS_SIN_MOTIVO = /^Marcada RESTRINGIDO en la hoja de personal, sin motivo escrito/;
+const vrsCat = (k) => VRS_CATS.find((c) => c[0] === k) || (k === 'HOJA' ? VRS_HOJA : [k || '', '🚫', k || 'Restringida']);
+const vrsVe = () => isTalentoHumano();
+const vrsPuede = () => isAdmin() || CTX?.rol === 'gestion_humana';
+const vrsDia = (iso) => (iso ? String(fmtFechaHora(iso)).split(',')[0] : '');
+let _pfVrs = null;          // la de la ficha abierta: { activa, historial, puede } (null = no la ve o falta sql/288)
+let VRS_TRABAJANDO = 0;     // restringidas que hoy figuran ACTIVAS (el número del menú)
+const _vrs = { filas: null, pest: 'activas', q: '', err: '' };
+
+async function vrsLeer(cedula) {
+  if (!vrsVe() || !cedula) return null;
+  try {
+    const { data, error } = await sb.rpc('perfil_restricciones_de', { p_cedula: String(cedula) });
+    if (error || !data || !data.ok || !data.existe) return null;
+    return data;
+  } catch { return null; }
+}
+async function refrescarVrs(rebuild = true) {
+  if (!vrsVe()) { VRS_TRABAJANDO = 0; return; }
+  try {
+    const { data, error } = await sb.rpc('perfil_restricciones_alerta');
+    VRS_TRABAJANDO = !error && data && data.ok ? (data.trabajando || 0) : 0;
+  } catch { VRS_TRABAJANDO = 0; }
+  if (rebuild) buildSidebar();
+}
+function vrsOrigenTxt(r) {
+  return r.origen === 'HOJA'
+    ? `📗 Viene de la hoja de personal de Gestión Humana${r.hoja_retiro ? ` (retiro del ${esc(fechaLegible(r.hoja_retiro))})` : ''}`
+    : `La restringió ${esc(r.creada_por || 'Gestión Humana')} el ${esc(vrsDia(r.creada_en))}`;
+}
+// El aviso rojo: en la ficha, al escribir la cédula, en el reingreso, al editar y en Aspirantes
+function vrsAvisoHtml(r, extra = '') {
+  if (!r) return '';
+  const c = vrsCat(r.categoria);
+  return `<div class="pf-aviso rojo vrs-aviso"><b>🚫 RESTRINGIDA para vincularse</b> · ${c[1]} ${esc(c[2])}
+    <div class="vrs-mot">«${esc(r.motivo || '')}»</div>
+    <small>${vrsOrigenTxt(r)}. No se puede volver a vincular (reingreso, activar la ficha ni contratar) hasta que Gestión Humana
+      o la Gerencia la desbloqueen.</small>${extra}</div>`;
+}
+
+// ---- En la ficha ----
+function vrsFichaHtml(row) {
+  const d = _pfVrs;
+  if (!d) return '';
+  const a = d.activa, puede = !!d.puede && vrsPuede();
+  const hist = (d.historial || []).filter((r) => !r.activa);
+  const trab = a && row.estado === 'ACTIVO'
+    ? '<div class="vrs-trab">⚠️ Hoy figura <b>ACTIVA</b>: la restricción no la retira; frena su próximo ingreso.</div>' : '';
+  return `<section class="pf-sec vrs-sec${a ? ' on' : ''}" data-vrs>
+    <h4>🚫 Restricciones de vinculación<span class="spacer"></span>
+      ${!a && puede ? '<button type="button" class="btn btn-sm vrs-btn-restr" data-vrsnueva>🚫 Restringir</button>' : ''}</h4>
+    ${a ? `${vrsAvisoHtml(a, trab)}
+      <div class="vrs-acc">${puede ? `<button type="button" class="btn btn-sm" data-vrseditar>✏️ Corregir el motivo</button>
+        <button type="button" class="btn btn-sm btn-primary" data-vrsdesb>🔓 Desbloquear</button>`
+        : '<span class="muted">Solo Gestión Humana y la Gerencia la pueden corregir o desbloquear.</span>'}</div>`
+      : `<div class="vrs-libre">✅ Sin restricciones: se puede vincular.${puede ? ' Si la empresa no la quiere de vuelta, toque <b>🚫 Restringir</b>.' : ''}</div>`}
+    ${hist.length ? `<details class="vrs-hist"><summary>Restricciones anteriores (${hist.length})</summary><ul>${hist.map((r) => {
+      const c = vrsCat(r.categoria);
+      return `<li><b>${c[1]} ${esc(c[2])}</b> · «${esc(r.motivo || '')}»
+        <div class="muted">${vrsOrigenTxt(r)} · 🔓 la desbloqueó ${esc(r.levantada_por || '—')} el ${esc(vrsDia(r.levantada_en))}:
+          «${esc(r.levantada_motivo || '')}»</div></li>`;
+    }).join('')}</ul></details>` : ''}
+  </section>`;
+}
+function vrsFichaWire(row) {
+  const s = document.querySelector('#pf-modal [data-vrs]');
+  if (!s) return;
+  s.onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b || !vrsPuede()) return;
+    const a = _pfVrs && _pfVrs.activa;
+    if (b.matches('[data-vrsnueva]')) vrsForm(row, null);
+    else if (b.matches('[data-vrseditar]') && a) vrsForm(row, a);
+    else if (b.matches('[data-vrsdesb]') && a) vrsDesbloquear(row, a);
+  };
+}
+// Después de restringir, corregir o desbloquear: la ficha (si está abierta), la lista y el número del menú
+async function vrsDespues(row) {
+  const pf = $('pf-modal');
+  if (pf && !pf.hidden && _pfRow && String(_pfRow.cedula) === String(row.cedula)) {
+    _pfVrs = await vrsLeer(row.cedula);
+    pfRender(_pfRow, _pfHist, _pfSin);
+    const s = document.querySelector('#pf-modal [data-vrs]');
+    if (s) s.scrollIntoView({ block: 'nearest' });
+  }
+  const lm = $('vrs-lista-modal');
+  if (lm && !lm.hidden) vrsCargar(); else refrescarVrs();
+}
+
+// 🚫 Restringir / ✏️ Corregir
+function vrsForm(row, r) {
+  if (!vrsPuede()) return;
+  const m = perfilModal('vrs-modal', r ? '✏️ Corregir la restricción' : '🚫 Restringir la vinculación', 'vrs-card');
+  document.body.appendChild(m);                   // encima de la ficha
+  let sel = r ? r.categoria : '';
+  const cats = r && r.categoria === 'HOJA' ? [VRS_HOJA, ...VRS_CATS] : VRS_CATS;
+  m.querySelector('.pact-body').innerHTML = `
+    <p class="vrs-quien"><b>${esc(row.nombre || '')}</b> · C.C. ${esc(row.cedula || '')} · ${esc(row.estado || '')}</p>
+    ${r ? '<p class="muted">Lo que tenía antes queda guardado.</p>' : `<div class="pf-aviso ambar">Es <b>directa</b>: apenas la guarde, nadie puede volver a
+      vincular a esta persona (reingreso, activar la ficha ni contratarla desde Aspirantes) hasta que Gestión Humana o la Gerencia la
+      desbloqueen. Quien la vaya a vincular verá el motivo.${row.estado === 'ACTIVO' ? ' <b>Hoy está ACTIVA:</b> la restricción no la retira; frena su próximo ingreso.' : ''}</div>`}
+    <div class="vrs-lbl">¿Por qué? *</div>
+    <div class="vrs-cats" role="radiogroup" aria-label="Por qué se restringe">${cats.map(([k, ic, t]) => `<button type="button" class="vrs-cat${k === sel ? ' on' : ''}"
+      data-cat="${k}" role="radio" aria-checked="${k === sel}"><span aria-hidden="true">${ic}</span>${esc(t)}</button>`).join('')}</div>
+    <label class="vrs-lbl" for="vrs-mot">Qué pasó * <small class="muted">(lo lee quien la quiera vincular)</small></label>
+    <textarea id="vrs-mot" rows="4" maxlength="1500" placeholder="Por ejemplo: positivo para alcohol en el control del 12/11/2026; retiro con justa causa.">${esc(r ? r.motivo || '' : '')}</textarea>
+    <div class="error" data-vrserr hidden></div>`;
+  m.querySelector('.modal-foot').innerHTML = `<span class="spacer"></span><button type="button" class="btn" data-x>Cancelar</button>
+    <button type="button" class="btn ${r ? 'btn-primary' : 'vrs-btn-restr'}" data-vrsok>${r ? '💾 Guardar' : '🚫 Restringir'}</button>`;
+  m.querySelector('.vrs-cats').onclick = (e) => {
+    const b = e.target.closest('[data-cat]');
+    if (!b) return;
+    sel = b.dataset.cat;
+    m.querySelectorAll('.vrs-cat').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+  };
+  const err = m.querySelector('[data-vrserr]'), ok = m.querySelector('[data-vrsok]');
+  ok.onclick = async () => {
+    const mot = m.querySelector('#vrs-mot').value.replace(/\s+/g, ' ').trim();
+    const falla = !sel ? 'Elija por qué se restringe.'
+      : mot.length < 10 ? 'Escriba qué pasó (mínimo 10 letras): es lo que va a leer quien la quiera vincular.' : '';
+    if (falla) { err.textContent = falla; err.hidden = false; return; }
+    err.hidden = true; ok.disabled = true;
+    try {
+      const { data, error } = r
+        ? await sb.rpc('perfil_restriccion_editar', { p_id: r.id, p_categoria: sel, p_motivo: mot })
+        : await sb.rpc('perfil_restringir', { p_cedula: row.cedula, p_categoria: sel, p_motivo: mot });
+      if (error) throw error;
+      if (!data || !data.ok) { err.textContent = (data && data.error) || 'No se pudo guardar.'; err.hidden = false; return; }
+      m.hidden = true;
+      toast(r ? '✏️ Restricción corregida' : `🚫 ${row.nombre || 'La persona'} quedó restringida: no se puede volver a vincular hasta que la desbloqueen.`, 'ok');
+      await vrsDespues(row);
+    } catch (e) {
+      err.textContent = 'No se pudo guardar: ' + (e.message || e); err.hidden = false;
+    } finally { ok.disabled = false; }
+  };
+  m.hidden = false;
+}
+// 🔓 Desbloquear (con el porqué; queda en el historial)
+function vrsDesbloquear(row, r) {
+  if (!vrsPuede()) return;
+  const m = perfilModal('vrs-modal', '🔓 Desbloquear la vinculación', 'vrs-card');
+  document.body.appendChild(m);
+  m.querySelector('.pact-body').innerHTML = `
+    <p class="vrs-quien"><b>${esc(row.nombre || '')}</b> · C.C. ${esc(row.cedula || '')} · ${esc(row.estado || '')}</p>
+    ${vrsAvisoHtml(r)}
+    <p>Al desbloquearla se puede volver a vincular. La restricción queda en su historial con quién la desbloqueó y por qué.</p>
+    <label class="vrs-lbl" for="vrs-mot">¿Por qué se desbloquea? *</label>
+    <textarea id="vrs-mot" rows="3" maxlength="1500" placeholder="Por ejemplo: la Gerencia autorizó su regreso el 23/12/2026 después de revisar el caso."></textarea>
+    <div class="error" data-vrserr hidden></div>`;
+  m.querySelector('.modal-foot').innerHTML = `<span class="spacer"></span><button type="button" class="btn" data-x>Cancelar</button>
+    <button type="button" class="btn btn-primary" data-vrsok>🔓 Desbloquear</button>`;
+  const err = m.querySelector('[data-vrserr]'), ok = m.querySelector('[data-vrsok]');
+  ok.onclick = async () => {
+    const mot = m.querySelector('#vrs-mot').value.replace(/\s+/g, ' ').trim();
+    if (mot.length < 10) { err.textContent = 'Escriba por qué se desbloquea (mínimo 10 letras).'; err.hidden = false; return; }
+    err.hidden = true; ok.disabled = true;
+    try {
+      const { data, error } = await sb.rpc('perfil_desbloquear', { p_id: r.id, p_motivo: mot });
+      if (error) throw error;
+      if (!data || !data.ok) { err.textContent = (data && data.error) || 'No se pudo desbloquear.'; err.hidden = false; return; }
+      m.hidden = true;
+      toast(`🔓 ${row.nombre || 'La persona'} quedó desbloqueada: ya se puede vincular.`, 'ok');
+      await vrsDespues(row);
+    } catch (e) {
+      err.textContent = 'No se pudo desbloquear: ' + (e.message || e); err.hidden = false;
+    } finally { ok.disabled = false; }
+  };
+  m.hidden = false;
+}
+// Abre la ficha de la persona en el apartado 🚫 (desde la lista, el reingreso o Aspirantes)
+async function vrsAbrirFicha(cedula) {
+  let row = null;
+  showBusy('Abriendo la ficha…');
+  try {
+    const { data, error } = await sb.from('perfilsociodemografico').select('*').eq('cedula', String(cedula)).maybeSingle();
+    if (error) throw error;
+    row = data;
+  } catch (e) {
+    toast('No se pudo abrir la ficha: ' + (e.message || e), 'err');
+    return;
+  } finally { hideBusy(); }
+  if (!row) { toast('La persona no está en el perfil sociodemográfico.', 'err'); return; }
+  document.body.appendChild(pfModal());          // encima de la lista o del aspirante
+  await openPerfilFicha(row);
+  const s = document.querySelector('#pf-modal [data-vrs]');
+  if (s) s.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+// Al editar una ficha restringida: el aviso arriba del formulario (activarla o darle un ingreso nuevo no se deja guardar)
+async function vrsAvisoFormulario(caja, cedula) {
+  const d = await vrsLeer(cedula);
+  if (!d || !d.activa || !caja.isConnected) return;
+  caja.innerHTML = vrsAvisoHtml(d.activa, '<div class="vrs-trab">Mientras esté restringida no se puede pasar a <b>ACTIVO</b> ni darle una fecha de ingreso nueva: la base no lo deja guardar. Lo demás sí se puede corregir.</div>');
+  caja.hidden = false;
+}
+
+// ---- 👥 Talento humano → 🚫 Restricciones de vinculación: la lista ----
+function vrsListaModal() {
+  const nuevo = !$('vrs-lista-modal');
+  const m = perfilModal('vrs-lista-modal', '🚫 Restricciones de vinculación', 'rst-card dp-card vrs-lista-card');
+  if (nuevo) {
+    m.querySelector('.modal-foot').innerHTML = `<span class="spacer"></span>
+      <button type="button" class="btn" data-vrsxls>⬇️ Excel</button>
+      <button type="button" class="btn" data-x>Cerrar</button>`;
+    m.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.vrsced) { vrsAbrirFicha(b.dataset.vrsced); return; }
+      if (b.dataset.vrspest) { _vrs.pest = b.dataset.vrspest; vrsPintarLista(); return; }
+      if (b.matches('[data-vrsxls]')) { vrsExcel(); return; }
+      if (b.matches('[data-vrsrefrescar]')) vrsCargar();
+    });
+    m.addEventListener('input', (e) => { if (e.target.matches('[data-vrsbuscar]')) { _vrs.q = e.target.value; vrsPintarLista(); } });
+  }
+  return m;
+}
+async function openRestricciones() {
+  if (!vrsVe()) return;
+  const m = vrsListaModal();
+  document.body.appendChild(m);
+  closeMenu();
+  m.hidden = false;
+  await vrsCargar();
+}
+async function vrsCargar() {
+  if (!$('vrs-lista-modal')) return;
+  _vrs.filas = null; _vrs.err = '';
+  vrsPintar();
+  try {
+    const { data, error } = await sb.rpc('perfil_restricciones_lista', { p_todas: true });
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo leer.');
+    _vrs.filas = data.filas || [];
+    const trab = _vrs.filas.filter((f) => f.activa && f.estado === 'ACTIVO').length;
+    if (trab !== VRS_TRABAJANDO) { VRS_TRABAJANDO = trab; buildSidebar(); }
+  } catch (e) {
+    _vrs.filas = [];
+    _vrs.err = /perfil_restricciones_lista/.test(String(e.message || e)) ? 'Falta aplicar sql/288 en la base.' : String(e.message || e);
+  }
+  vrsPintar();
+}
+const VRS_PEST = [
+  ['activas', '🚫 Restringidas', (f) => f.activa],
+  ['trabajando', '⚠️ Figuran activas', (f) => f.activa && f.estado === 'ACTIVO'],
+  ['hoja', '📗 De la hoja', (f) => f.activa && f.origen === 'HOJA'],
+  ['sinmotivo', '✍️ Sin motivo escrito', (f) => f.activa && VRS_SIN_MOTIVO.test(f.motivo || '')],
+  ['desbloqueadas', '🔓 Desbloqueadas', (f) => !f.activa],
+];
+function vrsFiltradas() {
+  const p = VRS_PEST.find((x) => x[0] === _vrs.pest) || VRS_PEST[0];
+  const q = String(_vrs.q || '').trim().toLowerCase();
+  return (_vrs.filas || []).filter(p[2]).filter((f) => !q
+    || [f.nombre, f.cedula, f.cargo, f.motivo, vrsCat(f.categoria)[2]].some((x) => String(x || '').toLowerCase().includes(q)));
+}
+function vrsPintar() {
+  const m = $('vrs-lista-modal');
+  if (!m) return;
+  m.querySelector('.pact-body').innerHTML = `
+    <p class="muted dp-intro">Las personas que la empresa <b>no quiere volver a vincular</b>. Mientras estén aquí no se les puede registrar el
+      reingreso, activar la ficha ni contratar desde Aspirantes; a quien las vaya a vincular le sale el motivo. Las ponen y las quitan
+      Gestión Humana y la Gerencia, desde la ficha de cada persona (toque el nombre). Las 📗 llegan solas de la hoja de personal.</p>
+    <div class="dp-filtros">
+      <input type="search" data-vrsbuscar placeholder="Buscar nombre, cédula o motivo" value="${esc(_vrs.q)}" aria-label="Buscar">
+      <button type="button" class="btn btn-sm" data-vrsrefrescar title="Volver a leer">🔄</button>
+    </div>
+    <div class="ghi-pest vrs-pest" role="tablist"></div>
+    <div data-vrslista></div>`;
+  vrsPintarLista();
+}
+function vrsPintarLista() {
+  const m = $('vrs-lista-modal');
+  const cont = m && m.querySelector('[data-vrslista]');
+  if (!cont) return;
+  const pest = m.querySelector('.vrs-pest');
+  if (_vrs.filas == null) { pest.innerHTML = ''; cont.innerHTML = '<div class="loading">Leyendo las restricciones…</div>'; return; }
+  if (_vrs.err) { pest.innerHTML = ''; cont.innerHTML = `<div class="pf-aviso rojo">No se pudo leer: ${esc(_vrs.err)}</div>`; return; }
+  pest.innerHTML = VRS_PEST.map(([k, t, f]) => {
+    const n = _vrs.filas.filter(f).length;
+    if (!n && k !== 'activas' && k !== _vrs.pest) return '';
+    return `<button type="button" role="tab" class="ghi-tab${_vrs.pest === k ? ' on' : ''}${k === 'trabajando' && n ? ' vrs-alerta' : ''}" aria-selected="${_vrs.pest === k}"
+      data-vrspest="${k}">${t} <b class="asp-n">${n}</b></button>`;
+  }).join('');
+  const lista = vrsFiltradas();
+  const nota = _vrs.pest === 'trabajando' ? '<div class="pf-aviso ambar">Están restringidas y hoy figuran <b>ACTIVAS</b>: las activó la hoja de personal o se restringieron trabajando. La restricción no las retira; revise cada caso.</div>'
+    : _vrs.pest === 'sinmotivo' ? '<div class="pf-aviso ambar">Vienen de la hoja de personal marcadas RESTRINGIDO pero sin el motivo. Gestión Humana o la Gerencia lo pueden completar en la ficha (✏️ Corregir el motivo).</div>' : '';
+  cont.innerHTML = nota + (lista.length ? `<ul class="dp-personas vrs-lista">${lista.map((f) => {
+    const c = vrsCat(f.categoria);
+    const det = [String(f.tipo || '').toLowerCase(), f.cargo && String(f.cargo).toLowerCase() !== String(f.tipo || '').toLowerCase() ? f.cargo : '',
+      f.estado === 'ACTIVO' ? 'hoy ACTIVA' : f.fecha_retiro ? `retiro ${fechaLegible(f.fecha_retiro)}` : 'inactiva'].filter(Boolean).map(esc).join(' · ');
+    return `<li class="dp-persona">
+      <button type="button" class="dp-per" data-vrsced="${esc(f.cedula)}" title="Abrir su ficha">
+        <span class="dp-per-txt"><b>${esc(f.nombre || f.cedula)}</b><span class="muted">C.C. ${esc(f.cedula)} · ${det}</span></span>
+        <span class="chip ${f.activa ? 'chip-red' : 'chip-gray'}">${c[1]} ${esc(c[2])}</span>
+        <span class="dp-per-ir" aria-hidden="true">🪪 Ficha</span>
+      </button>
+      <div class="vrs-fila-mot">«${esc(f.motivo || '')}»
+        <small>${vrsOrigenTxt(f)}${f.activa ? '' : ` · 🔓 la desbloqueó ${esc(f.levantada_por || '—')} el ${esc(vrsDia(f.levantada_en))}: «${esc(f.levantada_motivo || '')}»`}</small></div>
+    </li>`;
+  }).join('')}</ul>` : `<div class="muted dp-vacio">${_vrs.q ? 'Nadie coincide con la búsqueda.' : 'No hay nadie aquí.'}</div>`);
+}
+async function vrsExcel() {
+  if (!Array.isArray(_vrs.filas) || !_vrs.filas.length) { toast('No hay restricciones para bajar.', 'err'); return; }
+  const aoa = [['Nombre', 'Cédula', 'Tipo', 'Estado hoy', 'Cargo', 'Fecha de retiro', 'Restricción', 'Por qué', 'Qué pasó', 'De dónde',
+    'Restringida por', 'Restringida el', 'Desbloqueada por', 'Desbloqueada el', 'Por qué se desbloqueó']];
+  _vrs.filas.forEach((f) => aoa.push([f.nombre || '', f.cedula || '', f.tipo || '', f.estado || '', f.cargo || '',
+    celdaFechaXlsx(f.fecha_retiro) || '', f.activa ? 'RESTRINGIDA' : 'DESBLOQUEADA', vrsCat(f.categoria)[2], f.motivo || '',
+    f.origen === 'HOJA' ? 'Hoja de personal' : 'ERP', f.creada_por || '', celdaFechaXlsx(f.creada_en) || '',
+    f.levantada_por || '', celdaFechaXlsx(f.levantada_en) || '', f.levantada_motivo || '']));
+  try {
+    await _xlsxDescargar([{ name: 'Restricciones', aoa, filtro: true }], `restricciones_vinculacion_${hoyServidor()}.xlsx`);
+  } catch (e) { toast('No se pudo armar el Excel: ' + (e.message || e), 'err'); }
 }
 
 // ---------- 📷 Foto y 📁 papelería del empleado en la ficha (sql/215) ----------
@@ -30355,7 +30723,9 @@ async function refrescarPqrsfAcceso(rebuild = true) {
   if (rebuild) buildSidebar();
 }
 let ASP_NUEVOS = 0; // inscripciones que el admin aún no abre (badge del menú)
-const _asp = { rows: [], perfiles: {}, vacantes: [], motivos: [], sinVacantes: false, pest: 'proceso', q: '', vac: '', abierto: null };
+const _asp = { rows: [], perfiles: {}, restr: {}, vacantes: [], motivos: [], sinVacantes: false, pest: 'proceso', q: '', vac: '', abierto: null };
+// 🚫 (sql/288) La restricción activa de un aspirante (por cédula, solo los dígitos), o null
+const aspRestr = (r) => (r && _asp.restr[String(r.cedula || '').replace(/\D/g, '')]) || null;
 const ASP_FIN = ['CONTRATADO', 'DESCARTADO'];
 const ASP_POR_CONTRATAR = { key: 'POR_CONTRATAR', icon: '✍️', label: 'Por contratar', corto: 'Por contratar' };
 const ASP_ETAPA_LBL = Object.fromEntries([...ASPIRANTE_ETAPAS.map((e) => [e.key, `${e.icon} ${e.corto}`]),
@@ -30491,9 +30861,14 @@ async function cargarAspirantes() {
     // Sin sql/229 en la base: el tablero sigue funcionando (sin vacantes)
     let rows;
     try { rows = await traer(ASP_COLS_LISTA); } catch { rows = await traer(ASP_COLS_VIEJAS); }
-    const [vac, lis] = await Promise.all([
+    const [vac, lis, rst] = await Promise.all([
       sb.from('gh_vacantes').select('*').order('permanente', { ascending: false }).order('creado_en', { ascending: false }),
-      _asp.motivos.length ? Promise.resolve({ data: null }) : sb.from('gh_listas').select('valor,grupo,orden').eq('lista', 'HV_ESTADO').eq('activo', true).order('orden')]);
+      _asp.motivos.length ? Promise.resolve({ data: null }) : sb.from('gh_listas').select('valor,grupo,orden').eq('lista', 'HV_ESTADO').eq('activo', true).order('orden'),
+      // 🚫 (sql/288) las restringidas: el aspirante sale marcado y no se puede contratar (sin sql/288 o sin permiso: ninguna)
+      vrsVe() ? sb.rpc('perfil_restricciones_lista', { p_todas: false }).then((x) => x, () => ({ data: null })) : Promise.resolve({ data: null })]);
+    const restr = {};
+    if (rst && rst.data && rst.data.ok) (rst.data.filas || []).forEach((f) => { if (f.activa) restr[String(f.cedula || '').replace(/\D/g, '')] = f; });
+    _asp.restr = restr;
     _asp.sinVacantes = !!vac.error;
     _asp.vacantes = vac.error ? [] : (vac.data || []);
     if (lis && lis.data) _asp.motivos = lis.data.filter((x) => !['APROBADO', 'PENDIENTE'].includes(x.grupo));
@@ -30586,7 +30961,9 @@ function aspTarjeta(r, variasVeces) {
   const cond = (r.tipo || 'CONDUCTOR') === 'CONDUCTOR';
   const venc = r.licencia_vencimiento && r.licencia_vencimiento < hoyServidor();
   const nDocs = Object.values(r.adjuntos || {}).reduce((s, l) => s + (Array.isArray(l) ? l.length : 0), 0);
+  const rs = r.etapa !== 'CONTRATADO' ? aspRestr(r) : null;
   const chips = [
+    rs ? `<span class="chip chip-red vrs-chip" title="${esc(vrsCat(rs.categoria)[2])}">🚫 Restringido</span>` : '',
     !r.visto && !ASP_FIN.includes(r.etapa) ? '<span class="chip chip-red">NUEVO</span>' : '',
     !_asp.vac && r.cargo && !cond ? `<span class="chip chip-blue">💼 ${esc(r.cargo)}</span>` : '',
     r.origen && r.origen !== 'LINK' ? `<span class="chip chip-gray">${esc(ASP_ORIGEN_LBL[r.origen] || r.origen)}</span>` : '',
@@ -30602,7 +30979,7 @@ function aspTarjeta(r, variasVeces) {
   const lic = cond || r.categoria_licencia
     ? `🪪 ${esc(r.categoria_licencia || '—')} · <span class="${venc ? 'asp-venc' : ''}">${venc ? 'vencida' : 'vence'} ${esc(fechaLegible(r.licencia_vencimiento || ''))}</span>${r.experiencia_anios != null ? ` · ${r.experiencia_anios} años de exp.` : ''}`
     : `💼 ${r.experiencia_anios != null ? `${r.experiencia_anios} años de experiencia` : 'Experiencia sin dato'}`;
-  return `<button type="button" class="asp-tarjeta${!r.visto && !ASP_FIN.includes(r.etapa) ? ' nuevo' : ''}${r.auto_negado ? ' auto' : ''}" data-asp="${r.id}">
+  return `<button type="button" class="asp-tarjeta${!r.visto && !ASP_FIN.includes(r.etapa) ? ' nuevo' : ''}${r.auto_negado ? ' auto' : ''}${rs ? ' vrs-asp' : ''}" data-asp="${r.id}">
     <span class="asp-t-nom">${esc(r.nombre)}</span>
     <span class="asp-t-l">CC ${esc(r.cedula)}${r.fecha_nacimiento ? ` · ${aspEdad(r.fecha_nacimiento)} años` : ''}${r.ciudad ? ` · ${esc(r.ciudad)}` : ''}</span>
     <span class="asp-t-l">${lic}</span>
@@ -30921,7 +31298,10 @@ function aspContratarHtml(a) {
   const opts = (lista, sel) => lista.map((o) => `<option${o === sel ? ' selected' : ''}>${esc(o)}</option>`).join('');
   const area = a.area || (cond ? 'OPERATIVA' : '');
   const areas = [...PERFIL_LISTAS.area]; if (area && !areas.includes(area)) areas.push(area);
+  const rs = aspRestr(a);   // 🚫 (sql/288) restringida: no se contrata (la base tampoco lo deja)
   return `<h4>✍️ Contratar</h4>
+    ${rs ? vrsAvisoHtml(rs, `<div class="vrs-trab"><b>No se puede contratar mientras siga restringida.</b> Se puede descartar o esperar a que la desbloqueen.
+      <button type="button" class="btn btn-sm" data-vrsficha>🪪 Ver su ficha</button></div>`) : ''}
     <p class="muted">Pasó los 3 filtros. Al contratar ${per
       ? 'se <b>reactiva</b> en el Perfil sociodemográfico como <b>REINGRESO</b> (ya trabajó en APL)'
       : 'se <b>crea</b> en el Perfil sociodemográfico'} como <b>${cond ? 'CONDUCTOR' : 'ADMINISTRATIVO'} ACTIVO</b>, con los datos y documentos de la inscripción.</p>
@@ -30940,7 +31320,7 @@ function aspContratarHtml(a) {
     ${aspDescarteHtml()}
     <div class="aspd-acc"><span class="spacer"></span>
       <button type="button" class="btn btn-sm asp-btn-peligro" data-descartar>✖️ Descartar</button>
-      <button type="button" class="btn btn-sm btn-primary" data-contratar>✍️ Contratar</button>
+      <button type="button" class="btn btn-sm btn-primary" data-contratar${rs ? ' disabled title="No se puede contratar mientras siga restringida"' : ''}>✍️ Contratar</button>
     </div>`;
 }
 function aspDocsHtml(a) {
@@ -31002,7 +31382,9 @@ function renderAspirante(a, hist) {
   const vac = aspVacDe(a);
   const cargoTxt = a.cargo ? a.cargo.toLowerCase() : 'conductor';
   const wa = a.celular ? `https://wa.me/57${a.celular}?text=${encodeURIComponent(`Hola, te escribimos de Autobuses El Poblado por tu hoja de vida para el cargo de ${cargoTxt}.`)}` : '';
+  const rs = a.etapa !== 'CONTRATADO' ? aspRestr(a) : null;   // 🚫 (sql/288)
   const chips = [
+    rs ? '<span class="chip chip-red vrs-chip">🚫 Restringido para vincularse</span>' : '',
     a.cargo ? `<span class="chip chip-blue">${cond ? '🚌' : '💼'} ${esc(vac ? aspVacNombre(vac).replace(/^[🚌💼] /u, '') : a.cargo)}</span>` : '',
     cond || a.categoria_licencia ? `<span class="chip ${venc ? 'chip-red' : 'chip-blue'}">🪪 ${esc(a.categoria_licencia || '—')} · ${venc ? 'VENCIDA' : 'vence'} ${esc(fechaLegible(a.licencia_vencimiento || ''))}</span>` : '',
     a.experiencia_anios != null ? `<span class="chip chip-gray">${a.experiencia_anios} años de experiencia</span>` : '',
@@ -31032,7 +31414,11 @@ function renderAspirante(a, hist) {
       <div class="aspd-acc"><span class="spacer"></span><button type="button" class="btn btn-sm btn-primary" data-ir-perfil>Ver en el Perfil</button></div>`;
   }
   const previas = aspEvalsPreviasHtml(a);
-  body.innerHTML = `
+  // En POR_CONTRATAR el aviso va en ✍️ Contratar; en las demás etapas, arriba (con el botón para ver su ficha)
+  const avisoRs = rs && a.etapa !== 'POR_CONTRATAR'
+    ? vrsAvisoHtml(rs, `<div class="vrs-trab">Puede seguir en el proceso, pero <b>no se podrá contratar</b> mientras siga restringida.
+        <button type="button" class="btn btn-sm" data-vrsficha>🪪 Ver su ficha</button></div>`) : '';
+  body.innerHTML = `${avisoRs}
     <div class="aspd-top">
       <div>CC <b>${esc(a.cedula)}</b>${a.fecha_nacimiento ? ` · ${aspEdad(a.fecha_nacimiento)} años` : ''}${a.ciudad ? ` · ${esc(a.ciudad)}` : ''}${d.barrio ? ` (${esc(d.barrio)})` : ''}</div>
       <div class="aspd-contacto">📱 <b>${esc(a.celular || '—')}</b>
@@ -31147,6 +31533,8 @@ function renderAspirante(a, hist) {
       p_movil: veh ? veh.ni : null,
     }, '✅ Contratado: ya está en el Perfil sociodemográfico', () => { pfRecordarDocs(a.cedula); pfeAvisarCodigo(a.cedula, 'Contratado'); });   // 📎 sus documentos (sql/250) y 🔢 su código (sql/263)
   });
+  // 🚫 (sql/288) Su ficha del Perfil, encima del aspirante: ahí se ve el motivo completo y (GH o Gerencia) se desbloquea
+  body.querySelectorAll('[data-vrsficha]').forEach((b) => b.addEventListener('click', () => vrsAbrirFicha(String(a.cedula || '').replace(/\D/g, ''))));
   body.querySelector('[data-ir-perfil]')?.addEventListener('click', () => {
     $('aspdet-modal').hidden = true; aspVista().hidden = true;
     selectTable('perfilsociodemografico');
@@ -32503,7 +32891,7 @@ function renderPerfilStats() {
   if (ver('conductores') && PC.length) {
     g = seccion('🚌 Conductores');
     g.appendChild(pstBarras('Categoría de licencia', pstContar(PC, (p) => p.categoria_licencia, { orden: L.categoria_licencia })));
-    g.appendChild(pstBarras('Estado de restricción', pstContar(PC, (p) => p.estado_restriccion)));
+    g.appendChild(pstBarras('Estado en la hoja (nuevo / reingreso)', pstContar(PC, (p) => p.estado_restriccion)));
     g.appendChild(pstBarras('Vigencia de la licencia', pstContar(PC, (p) => {
       const d = enDias(p.licencia_vencimiento);
       return d == null ? null : d < 0 ? 'Vencida' : d <= 30 ? 'Vence en 30 días' : d <= 90 ? 'Vence en 31 a 90 días' : d <= 365 ? 'Vence en 3 a 12 meses' : 'Vigente más de 1 año';

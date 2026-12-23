@@ -10,7 +10,7 @@ export const TOMTOM_KEY = '465FQuidHJ1iGwmTWyGQJOkuXO1JF9MU';
 export const PAGE_SIZE = 50;
 
 // Versión visible del aplicativo (mantener igual al número de caché en sw.js)
-export const APP_VERSION = 'v442';
+export const APP_VERSION = 'v443';
 
 // Etiqueta para opciones de un FK (string = columna, función = formato libre)
 const labelVeh = (r) => `${r.numero ?? ''}${r.placa ? ' · ' + r.placa : ''}`;
@@ -280,7 +280,7 @@ export const PERFIL_LISTAS = {
   parentesco: ['CÓNYUGE/PAREJA', 'MADRE', 'PADRE', 'HERMANO(A)', 'HIJO(A)', 'NOVIO(A)', 'TÍO(A)', 'PRIMO(A)',
     'ABUELO(A)', 'SUEGRO(A)', 'CUÑADO(A)', 'SOBRINO(A)', 'OTRO FAMILIAR', 'AMIGO(A)'],
   categoria_licencia: ['A1', 'A2', 'B1', 'B2', 'B3', 'C1', 'C2', 'C3'],
-  estado_restriccion: ['SIN RESTRICCION', 'RESTRINGIDO'],
+  estado_restriccion: ['CONDUCTOR NUEVO', 'REINGRESO', 'PROVEEDOR'],   // lo que trae la hoja (sql/288: no es la restricción)
   // Hoja de vida FO-GH-03 (sql/150)
   tipo_documento: ['C.C.', 'T.I.', 'C.E.', 'PPT'],
   libreta_clase: ['PRIMERA CLASE', 'SEGUNDA CLASE', 'NO TIENE'],
@@ -626,8 +626,12 @@ const PERFIL_FIELDS = [
   { key: 'licencia_expedicion', label: 'Expedición de la licencia', type: 'date', section: 'Licencia y restricción' },
   { key: 'licencia_vencimiento', label: 'Vencimiento de la licencia', type: 'date', section: 'Licencia y restricción' },
   { key: 'restricciones_licencia', label: 'Restricciones de la licencia', type: 'text', section: 'Licencia y restricción' },
-  { key: 'estado_restriccion', label: 'Estado de restricción', type: 'enum', options: PL.estado_restriccion, section: 'Licencia y restricción' },
-  { key: 'motivo_restriccion', label: 'Motivo de la restricción', type: 'textarea', section: 'Licencia y restricción' },
+  // sql/288: estas dos columnas vienen de la hoja de personal y NO bloquean nada. La restricción de verdad (la que no deja
+  // volver a vincular) es la de 🚫 Restricciones de vinculación, en la ficha de la persona.
+  { key: 'estado_restriccion', label: 'Estado en la hoja de GH (nuevo / reingreso)', type: 'enum', options: PL.estado_restriccion, section: 'Licencia y restricción',
+    hint: 'Llega de la columna «ESTADO CONDUCTOR» de la hoja de personal. No restringe: para que no la vuelvan a vincular use 🚫 Restricciones de vinculación, en su ficha.' },
+  { key: 'motivo_restriccion', label: 'Motivo de restricción (hoja de GH)', type: 'textarea', section: 'Licencia y restricción',
+    hint: 'Lo que dice la hoja de personal. La restricción que bloquea la vinculación (y su motivo) está en 🚫 Restricciones de vinculación, en su ficha.' },
   { key: 'sexo', label: 'Sexo', type: 'enum', options: PL.sexo, section: 'Datos personales' },
   { key: 'fecha_nacimiento', label: 'Fecha de nacimiento', type: 'date', section: 'Datos personales' },
   { key: 'lugar_nacimiento', label: 'Lugar de nacimiento', type: 'text', section: 'Datos personales' },
