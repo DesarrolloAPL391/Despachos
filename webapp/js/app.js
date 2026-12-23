@@ -38361,6 +38361,14 @@ function portSalidaOk() {
   if (G && !G.error && typeof G.puede_salir === 'boolean') return G.puede_salir;
   return !!_port.bus.en_taller;   // mientras responde el GPS: si está en la bitácora del taller
 }
+// 23/12/2026 (sql/287): la ENTRADA no lleva la foto del conductor («eso no debe de ir»); la SALIDA sí. Si el carro no
+// puede salir (no está en el taller) solo puede entrar: tampoco se pide.
+const portFotoEntrada = () => Number(_port.datos?.v) >= 287;
+function portPideFoto() {
+  if (!portFotoEntrada()) return true;
+  if (_port.sentido === 'ENTRADA') return false;
+  return !(!_port.sentido && _port.bus && !portSalidaOk());
+}
 const PORT_MOT = { TALLER: ['🔧', 'Al taller', 'al taller'], GUARDAR: ['🅿️', 'Guardar', 'a guardar'],
   CAPACITACION: ['🎓', 'Capacitación', 'a capacitación'], SENSORES: ['📡', 'Sensores', 'por sensores'] };
 const portMin = (iso) => (iso ? Math.max(0, (Date.now() - toDate(iso).getTime()) / 60000) : null);
@@ -38555,7 +38563,9 @@ async function portCargar() {
   const sel = v.querySelector('[data-ruta]'), actual = sel.value;
   sel.innerHTML = '<option value="">Elige la ruta…</option>' + (_port.datos.rutas || []).map((r) => `<option value="${r.id}">${esc(r.nombre)}</option>`).join('');
   if (actual) sel.value = actual;
-  if (portNuevo()) v.querySelector('[data-port-sub]').textContent = portSoloTaller()
+  if (portNuevo()) v.querySelector('[data-port-sub]').textContent = portFotoEntrada()
+    ? 'Registra lo que entra al patio. Solo lo que entra «🔧 Al taller» queda en la bitácora del taller y lleva salida (con la foto del conductor).'
+    : portSoloTaller()
     ? 'Registra lo que entra al patio, con la foto del conductor. Solo lo que entra «🔧 Al taller» queda en la bitácora del taller y lleva salida.'
     : portMotOk()
     ? 'Registra quién entra y quién sale del patio, con la foto del conductor. Solo lo que entra «🔧 Al taller» queda en la bitácora del taller.'
@@ -38699,6 +38709,7 @@ function portPintarSentido() {
   const s = nuevo ? _port.sentido : 'SALIDA', mot = nuevo && portMotOk() && s === 'ENTRADA';
   v.querySelector('[data-paso="ruta"]').hidden = nuevo && (s === 'ENTRADA' || !portSalidaOk());   // la ruta solo la pide la salida
   v.querySelector('[data-paso="taller"]').hidden = !nuevo || !portAlTaller();
+  v.querySelector('[data-paso="foto"]').hidden = !portPideFoto();   // la entrada no lleva foto (sql/287)
   // los pasos se numeran de nuevo: el de la ruta o el del taller no siempre se ven
   let n = 0; v.querySelectorAll('.port-paso').forEach((p) => { if (!p.hidden) p.querySelector('.port-n').textContent = ++n; });
   box.querySelector('[data-motivo-box]').hidden = !mot;
@@ -38876,7 +38887,7 @@ function portEstado() {
   else if (sent === 'ENTRADA' && portMotOk() && !_port.motivo) falta.push('a qué entra');
   if (pideRuta && !ruta) falta.push('la ruta');
   if (!_port.cond) falta.push('el conductor');
-  if (!_port.foto) falta.push('la foto');
+  if (!_port.foto && portPideFoto()) falta.push('la foto');
   const btn = v.querySelector('[data-enviar]');
   btn.disabled = !!falta.length || _port.enviando;
   const lista = falta.length > 1 ? `${falta.slice(0, -1).join(', ')} y ${falta[falta.length - 1]}` : falta[0];
@@ -38915,15 +38926,16 @@ function portGps(ms = 6000) {
 async function portEnviar(confirmar = false) {
   const v = $('porteria-view'), ruta = Number(v.querySelector('[data-ruta]').value) || null;
   const nuevo = portNuevo(), sent = nuevo ? _port.sentido : 'SALIDA';
-  if (_port.enviando || !_port.bus || !sent || (sent !== 'ENTRADA' && !ruta) || (sent === 'ENTRADA' && portMotOk() && !_port.motivo) || !_port.cond || !_port.foto) { portEstado(); return; }
+  if (_port.enviando || !_port.bus || !sent || (sent !== 'ENTRADA' && !ruta) || (sent === 'ENTRADA' && portMotOk() && !_port.motivo) || !_port.cond || (!_port.foto && portPideFoto())) { portEstado(); return; }
   if (!(await verificarSesionVigente())) return;
-  _port.enviando = true; portEstado(); portMsg('Subiendo la foto…');
+  const conFoto = portPideFoto();   // la entrada no lleva foto (sql/287): si la tomaron, no se sube
+  _port.enviando = true; portEstado(); portMsg(conFoto ? 'Subiendo la foto…' : 'Registrando…');
   try {
     const gps = await portGps();
     const uid = sessionUser?.id;
     // la misma foto ya subida (p. ej. al confirmar un caso viejo) no se vuelve a subir
-    let path = _port.subida && _port.subida.blob === _port.foto ? _port.subida.path : null;
-    if (!path) {
+    let path = !conFoto ? null : _port.subida && _port.subida.blob === _port.foto ? _port.subida.path : null;
+    if (conFoto && !path) {
       path = `${uid}/${hoyServidor()}/${Date.now()}-${_port.bus.numero.replace(/[^0-9A-Za-z]/g, '')}.jpg`;
       const up = await sb.storage.from('porteria').upload(path, _port.foto, { contentType: 'image/jpeg', upsert: false });
       if (up.error) throw new Error('no se pudo subir la foto: ' + up.error.message);
@@ -39184,7 +39196,7 @@ async function portCtlCargar() {
       <td>${esc(r.ruta || '—')}${r.cambio_ruta && r.ruta_sugerida ? `<br><small>la app proponía ${esc(r.ruta_sugerida)}</small>` : ''}</td>
       ${nuevo ? `<td>${gpsCol(r)}</td><td>${tallerCol(r)}</td>` : ''}<td>${esc(r.vigilante || '')}</td>
       <td>${r.anulado ? `<span class="port-tag gris">Anulado</span><br><small>${esc(r.anulado_motivo || '')}</small>` : esc(r.resumen_estado || (r.resumen_id ? 'borrado' : r.sentido ? '—' : 'no abre Resumen'))}${r.viajes != null ? ` · ${r.viajes} viajes` : ''}</td>
-      <td><button type="button" class="btn btn-sm" data-foto-path="${esc(r.foto_path)}">📷 Ver</button></td>
+      <td>${r.foto_path ? `<button type="button" class="btn btn-sm" data-foto-path="${esc(r.foto_path)}">📷 Ver</button>` : '<small>sin foto</small>'}</td>
       <td>${r.lat != null ? `<a href="https://www.google.com/maps?q=${r.lat},${r.lon}" target="_blank" rel="noopener">📍 Ver</a>${r.precision_m != null ? ` <small>±${r.precision_m} m</small>` : ''}` : '<small>sin ubicación</small>'}</td>
     </tr>`).join('')}</tbody></table></div>`;
 }
