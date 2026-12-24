@@ -733,6 +733,8 @@ async function showApp(user) {
   updateNet();
   processQueue();
   checkAsistenciaPendiente(); // avisar si falta marcar el ingreso de hoy
+  // 🎄 Saludo de Navidad (js/navidad.js, v444): una vez por persona del 24 al 31/12; va encima de los avisos de abajo
+  try { window.aplNavidad?.({ clave: user?.id || user?.email || '', afiliado: isAfiliado() }); } catch { /* nunca frena el ingreso */ }
   // El aviso de ✨ Novedades va DESPUÉS de refrescarAlertasDocs: de ahí sale si esta cuenta ve
   // permisos (PERM_OK), y sin eso la lista saldría incompleta.
   // Los avisos de obligatoria respuesta van PRIMERO: son instrucciones, no información.

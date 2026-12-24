@@ -541,6 +541,7 @@
     </div>
   </div>
 
+  <script src="js/navidad.js"></script>
   <script type="module">
     import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
     import { SUPABASE_URL, SUPABASE_ANON_KEY } from './js/config.js';
@@ -596,6 +597,7 @@
         mostrarSugerencia(data.sugerido);
         pintarMenu();
         paso(destino || 'm');
+        if (window.aplNavidad) window.aplNavidad({ clave: 'c' + ced });   // 🎄 saludo de Navidad (js/navidad.js), una vez por conductor
       } catch (ex) { paso(1); err('e1', 'No se pudo conectar. Revisa la señal e intenta otra vez.'); }
       finally { $('b1').disabled = false; $('b1').textContent = 'Continuar'; }
     }
