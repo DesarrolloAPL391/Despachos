@@ -20104,7 +20104,7 @@ async function cargarLiqPagina() {
     <b>${Number(t.viajes || 0).toLocaleString('es-CO')}</b> viajes ·
     <b>${Number(t.unidades || 0).toLocaleString('es-CO')}</b> unidades ·
     <b class="liq-plata">${liqPlata(t.dinero)}</b> ·
-    ${t.con_foto || 0} con foto
+    ${t.con_foto || 0} con foto<span id="liq-tot-col"></span>
     <div id="liq-tot-pago" class="liq-tot-pago">🏦 Cruzando con el banco…</div>`;
 
   const fs = d.filas || [];
@@ -20112,7 +20112,8 @@ async function cargarLiqPagina() {
     ? `<table class="pp-tabla liq-tabla"><thead><tr>
         <th>Fecha</th><th>Bus</th><th>Ruta</th><th>Viajes</th><th>Unidades</th>
         <th title="Las unidades que se cobran: Dinero = Liquidar × tarifa">Liquidar</th><th>Dinero</th>
-        <th title="Lo que dice el banco, con el mismo cruce de la cartera">Pago</th><th>Conductor</th><th>Soporte</th></tr></thead><tbody>
+        <th title="Lo que dice el banco, con el mismo cruce de la cartera">Pago</th><th>Conductor</th>
+        <th title="🧾 la colilla que mandó el conductor por el link de consignación (el color dice si el banco ya la confirmó) · 📎 la foto montada en el ERP">Soporte</th></tr></thead><tbody>
         ${fs.map((f) => `<tr class="liq-fila" data-movil="${esc(f.movil)}" data-fecha="${esc(f.fecha_iso)}">
           <td>${esc(f.fecha)}</td>
           <td><b>${esc(f.movil)}</b>${f.no_cuadran ? ' <span title="La hoja no cuadra">⚠️</span>' : ''}</td>
@@ -20123,12 +20124,13 @@ async function cargarLiqPagina() {
           <td class="liq-plata">${liqPlata(f.dinero)}</td>
           <td class="liq-pago-celda"><span class="liq-pago-chip">⏳</span></td>
           <td class="liq-cond">${esc(f.conductor || '—')}${f.sin_cedula ? ' <span title="Sin cédula">❓</span>' : ''}</td>
-          <td>${f.foto ? '📎' : '<span class="liq-falta">—</span>'}</td>
+          <td class="liq-sop-celda"><span class="liq-sop">${f.foto ? '<span title="Foto montada en el ERP">📎</span>' : ''}<span class="liq-col-slot"></span>${f.foto ? '' : '<span class="liq-falta">—</span>'}</span></td>
         </tr>`).join('')}</tbody></table>`
     : '<div class="cump-empty">No hay liquidaciones con esos filtros.</div>';
   lista.querySelectorAll('.liq-fila').forEach((tr) => tr.addEventListener('click',
     () => abrirLiqDia(tr.dataset.movil, tr.dataset.fecha)));
   if (fs.length) liqPintarPagosLista(fs, lista); else { const r = $('liq-tot-pago'); if (r) r.remove(); }
+  if (fs.length) liqPintarColillasLista(fs, lista);
 
   const p = d.pagina, n = d.paginas;
   pag.innerHTML = n > 1
@@ -20193,6 +20195,8 @@ async function abrirLiqDia(movil, fechaIso) {
         <td class="liq-plata">${liqPlata(suma('dinero'))}</td></tr></tbody></table></div></section>
     <section class="pst-card liq-foto">
       <h4>📎 Soporte de la liquidación</h4>
+      <div class="liq-col-dia" id="liq-col-dia"><div class="loading">Buscando las colillas que mandó el conductor…</div></div>
+      <div class="liq-col-sub">📎 Foto montada en el ERP</div>
       ${d.foto
         ? `<div class="liq-foto-hay">Montado por ${esc(d.foto.por || '')} el ${esc(d.foto.cuando || '')}
              ${d.foto.nota ? '<div class="liq-nota2">' + esc(d.foto.nota) + '</div>' : ''}
@@ -20214,6 +20218,115 @@ async function abrirLiqDia(movil, fechaIso) {
   if (bv) bv.addEventListener('click', () => verLiqFoto(d.foto.path));
   file.addEventListener('change', () => subirLiqFoto(movil, fechaIso, file.files[0]));
   liqPintarPago(fs, fechaIso, tok);
+  liqPintarColillasDia(movil, fechaIso, tok);
+}
+
+// ---------- 🧾 Las colillas que mandan los conductores, en la lista y en el día del bus ----------
+// El conductor las sube por consignacion.html (sql/149, 237). Cada colilla dice qué días de qué bus paga (cubre); aquí
+// se buscan por «bus|día» para mostrarlas donde se mira la liquidación. La prueba del pago sigue siendo el banco.
+async function liqColillasPorDia(desde) {
+  try {
+    const { data, error } = await sb.rpc('colillas_listar', { p_desde: desde || null, p_hasta: null });
+    if (error || !data || !data.ok) return null;
+    const m = new Map();
+    (data.filas || []).forEach((x) => (x.cubre || []).forEach((c) => {
+      const k = `${c.movil}|${String(c.fecha || '').slice(0, 10)}`;
+      const l = m.get(k) || [];
+      if (!l.some((y) => y.id === x.id)) l.push(x);
+      m.set(k, l);
+    }));
+    return m;
+  } catch (e) { return null; }
+}
+// El color de varias colillas juntas: ❌ si alguna no aparece en el banco, ✅ si todas están confirmadas, si no ⏳
+const liqColClase = (l) => (l.some((x) => x.estado_banco === 'NO_APARECE') ? 'mal' : l.every((x) => x.estado_banco === 'CONFIRMADA') ? 'ok' : '');
+const liqColResumen = (x) => `${liqPlata(x.valor)} · enviada ${x.enviada || ''} · ${(COL_BANCO[x.estado_banco] || ['', x.estado_banco || ''])[1]}`;
+
+async function liqPintarColillasLista(fs, lista) {
+  const fis = fs.map((f) => String(f.fecha_iso || '').slice(0, 10)).filter(Boolean).sort();
+  if (!fis.length) return;
+  const m = await liqColillasPorDia(liqMasDias(fis[0], -7));   // una colilla puede venir fechada unos días antes
+  if (!m || !lista.isConnected) return;
+  const slots = lista.querySelectorAll('.liq-col-slot');
+  let n = 0;
+  fs.forEach((f, i) => {
+    const l = m.get(`${f.movil}|${String(f.fecha_iso || '').slice(0, 10)}`);
+    const slot = slots[i];
+    if (!l || !l.length || !slot) return;
+    n++;
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'liq-col-chip ' + liqColClase(l);
+    b.textContent = l.length > 1 ? `🧾 Ver ${l.length} colillas` : '🧾 Ver colilla';
+    b.title = 'Colilla(s) que mandó el conductor — toca para ver la foto\n' + l.map(liqColResumen).join('\n');
+    b.addEventListener('click', (e) => { e.stopPropagation(); liqColillasModal(l, `Bus ${f.movil} · ${f.fecha}`); });
+    slot.appendChild(b);
+    const raya = slot.parentElement.querySelector('.liq-falta');
+    if (raya) raya.remove();
+  });
+  const t = $('liq-tot-col');
+  if (t) t.textContent = n ? ` · 🧾 ${n} con colilla del conductor en esta página` : '';
+}
+
+async function liqPintarColillasDia(movil, fechaIso, tok) {
+  const box = $('liq-col-dia');
+  if (!box) return;
+  const m = await liqColillasPorDia(liqMasDias(fechaIso, -7));
+  if (!liqVivo(tok) || !box.isConnected) return;
+  if (!m) { box.innerHTML = '<div class="liq-col-sub">🧾 Colillas del conductor</div><div class="liq-nota">No se pudieron consultar las colillas.</div>'; return; }
+  const l = m.get(`${movil}|${String(fechaIso).slice(0, 10)}`) || [];
+  if (!l.length) {
+    box.innerHTML = '<div class="liq-col-sub">🧾 Colillas del conductor</div><div class="liq-nota">El conductor no ha mandado colilla para este día.</div>';
+    return;
+  }
+  box.innerHTML = `<div class="liq-col-sub">🧾 Colillas que mandó el conductor (${l.length})</div>
+    <div class="liq-tabla-wrap"><table class="liq-rev"><thead><tr><th>Enviada</th><th>Colilla</th><th>Valor</th><th>Paga</th><th>Resultado</th><th>Banco</th><th></th></tr></thead><tbody>
+    ${l.map((x) => {
+      const b = COL_BANCO[x.estado_banco] || ['', x.estado_banco || ''];
+      return `<tr><td>${esc(x.enviada || '')}<br><small>${esc(x.nombre || '')}</small></td>
+        <td>${esc(fechaLegible(x.fecha))}${x.banco ? `<br><small>${esc(x.banco)}</small>` : ''}${x.ref_cedula === false ? '<br><small class="mal">⚠️ sin la cédula</small>' : ''}</td>
+        <td><b>${liqPlata(x.valor)}</b>${x.valor_a_mano ? '<br><small title="El conductor cambió lo que leyó el lector">✍️ escrito a mano</small>' : ''}</td>
+        <td>${(x.cubre || []).map((c) => `${esc(fechaLegible(c.fecha))} · bus ${esc(c.movil)}`).join('<br>') || '—'}</td>
+        <td class="${x.veredicto === 'COMPLETO' ? 'ok' : x.veredicto === 'DE_MAS' ? '' : 'mal'}">${esc(COL_VER[x.veredicto] || x.veredicto || '')}
+          ${Number(x.faltante) ? `<br><small>faltan ${liqPlata(x.faltante)}</small>` : ''}${Number(x.sobrante) ? `<br><small>sobran ${liqPlata(x.sobrante)}</small>` : ''}</td>
+        <td class="${b[0]}">${b[1]}${x.banco_fecha ? `<br><small>${esc(fechaLegible(x.banco_fecha))}</small>` : ''}</td>
+        <td><button type="button" class="btn btn-sm" data-colver="${esc(x.id)}">📷 Ver la colilla</button></td></tr>`;
+    }).join('')}</tbody></table></div>`;
+  box.querySelectorAll('[data-colver]').forEach((bt) => bt.addEventListener('click', () => {
+    const x = l.find((y) => String(y.id) === bt.dataset.colver);
+    if (x) liqColillasModal([x], `Bus ${movil} · ${fechaLegible(fechaIso)}`);
+  }));
+}
+
+// La ventana con la foto de cada colilla (y lo que leyó el lector). items: filas de colillas_listar, o solo { id }.
+async function liqColillasModal(items, titulo) {
+  const m = dcModal('liq-col-modal', '🧾 Colilla del conductor' + (titulo ? ' · ' + titulo : ''), 'liq-col-card');
+  const body = m.querySelector('.iv-modal-body');
+  const tok = (m._tok = (m._tok || 0) + 1);
+  body.innerHTML = items.map((x, i) => {
+    const b = x.estado_banco ? (COL_BANCO[x.estado_banco] || ['', x.estado_banco]) : null;
+    return `<div class="liq-col-item">
+      ${x.valor != null ? `<div class="liq-col-datos"><span><b>${liqPlata(x.valor)}</b></span>
+        ${x.nombre ? `<span>${esc(x.nombre)}</span>` : ''}
+        ${x.enviada ? `<span>Enviada ${esc(x.enviada)}</span>` : ''}
+        ${x.fecha ? `<span>Colilla del ${esc(fechaLegible(x.fecha))}</span>` : ''}
+        ${x.banco ? `<span>${esc(x.banco)}</span>` : ''}
+        ${x.comprobante ? `<span>Comprobante ${esc(x.comprobante)}</span>` : ''}
+        ${x.veredicto ? `<span>${esc(COL_VER[x.veredicto] || x.veredicto)}</span>` : ''}
+        ${b ? `<span class="car-chip ${b[0]}">${b[1]}</span>` : ''}</div>` : ''}
+      <div data-colfoto="${i}"><div class="loading">Cargando la foto…</div></div></div>`;
+  }).join('') + '<div class="pst-nota">La colilla la manda el conductor; la prueba de que la plata entró es el extracto del banco.</div>';
+  m.hidden = false;
+  for (let i = 0; i < items.length; i++) {
+    let d = null;
+    try { const r = await sb.rpc('colilla_foto', { p_id: Number(items[i].id) }); d = r.error ? null : r.data; } catch (e) { d = null; }
+    if (m._tok !== tok || m.hidden) return;   // la cerraron o abrieron otra
+    const el = body.querySelector(`[data-colfoto="${i}"]`);
+    if (!el) continue;
+    el.innerHTML = d && d.ok && d.foto
+      ? `<img class="col-foto" alt="Foto de la colilla" src="${esc(d.foto)}">
+         ${d.texto ? `<details><summary>Lo que leyó el lector</summary><pre class="col-ocr">${esc(d.texto)}</pre></details>` : ''}`
+      : '<div class="cump-empty">No se pudo abrir la foto.</div>';
+  }
 }
 
 // ---------- 🏦 ¿Se pagó este día? ----------
@@ -20400,7 +20513,8 @@ async function liqPintarPago(fs, fechaIso, tok) {
     const filas = p.pagos.map((a) => {
       const e = CAR_ESTADO[a.estado] || ['', a.estado || ''];
       const t = a.clase === 'banco' && data.terceros ? data.terceros[a.id] : null;   // lo consignó otra persona (sql/203)
-      const que = a.clase === 'banco' ? '🏦 Banco' + (t ? `<br><small>lo consignó ${cpqQuien(t.nombre, t.cedula)}</small>` : '') : '🧾 Colilla';
+      const que = a.clase === 'banco' ? '🏦 Banco' + (t ? `<br><small>lo consignó ${cpqQuien(t.nombre, t.cedula)}</small>` : '')
+        : `🧾 Colilla<br><button type="button" class="lnk" data-colfoto-id="${esc(a.id)}">ver foto</button>`;
       return `<tr><td>${esc(fechaLegible(a.fecha))}</td><td>${que}</td><td class="liq-plata">${liqPlata(a.valor)}</td>
         <td class="liq-plata"><b>${liqPlata(a.aqui)}</b></td><td><span class="car-chip ${e[0]}">${e[1]}</span></td></tr>`;
     }).join('');
@@ -20422,6 +20536,7 @@ async function liqPintarPago(fs, fechaIso, tok) {
     await openCartera();
     carDetalle(b.dataset.cartera);
   }));
+  box.querySelectorAll('[data-colfoto-id]').forEach((b) => b.addEventListener('click', () => liqColillasModal([{ id: b.dataset.colfotoId }])));
 }
 
 async function verLiqFoto(path) {
