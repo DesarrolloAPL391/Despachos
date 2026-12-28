@@ -6592,3 +6592,16 @@ body:has(#nmi-modal) .toast { z-index: 2600; }
 .liq-col-card { width: min(760px, calc(100vw - 24px)); max-width: 760px; }
 .liq-col-item { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; }
 .liq-col-datos { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; font-size: 13px; margin-bottom: 8px; }
+
+/* 📱 Liquidaciones en el celular (v446): la regla general del celular (table-layout: fixed, ancho 100 %) apretaba las 10
+   columnas de la lista hasta montar la fecha sobre el bus y cortar el botón «🧾 Ver colilla». Aquí la lista y las tablas
+   de colillas toman su ancho natural y se deslizan de lado dentro de .liq-tabla-wrap. En el computador no cambia nada. */
+@media (max-width: 760px) {
+  .liq-tabla-wrap .liq-tabla, .liq-tabla-wrap .liq-rev { table-layout: auto; width: max-content; min-width: 100%; }
+  .liq-tabla-wrap .liq-tabla th, .liq-tabla-wrap .liq-tabla td,
+  .liq-tabla-wrap .liq-rev th, .liq-tabla-wrap .liq-rev td { white-space: nowrap; }
+  .liq-tabla-wrap .liq-tabla th { padding: 7px 8px; font-size: 11px; letter-spacing: .3px; }
+  .liq-tabla-wrap .liq-tabla td { padding: 9px 8px; }
+  .liq-tabla-wrap .liq-tabla .liq-pago-chip { white-space: nowrap; }
+  .liq-tabla-wrap { -webkit-overflow-scrolling: touch; }
+}
