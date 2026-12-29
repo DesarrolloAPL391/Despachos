@@ -13,6 +13,21 @@ const $ = (id) => document.getElementById(id);
 // así la restricción queda intacta aunque este archivo se publique por error.
 const DEV_LOCAL = (typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname || ''));
 
+// 🧪 Modo local: en este computador (localhost) la app sale SIN el logo y con azul en vez del rojo de la marca
+// (las variables de color de styles.css), para no confundirla con la publicada; todo lo demás funciona igual y
+// contra la MISMA base. En GitHub Pages DEV_LOCAL es false: allá no cambia nada. Los PDF y certificados no cambian.
+if (DEV_LOCAL && typeof document !== 'undefined') {
+  document.documentElement.classList.add('modo-local');
+  if (!/^LOCAL · /.test(document.title)) document.title = 'LOCAL · ' + document.title;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#1d4ed8');
+  try { // ícono de la pestaña: cuadro azul que dice LOCAL (sin el logo)
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d'); x.fillStyle = '#1d4ed8'; x.beginPath(); x.roundRect(0, 0, 64, 64, 14); x.fill();
+    x.fillStyle = '#fff'; x.font = 'bold 17px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('LOCAL', 32, 33);
+    document.querySelectorAll('link[rel="icon"]').forEach((l) => { l.href = c.toDataURL('image/png'); });
+  } catch { /* sin ícono propio no pasa nada */ }
+}
+
 // Estado
 let current = null;     // nombre de la tabla actual
 let page = 0;
@@ -1074,6 +1089,8 @@ function buildSidebar() {
     if (isTalentoHumano()) addNavAction(gTh, '🔎', `Verificación de antecedentes${ANT_PEND.length ? ` <span class="nav-badge">${ANT_PEND.length}</span>` : ''}`, openAntecedentes, 'nav-antecedentes');
     if (ING_OK) addNavAction(gTh, '✅', `Aprobación de ingresos${ING_MIOS ? ` <span class="nav-badge">${ING_MIOS}</span>` : ''}`, openIngresos, 'nav-ingresos');
     if (puedeVerActividades()) addNavAction(gTh, '🎁', 'Actividades y entregas', openActividades, 'nav-actividades');
+    // 👕 Dotación (sql/291): el Kardex de uniformes, con existencias, ingresos y entregas con firma
+    if (isTalentoHumano()) { addNavAction(gTh, '👕', 'Dotación (Kardex)', () => openDotacion(), 'nav-dot'); if (currentView === 'dotacion') $('nav-dot')?.classList.add('active'); }
     // 📝 Permisos: lo ven Gestion Humana y Gerencia; el aviso es lo que le falta decidir a QUIEN mira
     if (PERM_OK) addNavAction(gTh, '📝', `Permisos y licencias${PERM_MIOS ? ` <span class="nav-badge">${PERM_MIOS}</span>` : ''}`, openPermisos, 'nav-permisos');
     // 🏖️ Vacaciones: Gestión Humana, Gerencia y Nómina; el aviso es lo que le falta hacer a QUIEN mira
@@ -17550,9 +17567,9 @@ function thMapa() {
       { k: 'actividades', icon: '🎁', l: 'Actividades y entregas', e: 'si', id: 'nav-actividades',
         que: 'A quién se le dio qué (entradas, bonos, dotación), con foto y firma; una entrega por persona.',
         quien: 'Gestión Humana', ver: puedeVerActividades, abrir: openActividades },
-      { k: 'dotacion', icon: '👕', l: 'Dotación', e: 'parte',
-        que: 'Se registra como una entrega en Actividades y entregas. No lleva las tallas ni controla las tres entregas al año que pide la ley a quien gana hasta dos salarios mínimos (CST art. 230).',
-        donde: '👥 Talento humano → 🎁 Actividades y entregas', quien: 'Gestión Humana', ver: puedeVerActividades, abrir: openActividades },
+      { k: 'dotacion', icon: '👕', l: 'Dotación (Kardex)', e: 'si', id: 'nav-dot',
+        que: 'El Kardex de uniformes que llevaba la app de AppSheet: lo que hay por prenda y talla, los ingresos (compras con factura y reintegros) y las entregas a cada persona con su firma, por periodo (abril, agosto y diciembre).',
+        quien: 'Gestión Humana', ver: isTalentoHumano, abrir: () => openDotacion() },
       { k: 'cumple', icon: '🎂', l: 'Cumpleaños', e: 'si', id: 'nav-th-cumple',
         que: 'Quién cumple años, sacado del perfil.', donde: '👥 Talento humano → 📊 Estadísticas', quien: 'Gestión Humana',
         ver: isTalentoHumano, abrir: () => openPerfilStats('cumple') },
@@ -25797,6 +25814,1419 @@ async function vrsExcel() {
   try {
     await _xlsxDescargar([{ name: 'Restricciones', aoa, filtro: true }], `restricciones_vinculacion_${hoyServidor()}.xlsx`);
   } catch (e) { toast('No se pudo armar el Excel: ' + (e.message || e), 'err'); }
+}
+
+// ===================================================================================
+// 👕 DOTACIÓN — el Kardex de uniformes (sql/291)
+// Pedido (29/12/2026): importar el «KARDEX inventario base de datos» (la app de AppSheet con que Gestión Humana
+// entrega los uniformes a conductores y administrativos) y poder hacer ingresos y salidas desde el ERP. Todo el
+// Excel quedó en las tablas dot_*, fila por fila (origen EXCEL); lo nuevo queda con origen ERP.
+//  · 📦 Existencias: una fila por referencia (prenda + talla + factura + proveedor); la existencia es la suma
+//    del kardex, como en el Excel. Arriba, lo que hay por prenda y talla.
+//  · ➕ Ingreso: una compra con factura (crea las referencias como en el Excel) o un reintegro/ajuste a una
+//    referencia que ya existe (pide el motivo).
+//  · ➖ Entrega: a una persona del Perfil (el nombre no se escribe), con el periodo, si es entrega, venta u
+//    obsequio, y su firma en pantalla. La base no deja sacar más de lo que hay. Queda el acta con la firma y una
+//    fila por prenda en el kardex. El lector de QR de las bolsas (el de AppSheet) escribe la referencia: sirve.
+//  · Nada se borra: un error se corrige con otro movimiento (como los «ajuste» del Excel).
+// Lo ven y lo registran administración, Gestión Humana y GH y Comunicaciones (la base lo vuelve a revisar).
+// Segunda vuelta (29/12/2026): «organizar más… descargar un Excel todos los movimientos tal cual como está la hoja,
+// que puedan buscar, puedan seleccionar, buscar una prenda… el código QR tiene que ser exacto con el ID que tiene»:
+//  · Existencias agrupadas por prenda, con filtros (prenda, talla, sexo, proveedor, cómo está) y casillas para
+//    escoger referencias: de las escogidas se imprimen las etiquetas QR o se baja su Excel.
+//  · 🔳 QR de cada referencia: el código lleva EXACTAMENTE el texto de «ID_REFERENCIA PRENDA» (con sus espacios
+//    dobles o del final, en UTF-8 como el «Script QR» del Excel, que usaba api.qrserver.com), se arma aquí mismo
+//    sin internet y, antes de mostrarlo o imprimirlo, se vuelve a LEER con el lector de la app y se compara con el
+//    ID: si no da igual, no se imprime.
+//  · Leer un QR (lector de pistola o 📷 cámara): primero la referencia EXACTA; 461 IDs son el comienzo de otro
+//    («… TALLA 36» y «… TALLA 36 FE 203»), así que el lector no agrega nada hasta el Enter (antes podía agregar
+//    el corto a mitad de la lectura).
+//  · Movimientos con filtros de prenda, talla, periodo, año, tipo y personal (sql/292) y ⬇️ el Excel con las
+//    mismas 30 columnas y el orden de la hoja «Copia de movimientos».
+// Tercera vuelta (29/12/2026, sql/293), probando con una persona INACTIVA:
+//  · No se entrega dotación a quien no figura ACTIVO en el personal, salvo las cédulas de pruebas. Esas solo las
+//    conoce la base (tabla dot_cedulas_prueba): no van en este archivo, que se publica.
+//  · La firma va APARTE, como FIRMAS SUPLEMENTARIAS en AppSheet. ➖ Entrega solo saca las prendas del inventario y
+//    quedan PENDIENTES DE FIRMA. En 🖊️ Por firmar la persona ve lo que salió a su nombre y firma UNA vez; la base
+//    no deja firmar si la lista no es exactamente lo pendiente. Lo que salió y no se entregó vuelve al inventario
+//    con «No se entregó» (un reintegro con el motivo).
+//  · Al leer o escoger una prenda, la entrega le pregunta a la base cuántas hay EN ESE MOMENTO (dot_existencia_ref).
+// ===================================================================================
+const DOT_PERIODOS = ['PERIODO 1 ABRIL', 'PERIODO 2 AGOSTO', 'PERIODO 3 DICIEMBRE'];
+const DOT_TIPOS = [['ENTREGA', '👕 Entrega'], ['VENTA', '💵 Venta'], ['OBSEQUIO', '🎁 Obsequio']];
+const DOT_PEST = [['exist', '📦 Existencias'], ['mov', '🔁 Movimientos'], ['firmas', '🖊️ Por firmar'], ['actas', '✍️ Actas de entrega'], ['bonos', '🎫 Bonos']];
+const DOT_TALLAS = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
+const DOT_DOM_MAX = 1000;   // filas que se pintan en una tabla; el Excel lleva todas
+const DOT_VACIO = '(vacío)';  // en un filtro de movimientos: las filas sin ese dato
+// [valor, texto] de «cómo está» la referencia
+const DOT_VER = [['con', 'Con existencia'], ['todas', 'Todas'], ['neg', '⚠️ En negativo'], ['cero', 'Agotadas (0)']];
+// Las 30 columnas de la hoja «Copia de movimientos», en su orden, con el campo de la base
+const DOT_HOJA_MOV = [['CONSECUTIVO', 'consecutivo'], ['ESTADO', 'prenda'], ['TALLA', 'talla'], ['ID_REFERENCIA PRENDA', 'referencia'],
+  ['# FACTURA', 'factura'], ['FECHA FACTURA', 'fecha_factura', 'f'], ['movimiento', 'movimiento'], ['CANTIDAD', 'cantidad'],
+  ['VALOR UNITARIO', 'valor_unitario'], ['VALOR IVA INCLUIDO', 'valor_iva'], ['PRECIO TOTAL', 'precio_total'], ['PROVEEDOR', 'proveedor'],
+  ['GRUPO BENEFICIARIO', 'grupo_beneficiario'], ['NOVEDADES', 'novedades'], ['FACTURA ADJUNTO', 'factura_adjunto'],
+  ['PERSONAL ENTREGA', 'personal_entrega'], ['PERSONA', 'persona'], ['CEDULA', 'cedula'], ['CENTRO DE COSTOS', 'centro_costos'],
+  ['PROPIETARIO', 'propietario'], ['CORREO DE CONFIRMACION', 'correo_confirmacion'], ['ENTREGA/VENTA', 'entrega_venta'],
+  ['PERIODO', 'periodo'], ['SOPORTE DE PAGO', 'soporte_pago'], ['FECHA ENTREGA', 'fecha_entrega', 'f'], ['ENCARGAD@', 'encargado'],
+  ['FIRMA', 'firma_txt'], ['PRENDA', 'prenda_entrega'], ['TOTALES', 'totales'], ['PERIODO AÑO', 'periodo_anio']];
+// El «Script QR» de la hoja interm: =CONCATENATE("https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=",ENCODEURL(ID))
+const DOT_QR_URL = 'https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=';
+const _dot = {
+  pest: 'exist', ex: null, err: '', q: '', ver: 'con', prenda: '', talla: '', sexo: '', prov: '',
+  sel: new Set(),          // referencias escogidas (el texto exacto del ID)
+  mov: { desde: '', hasta: '', q: '', tipo: '', prenda: '', talla: '', periodo: '', anio: '', ev: '', personal: '', ref: '',
+    d: null, err: '', ini: false },
+  act: { desde: '', hasta: '', q: '', d: null, err: '', ini: false },
+  bonos: null, bonosErr: '', tq: null,
+  pend: null, pendErr: '',   // 🖊️ quién tiene prendas pendientes de firma (sql/293)
+};
+// ---------- el texto del QR ----------
+// Mismo ID con otros espacios o mayúsculas (lo que deja un lector que recorta los espacios del final)
+const dotRefNorm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toUpperCase();
+// Un QR viejo que traiga la dirección del «Script QR» en vez del ID: se saca el ID de «data=»
+function dotRefTexto(t) {
+  const s = String(t == null ? '' : t);
+  const m = /^\s*https?:\/\/api\.qrserver\.com\/[^?]*\?(?:[^#]*&)?data=([^&#]*)/i.exec(s);
+  if (!m) return s;
+  try { return decodeURIComponent(m[1].replace(/\+/g, ' ')); } catch { return s; }
+}
+// Busca la referencia de un texto leído o escrito: primero EXACTA; si no, la única que se lee igual sin mirar
+// espacios ni mayúsculas. { r } si la halló; { varias } si hay más de una que se lee igual (hay que escoger).
+function dotRefBuscar(texto, lista) {
+  const t = dotRefTexto(texto);
+  if (!t.trim()) return { r: null, varias: [] };
+  const exacta = lista.find((x) => x.referencia === t);
+  if (exacta) return { r: exacta, varias: [] };
+  const n = dotRefNorm(t);
+  const cand = lista.filter((x) => dotRefNorm(x.referencia) === n);
+  return cand.length === 1 ? { r: cand[0], varias: [] } : { r: null, varias: cand };
+}
+// ENCODEURL de Excel: todo menos letras, números y - _ . ~ va como %XX (UTF-8)
+const dotEncodeUrl = (s) => encodeURIComponent(String(s)).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+const dotVe = () => isTalentoHumano();
+const dotN = (n) => Number(n || 0).toLocaleString('es-CO');
+const dotPesos = (n) => (n == null || n === '' ? '' : '$ ' + Number(n).toLocaleString('es-CO', { maximumFractionDigits: 2 }));
+const dotPerTxt = (p) => (p && p.periodo ? `${p.periodo} ${p.anio || ''}`.trim() : '');
+function dotTallaOrden(t) {
+  const s = String(t || '').toUpperCase();
+  if (/^\d+$/.test(s)) return Number(s);
+  const i = DOT_TALLAS.indexOf(s);
+  return i >= 0 ? 1000 + i : 2000;
+}
+function dotSumarDias(iso, n) {
+  const d = new Date(String(iso) + 'T12:00:00');
+  d.setDate(d.getDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function dotErrTxt(e) {
+  const t = String((e && e.message) || e || '');
+  if (/dot_(existencia_ref|pendientes_firma|firmar|anular_salida)/.test(t) && /function|exist|schema/i.test(t)) return 'Falta aplicar sql/293 en la base.';
+  return /dot_(existencias|movimientos_lista|actas_lista|bonos_lista|kardex|acta|persona|ingresar|entregar)/.test(t) && /function|exist|schema/i.test(t)
+    ? 'Falta aplicar sql/291 en la base.' : t;
+}
+async function dotRpc(fn, args) {
+  const { data, error } = await sb.rpc(fn, args || {});
+  if (error) throw error;
+  if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo leer.');
+  return data;
+}
+// Movimientos con los filtros de sql/292. Mientras sql/292 no esté en la base, se pide con los filtros de sql/291
+// (fechas, movimiento y buscador) y el resto se filtra aquí; el aviso lo dice.
+const DOT_MOV_CAMPOS = [['prenda', 'prenda'], ['talla', 'talla'], ['periodo', 'periodo'], ['anio', 'periodo_anio'], ['ev', 'entrega_venta'], ['personal', 'personal_entrega']];
+function dotMovArgs(o, extra) {
+  const a = { p_desde: o.desde || null, p_hasta: o.hasta || null, p_q: o.q || null, p_tipo: o.tipo || null };
+  DOT_MOV_CAMPOS.forEach(([k]) => { a['p_' + k] = o[k] || null; });
+  a.p_referencia = o.ref || null;
+  return { ...a, ...(extra || {}) };
+}
+async function dotMovRpc(args) {
+  const { data, error } = await sb.rpc('dot_movimientos_lista', args);
+  if (!error) {
+    if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo leer.');
+    return data;
+  }
+  if (!/dot_movimientos_lista|function|schema cache|PGRST202/i.test(`${error.message || ''} ${error.code || ''}`)) throw error;
+  // la base todavía tiene la de sql/291
+  const viejo = await dotRpc('dot_movimientos_lista', { p_desde: args.p_desde, p_hasta: args.p_hasta, p_q: args.p_q, p_tipo: args.p_tipo });
+  const vac = (v) => v == null || v === '';
+  let f = (viejo.filas || []).filter((x) => DOT_MOV_CAMPOS.every(([k, c]) => {
+    const want = args['p_' + k];
+    return !want || (want === DOT_VACIO ? vac(x[c]) : x[c] === want);
+  }) && (!args.p_referencia || x.referencia === args.p_referencia));
+  f = f.map((x) => ({ ...x, firma_txt: x.firma_txt != null ? x.firma_txt : null,
+    orden_hoja: x.fila_excel != null ? Number(x.fila_excel) : 100000000 + Number(x.id) }));
+  if (args.p_orden === 'asc') f.sort((a, b) => a.orden_hoja - b.orden_hoja);
+  const ent = f.filter((x) => x.cantidad > 0).reduce((s, x) => s + x.cantidad, 0);
+  const sal = f.filter((x) => x.cantidad < 0).reduce((s, x) => s - x.cantidad, 0);
+  return { ok: true, filas: f, total: f.length, entraron: ent, salieron: sal, recortado: !!viejo.recortado, limite: viejo.limite,
+    hay_mas: false, sin292: true };
+}
+
+// ---------- la página ----------
+function dotVista() {
+  let m = $('dot-view');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'dot-view'; m.className = 'malla-view ghi-vista dot-vista'; m.hidden = true;
+  m.innerHTML = `<div class="toolbar cump-toolbar ghi-top">
+      <h2>👕 Dotación · Kardex de uniformes</h2>
+      <span class="ghi-top-sub" data-dot-sub></span>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-primary" data-dot-entrega title="Sacar del inventario las prendas que se entregan, venden u obsequian a una persona (la firma va en 🖊️ Por firmar)">➖ Entrega</button>
+      <button type="button" class="btn" data-dot-ingreso title="Compra con factura, reintegro o ajuste">➕ Ingreso</button>
+      <button type="button" class="btn" data-dot-leerqr title="Lee con la cámara el QR de una prenda y abre su kardex">📷 Leer QR</button>
+      <button type="button" class="btn" data-dot-excel title="Lo que se ve en la pestaña, con todas sus filas">⬇️ Excel</button>
+      <button type="button" class="btn" data-dot-recargar title="Volver a traer los datos">🔄</button>
+      <button type="button" class="btn" data-dot-volver>← Volver</button></div>
+    <nav class="ghi-pest" role="tablist" aria-label="Secciones"></nav>
+    <div class="ghi-body dot-body"><div class="loading">Cargando…</div></div>`;
+  m.addEventListener('click', dotClick);
+  m.addEventListener('input', dotInput);
+  m.addEventListener('change', dotChange);
+  m.addEventListener('keydown', dotTecla);
+  const ancla = $('perfilstats-view');
+  (ancla && ancla.parentElement ? ancla.parentElement : document.body).appendChild(m);
+  return m;
+}
+async function openDotacion(pest) {
+  if (!dotVe()) return;
+  closeMenu();
+  if (pest) _dot.pest = pest;
+  if (mapaFlotante) cerrarMapaFlotante();
+  cerrarRecorridoBus();
+  cerrarPanelesFlotantes();
+  if (mapTimer) { clearInterval(mapTimer); mapTimer = null; }
+  if (_rutasTimer) { clearInterval(_rutasTimer); _rutasTimer = null; }
+  $('app').classList.remove('view-map');
+  currentView = 'dotacion';
+  ocultarVistas('dot-view');
+  dotVista().hidden = false;
+  document.querySelectorAll('#sidebar button').forEach((b) => b.classList.remove('active'));
+  $('nav-dot')?.classList.add('active');
+  await dotCargarPestana(false);
+}
+function dotPestanas() {
+  const np = (_dot.pend && _dot.pend.total_personas) || 0;
+  dotVista().querySelector('.ghi-pest').innerHTML = DOT_PEST.map(([k, t]) =>
+    `<button type="button" role="tab" class="ghi-tab${_dot.pest === k ? ' on' : ''}" aria-selected="${_dot.pest === k}" data-dot-pest="${k}">${t}${k === 'firmas' && np ? ` <span class="dot-badge" title="Personas con prendas sin firmar">${dotN(np)}</span>` : ''}</button>`).join('');
+}
+// 🖊️ Quién tiene prendas pendientes de firma (lo pide la pestaña y su número)
+async function dotCargarPend(forzar) {
+  if (_dot.pend && !forzar) return;
+  _dot.pendErr = '';
+  try { _dot.pend = await dotRpc('dot_pendientes_firma', { p_cedula: null }); } catch (e) { _dot.pend = null; _dot.pendErr = dotErrTxt(e); }
+}
+async function dotCargarExist(forzar) {
+  if (_dot.ex && !forzar) return;
+  _dot.err = '';
+  try { _dot.ex = await dotRpc('dot_existencias'); } catch (e) { _dot.ex = null; _dot.err = dotErrTxt(e); }
+}
+async function dotCargarMov(forzar) {
+  const M = _dot.mov;
+  if (M.d && !forzar) return;
+  if (!M.ini) { const h = (_dot.ex && _dot.ex.hoy) || hoyServidor(); M.hasta = h; M.desde = dotSumarDias(h, -60); M.ini = true; }
+  M.err = '';
+  try { M.d = await dotMovRpc(dotMovArgs(M)); } catch (e) { M.d = null; M.err = dotErrTxt(e); }
+}
+async function dotCargarActas(forzar) {
+  const A = _dot.act;
+  if (A.d && !forzar) return;
+  if (!A.ini) { const h = (_dot.ex && _dot.ex.hoy) || hoyServidor(); A.hasta = h; A.desde = dotSumarDias(h, -60); A.ini = true; }
+  A.err = '';
+  try { A.d = await dotRpc('dot_actas_lista', { p_desde: A.desde || null, p_hasta: A.hasta || null, p_q: A.q || null }); }
+  catch (e) { A.d = null; A.err = dotErrTxt(e); }
+}
+async function dotCargarBonos(forzar) {
+  if (_dot.bonos && !forzar) return;
+  _dot.bonosErr = '';
+  try { _dot.bonos = (await dotRpc('dot_bonos_lista')).filas || []; } catch (e) { _dot.bonos = null; _dot.bonosErr = dotErrTxt(e); }
+}
+async function dotCargarPestana(forzar) {
+  dotPestanas();
+  const body = dotVista().querySelector('.dot-body');
+  body.innerHTML = '<div class="loading">Cargando…</div>';
+  await Promise.all([dotCargarExist(forzar), dotCargarPend(forzar)]);
+  dotPestanas();
+  if (_dot.pest === 'mov') await dotCargarMov(forzar);
+  else if (_dot.pest === 'actas') await dotCargarActas(forzar);
+  else if (_dot.pest === 'bonos') await dotCargarBonos(forzar);
+  dotPintar();
+}
+function dotPintar() {
+  const m = dotVista();
+  const ex = _dot.ex;
+  m.querySelector('[data-dot-sub]').textContent = ex
+    ? `${dotN(ex.movimientos)} movimientos · ${dotN(ex.actas)} actas · se entrega el ${dotPerTxt(ex.periodo)}` : '';
+  const body = m.querySelector('.dot-body');
+  if (_dot.err) { body.innerHTML = `<div class="pf-aviso rojo">No se pudo leer la dotación: ${esc(_dot.err)}</div>`; return; }
+  if (_dot.pest === 'mov') body.innerHTML = dotMovHtml();
+  else if (_dot.pest === 'firmas') body.innerHTML = dotFirmasHtml();
+  else if (_dot.pest === 'actas') body.innerHTML = dotActasHtml();
+  else if (_dot.pest === 'bonos') body.innerHTML = dotBonosHtml();
+  else { body.innerHTML = dotExistHtml(); dotPintarExistTabla(); }
+}
+
+// ---------- 📦 Existencias ----------
+const dotOrdenar = (a, b) => String(a.prenda || '').localeCompare(String(b.prenda || ''), 'es')
+  || dotTallaOrden(a.talla) - dotTallaOrden(b.talla) || String(a.talla || '').localeCompare(String(b.talla || ''))
+  || String(a.referencia).localeCompare(String(b.referencia));
+function dotExistFiltradas() {
+  const q = dotRefNorm(_dot.q);
+  return ((_dot.ex && _dot.ex.filas) || []).filter((r) => (_dot.ver === 'todas' || (_dot.ver === 'con' && r.existencia > 0)
+      || (_dot.ver === 'neg' && r.existencia < 0) || (_dot.ver === 'cero' && r.existencia === 0))
+    && (!_dot.prenda || r.prenda === _dot.prenda) && (!_dot.talla || String(r.talla) === _dot.talla)
+    && (!_dot.sexo || (r.sexo || '') === _dot.sexo) && (!_dot.prov || (r.proveedor || '') === _dot.prov)
+    && (!q || [r.prenda, r.talla, r.referencia, r.factura, r.proveedor, r.sexo].some((x) => dotRefNorm(x).includes(q))));
+}
+const dotOpciones = (lista, actual, todas, fmt) => `<option value="">${todas}</option>${lista.map((v) =>
+  `<option value="${esc(v)}"${v === actual ? ' selected' : ''}>${esc(fmt ? fmt(v) : v)}</option>`).join('')}`;
+function dotExistHtml() {
+  const filas = (_dot.ex && _dot.ex.filas) || [];
+  const con = filas.filter((r) => r.existencia > 0);
+  const neg = filas.filter((r) => r.existencia < 0);
+  const unid = con.reduce((s, r) => s + r.existencia, 0);
+  const valor = con.reduce((s, r) => s + r.existencia * Number(r.total_valor || 0), 0);
+  // Lo que hay por prenda y talla (sumando las referencias de distintas facturas)
+  const porPrenda = {};
+  con.forEach((r) => {
+    const p = porPrenda[r.prenda || '(sin prenda)'] = porPrenda[r.prenda || '(sin prenda)'] || { total: 0, tallas: {} };
+    p.total += r.existencia; p.tallas[r.talla || '—'] = (p.tallas[r.talla || '—'] || 0) + r.existencia;
+  });
+  const prendas = Object.keys(porPrenda).sort((a, b) => a.localeCompare(b, 'es'));
+  const uniq = (f) => [...new Set(filas.map(f).filter((x) => x != null && x !== ''))];
+  const todasPrendas = uniq((r) => r.prenda).sort((a, b) => a.localeCompare(b, 'es'));
+  const tallas = [...new Set(filas.filter((r) => !_dot.prenda || r.prenda === _dot.prenda).map((r) => String(r.talla || '')).filter(Boolean))]
+    .sort((a, b) => dotTallaOrden(a) - dotTallaOrden(b) || a.localeCompare(b));
+  const filtros = !!(_dot.q || _dot.prenda || _dot.talla || _dot.sexo || _dot.prov || _dot.ver !== 'con');
+  return `<div class="dot-res">
+      <span class="dot-kpi"><b>${dotN(unid)}</b> prendas en bodega</span>
+      <span class="dot-kpi"><b>${dotN(con.length)}</b> referencias con existencia</span>
+      <span class="dot-kpi"><b>${esc(dotPesos(Math.round(valor)))}</b> valor con IVA</span>
+      ${neg.length ? `<button type="button" class="dot-kpi dot-kpi-neg" data-dot-negativas title="Salió más de lo que entró: hay que revisarlas">⚠️ <b>${neg.length}</b> en negativo</button>` : ''}
+    </div>
+    <details class="dot-porprenda"${_dot.prenda || filtros ? '' : ' open'}><summary>Lo que hay por prenda y talla <small class="muted">· toca una talla para ver sus referencias</small></summary>
+      ${prendas.length ? `<div class="dot-pp">${prendas.map((p) => {
+        const t = porPrenda[p];
+        const tl = Object.keys(t.tallas).sort((a, b) => dotTallaOrden(a) - dotTallaOrden(b) || a.localeCompare(b));
+        return `<div class="dot-pp-fila"><span class="dot-pp-n"><b>${esc(p)}</b> <span class="muted">${dotN(t.total)}</span></span>
+          <span class="dot-pp-t">${tl.map((x) => `<button type="button" class="dot-talla${_dot.prenda === p && _dot.talla === x ? ' on' : ''}" data-dot-pt="${esc(p)}" data-dot-tl="${esc(x)}">${esc(x)} <b>${dotN(t.tallas[x])}</b></button>`).join('')}</span></div>`;
+      }).join('')}</div>` : '<div class="muted dp-vacio">No hay prendas en bodega.</div>'}
+    </details>
+    <div class="dot-filtros dot-filtros-ex">
+      <label class="dot-f dot-f-q"><span>🔎 Buscar</span><input type="search" data-dot-q placeholder="Prenda, talla, factura, proveedor o el ID (también con el lector de QR)" value="${esc(_dot.q)}" aria-label="Buscar"></label>
+      <label class="dot-f"><span>Prenda</span><select data-dot-prenda>${dotOpciones(todasPrendas, _dot.prenda, 'Todas')}</select></label>
+      <label class="dot-f dot-f-c"><span>Talla</span><select data-dot-talla>${dotOpciones(tallas, _dot.talla, 'Todas')}</select></label>
+      <label class="dot-f dot-f-c"><span>Sexo</span><select data-dot-sexo>${dotOpciones(uniq((r) => r.sexo).sort(), _dot.sexo, 'Todos')}</select></label>
+      <label class="dot-f"><span>Proveedor</span><select data-dot-prov>${dotOpciones(uniq((r) => r.proveedor).sort((a, b) => a.localeCompare(b, 'es')), _dot.prov, 'Todos')}</select></label>
+      <label class="dot-f"><span>Ver</span><select data-dot-ver>${DOT_VER.map(([k, t]) => `<option value="${k}"${_dot.ver === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+      ${filtros ? '<button type="button" class="btn btn-sm dot-limpiar" data-dot-limpiar title="Quitar todos los filtros">🧹 Limpiar</button>' : ''}
+    </div>
+    ${_dot.ver === 'neg' ? '<div class="pf-aviso ambar">Salió más de lo que entró: en el Excel les faltó el ingreso o les sobró una salida. Se corrigen con ➕ Ingreso → ↩️ Reintegro o ajuste.</div>' : ''}
+    <div class="dot-selbar" data-dot-selbar></div>
+    <div data-dot-exist-tabla></div>`;
+}
+// La barra de lo escogido: imprimir las etiquetas QR o bajar su Excel
+function dotPintarSelbar() {
+  const bar = dotVista().querySelector('[data-dot-selbar]');
+  if (!bar) return;
+  const n = _dot.sel.size;
+  bar.hidden = !n;
+  const hay = dotSeleccionadas().reduce((s, r) => s + Number(r.existencia || 0), 0);
+  bar.innerHTML = n ? `<b>${dotN(n)}</b> referencia(s) escogida(s) · hay <b>${dotN(hay)}</b> prenda(s) en bodega
+    <button type="button" class="btn btn-sm btn-primary" data-dot-qrsel title="Las etiquetas con el QR de cada una (el QR lleva el ID exacto)">🏷️ Imprimir etiquetas QR</button>
+    <button type="button" class="btn btn-sm" data-dot-excelsel>⬇️ Excel de estas</button>
+    <button type="button" class="btn btn-sm" data-dot-selnada>✕ Quitar la selección</button>` : '';
+}
+function dotPintarExistTabla() {
+  const cont = dotVista().querySelector('[data-dot-exist-tabla]');
+  if (!cont) return;
+  const filas = dotExistFiltradas().slice().sort(dotOrdenar);
+  _dot.vis = filas.slice(0, DOT_DOM_MAX);
+  dotPintarSelbar();
+  if (!filas.length) { cont.innerHTML = '<div class="muted dp-vacio">Ninguna referencia coincide.</div>'; return; }
+  const unid = filas.reduce((s, r) => s + Math.max(0, r.existencia), 0);
+  const todasSel = _dot.vis.length && _dot.vis.every((r) => _dot.sel.has(r.referencia));
+  // agrupadas por prenda: una fila de título por prenda con lo que hay
+  const grupos = [];
+  _dot.vis.forEach((r, i) => {
+    const g = grupos[grupos.length - 1];
+    if (g && g.prenda === (r.prenda || '')) g.idx.push(i); else grupos.push({ prenda: r.prenda || '', idx: [i] });
+  });
+  cont.innerHTML = `<div class="muted dot-cuenta">${dotN(filas.length)} referencia(s) · ${dotN(unid)} prenda(s) en bodega${filas.length > _dot.vis.length ? ` · se ven las primeras ${dotN(_dot.vis.length)}; el Excel lleva todas` : ''}</div>
+    <div class="dot-wrap"><table class="dot-tabla dot-tabla-ex"><thead><tr>
+      <th class="dot-ck"><input type="checkbox" data-dot-seltodas${todasSel ? ' checked' : ''} title="Escoger todas las que se ven" aria-label="Escoger todas"></th>
+      <th>Talla</th><th>Sexo</th><th>ID de la referencia <small class="muted">(lo que lleva el QR)</small></th><th>Proveedor · factura</th>
+      <th class="n">Valor c/IVA</th><th class="n">Entró</th><th class="n">Salió</th><th class="n">Hay</th><th></th></tr></thead><tbody>
+      ${grupos.map((g) => {
+        const rs = g.idx.map((i) => _dot.vis[i]);
+        const hay = rs.reduce((s, r) => s + r.existencia, 0);
+        const gsel = rs.every((r) => _dot.sel.has(r.referencia));
+        return `<tr class="dot-grupo"><td class="dot-ck"><input type="checkbox" data-dot-selgrupo="${g.idx.join(',')}"${gsel ? ' checked' : ''} aria-label="Escoger las de ${esc(g.prenda)}"></td>
+          <td colspan="9"><b>${esc(g.prenda || '(sin prenda)')}</b> <span class="muted">· ${dotN(rs.length)} referencia(s) · hay ${dotN(hay)}</span></td></tr>`
+          + rs.map((r, k) => { const i = g.idx[k];
+            return `<tr class="${r.existencia < 0 ? 'dot-neg' : r.existencia === 0 ? 'dot-cero' : ''}${_dot.sel.has(r.referencia) ? ' dot-sel' : ''}">
+            <td class="dot-ck"><input type="checkbox" data-dot-sel="${i}"${_dot.sel.has(r.referencia) ? ' checked' : ''} aria-label="Escoger"></td>
+            <td><b>${esc(r.talla || '')}</b></td><td>${esc(r.sexo || '')}</td>
+            <td><span class="dot-id" title="El texto exacto del QR">${esc(r.referencia || '')}</span>${r.estado === 'INACTIVO' ? ' <span class="chip chip-gray">INACTIVO</span>' : ''}</td>
+            <td>${esc(r.proveedor || '')}<small>${esc(r.factura || '')}${r.fecha_factura ? ' · ' + esc(fechaLegible(r.fecha_factura)) : ''}</small></td>
+            <td class="n">${esc(dotPesos(r.total_valor))}</td><td class="n">${dotN(r.entradas)}</td><td class="n">${dotN(r.salidas)}</td>
+            <td class="n"><b>${dotN(r.existencia)}</b></td>
+            <td class="dot-acc"><button type="button" class="btn btn-sm" data-dot-qr="${i}" title="Ver, descargar o imprimir el QR">🔳 QR</button>
+              <button type="button" class="btn btn-sm" data-dot-kx="${i}" title="Cada movimiento con el saldo">📒 Kardex</button></td></tr>`; }).join('');
+      }).join('')}
+    </tbody></table></div>`;
+}
+
+// ---------- 🔁 Movimientos ----------
+function dotFiltroFechas(o, pref) {
+  return `<label class="dot-f dot-f-c"><span>Desde</span><input type="date" data-dot-${pref}-desde value="${esc(o.desde || '')}"></label>
+    <label class="dot-f dot-f-c"><span>Hasta</span><input type="date" data-dot-${pref}-hasta value="${esc(o.hasta || '')}"></label>
+    <span class="dot-rapido">${pref === 'mov' ? '<button type="button" class="btn btn-sm" data-dot-mov-60>Últimos 60 días</button><button type="button" class="btn btn-sm" data-dot-mov-anio>Este año</button>' : ''}
+      <button type="button" class="btn btn-sm" data-dot-${pref}-todo title="Sin fechas: todo el historial">Todo</button></span>`;
+}
+function dotMovHtml() {
+  const M = _dot.mov;
+  const op = (_dot.ex && _dot.ex.opciones_mov) || {};
+  const prendas = op.prendas || (_dot.ex && _dot.ex.prendas) || [];
+  const tallas = (op.tallas || []).slice().sort((a, b) => dotTallaOrden(a) - dotTallaOrden(b) || String(a).localeCompare(String(b)));
+  const anios = op.anios || [];
+  const sel = (attr, actual, todas, lista, vacio) => `<select data-dot-mov-${attr}>${dotOpciones(lista, actual, todas)}${vacio ? `<option value="${DOT_VACIO}"${actual === DOT_VACIO ? ' selected' : ''}>${vacio}</option>` : ''}</select>`;
+  const hayFiltro = !!(M.q || M.tipo || M.ref || DOT_MOV_CAMPOS.some(([k]) => M[k]));
+  const filtros = `<div class="dot-filtros dot-filtros-mov">${dotFiltroFechas(M, 'mov')}
+      <span class="dot-salto"></span>
+      <label class="dot-f"><span>Movimiento</span><select data-dot-mov-tipo><option value="">Ingresos y salidas</option>
+        <option value="INGRESO MERCANCIA"${M.tipo === 'INGRESO MERCANCIA' ? ' selected' : ''}>⬆️ Solo ingresos</option>
+        <option value="SALIDA MERCANCIA"${M.tipo === 'SALIDA MERCANCIA' ? ' selected' : ''}>⬇️ Solo salidas</option></select></label>
+      <label class="dot-f"><span>Prenda</span>${sel('prenda', M.prenda, 'Todas', prendas)}</label>
+      <label class="dot-f dot-f-c"><span>Talla</span>${sel('talla', M.talla, 'Todas', tallas)}</label>
+      <label class="dot-f"><span>Periodo</span>${sel('periodo', M.periodo, 'Todos', DOT_PERIODOS, 'Sin periodo')}</label>
+      <label class="dot-f dot-f-c"><span>Año</span>${sel('anio', M.anio, 'Todos', anios, 'Sin año')}</label>
+      <label class="dot-f"><span>Tipo</span>${sel('ev', M.ev, 'Todos', DOT_TIPOS.map(([k]) => k), 'Sin tipo')}</label>
+      <label class="dot-f"><span>Personal</span><select data-dot-mov-personal>${dotOpciones(['CONDUCTOR', 'ADMINISTRATIVO'], M.personal, 'Todos', (v) => (v === 'CONDUCTOR' ? 'Conductores' : 'Administrativos'))}<option value="${DOT_VACIO}"${M.personal === DOT_VACIO ? ' selected' : ''}>Sin dato</option></select></label>
+      <label class="dot-f dot-f-q"><span>🔎 Buscar</span><input type="search" data-dot-mov-q placeholder="Persona, cédula, radicado, factura, novedad…" value="${esc(M.q)}" aria-label="Buscar"></label>
+      ${hayFiltro ? '<button type="button" class="btn btn-sm dot-limpiar" data-dot-mov-limpiar>🧹 Limpiar</button>' : ''}
+    </div>
+    ${M.ref ? `<div class="dot-chips"><button type="button" class="chip chip-blue dot-quitar" data-dot-mov-sinref title="Quitar">Referencia: <span class="dot-id">${esc(M.ref)}</span> ✕</button></div>` : ''}`;
+  if (M.err) return filtros + `<div class="pf-aviso rojo">No se pudo leer: ${esc(M.err)}</div>`;
+  if (!M.d) return filtros + '<div class="loading">Cargando…</div>';
+  const f = M.d.filas || [];
+  const aviso292 = M.d.sin292 ? '<div class="pf-aviso ambar">Falta aplicar sql/292 en la base: prenda, talla, periodo, año, tipo y personal se filtran solo entre los movimientos que trae la consulta.</div>' : '';
+  const hoja = '<button type="button" class="btn btn-sm" data-dot-hoja title="Las 30 columnas y el orden de la hoja «Copia de movimientos»; con los filtros de arriba">⬇️ Excel como la hoja</button>';
+  if (!f.length) return filtros + aviso292 + '<div class="muted dp-vacio">No hay movimientos con esos filtros.</div>';
+  const vis = f.slice(0, DOT_DOM_MAX);
+  return filtros + aviso292 + `<div class="dot-cuenta-fila"><span class="muted dot-cuenta">${dotN(M.d.total)} movimiento(s) · entraron <b>${dotN(M.d.entraron)}</b> y salieron <b>${dotN(M.d.salieron)}</b> prendas
+      ${M.d.recortado ? ` · <span class="iv-warn">en pantalla los ${dotN(M.d.limite)} más recientes (el ⬇️ Excel sí lleva todos)</span>` : ''}
+      ${f.length > vis.length ? ` · se ven ${dotN(vis.length)}; el Excel lleva todos` : ''}</span><span class="spacer"></span>${hoja}</div>
+    <div class="dot-wrap"><table class="dot-tabla"><thead><tr><th>Radicado</th><th>Fecha</th><th>Movimiento</th><th>Prenda · ID de la referencia</th><th>Talla</th>
+      <th class="n">Cant.</th><th>Persona</th><th>Tipo · periodo</th><th>Encargado</th><th>Novedades</th></tr></thead><tbody>
+      ${vis.map((x) => {
+        const ing = x.movimiento === 'INGRESO MERCANCIA';
+        return `<tr><td>${esc(x.consecutivo || '')}${x.origen === 'ERP' ? ' <span class="chip chip-blue" title="Registrado en el ERP">ERP</span>' : ''}</td>
+          <td>${esc(fechaLegible(x.fecha_entrega || x.fecha_factura || ''))}</td>
+          <td><span class="chip ${ing ? 'chip-green' : 'chip-gray'}">${ing ? '⬆️ Ingreso' : '⬇️ Salida'}</span></td>
+          <td><b>${esc(x.prenda || '')}</b><small class="dot-id">${esc(x.referencia || '')}</small></td><td>${esc(x.talla || '')}</td>
+          <td class="n"><b>${x.cantidad > 0 ? '+' : ''}${dotN(x.cantidad)}</b></td>
+          <td>${x.persona ? `${esc(x.persona)}<small>C.C. ${esc(x.cedula || '')}${x.personal_entrega ? ' · ' + esc(String(x.personal_entrega).toLowerCase()) : ''}</small>` : '<span class="muted">—</span>'}${dotFirmaTag(x)}</td>
+          <td>${esc(x.entrega_venta || '')}<small>${esc([x.periodo, x.periodo_anio].filter(Boolean).join(' '))}</small></td>
+          <td><small>${esc(x.encargado || '')}</small></td>
+          <td><small>${esc(x.novedades || '')}${x.nota_excel ? `<span class="dot-nota" title="Comentario de la celda en el Excel">💬 ${esc(x.nota_excel)}</span>` : ''}</small></td></tr>`;
+      }).join('')}
+    </tbody></table></div>`;
+}
+
+// ---------- 🖊️ Por firmar ----------
+// Cómo va la firma de una salida del ERP (las del Excel no tienen: su firma está en el acta de AppSheet)
+function dotFirmaTag(x) {
+  if (x.estado_firma === 'PENDIENTE') return ' <span class="chip chip-amber dot-tag" title="Salió del inventario; falta que la persona firme">⏳ por firmar</span>';
+  if (x.estado_firma === 'FIRMADA') return ` <span class="chip chip-green dot-tag">✍️ firmada${x.acta_id ? ' · acta #' + esc(String(x.acta_id)) : ''}</span>`;
+  if (x.estado_firma === 'ANULADA') return ' <span class="chip chip-gray dot-tag" title="Salió pero no se entregó: volvió al inventario">↩️ no se entregó</span>';
+  return '';
+}
+function dotFirmasHtml() {
+  if (_dot.pendErr) return `<div class="pf-aviso rojo">No se pudo leer: ${esc(_dot.pendErr)}</div>`;
+  if (!_dot.pend) return '<div class="loading">Cargando…</div>';
+  const ps = _dot.pend.personas || [];
+  const ayuda = `<div class="pf-aviso dot-ayuda">La ➖ Entrega saca las prendas del inventario. Aquí la persona ve lo que salió a su nombre y
+    <b>firma una sola vez</b>; la base no deja firmar si la lista no es exactamente lo que salió. Si algo salió y no se le entregó,
+    «No se entregó» lo devuelve al inventario.</div>`;
+  if (!ps.length) return ayuda + '<div class="muted dp-vacio">✅ No hay prendas pendientes de firma.</div>';
+  return ayuda + `<div class="muted dot-cuenta">${dotN(_dot.pend.total_personas)} persona(s) con <b>${dotN(_dot.pend.total_prendas)}</b> prenda(s) sin firmar</div>
+    <div class="dot-wrap"><table class="dot-tabla"><thead><tr><th>Persona</th><th>Prendas que salieron</th><th class="n">Total</th><th>Desde</th><th></th></tr></thead><tbody>
+      ${ps.map((p) => `<tr><td><b>${esc(p.nombre || '')}</b><small>C.C. ${esc(p.cedula || '')}${p.tipo ? ' · ' + esc(String(p.tipo).toLowerCase()) : ''}${p.cargo ? ' · ' + esc(p.cargo) : ''}</small>
+          ${p.estado && String(p.estado).toUpperCase() !== 'ACTIVO' ? `<span class="chip chip-amber">${esc(p.estado)}</span>` : ''}</td>
+        <td><small>${(p.detalle || []).map((l) => `${dotN(l.cantidad)} ${esc(String(l.prenda || '').toLowerCase())} talla ${esc(l.talla || '')}`).join(' · ')}</small></td>
+        <td class="n"><b>${dotN(p.prendas)}</b></td>
+        <td><small>${esc(p.desde ? fmtFechaHora(p.desde) : '')}</small></td>
+        <td><button type="button" class="btn btn-sm btn-primary" data-dot-firmar="${esc(p.cedula || '')}">🖊️ Firmar</button></td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+// ---------- ✍️ Actas de entrega ----------
+function dotActasHtml() {
+  const A = _dot.act;
+  const filtros = `<div class="dp-filtros dot-filtros">${dotFiltroFechas(A, 'act')}
+      <input type="search" data-dot-act-q placeholder="Buscar persona, cédula, propietario, prendas…" value="${esc(A.q)}" aria-label="Buscar"></div>`;
+  if (A.err) return filtros + `<div class="pf-aviso rojo">No se pudo leer: ${esc(A.err)}</div>`;
+  if (!A.d) return filtros + '<div class="loading">Cargando…</div>';
+  const f = A.d.filas || [];
+  if (!f.length) return filtros + '<div class="muted dp-vacio">No hay actas con esos filtros.</div>';
+  const vis = f.slice(0, DOT_DOM_MAX);
+  return filtros + `<div class="muted dot-cuenta">${dotN(A.d.total)} acta(s)${A.d.recortado ? ` · <span class="iv-warn">se trajeron las ${dotN(A.d.limite)} más recientes: acorta las fechas</span>` : ''}
+      ${f.length > vis.length ? ` · se ven ${dotN(vis.length)}; el Excel lleva todas` : ''}
+      · las firmas del Excel quedaron en el Drive de AppSheet (📎); las del ERP se ven aquí (✍️)</div>
+    <div class="dot-wrap"><table class="dot-tabla"><thead><tr><th>Fecha y hora</th><th>Persona</th><th>Cargo</th><th>Periodo</th>
+      <th>Prendas</th><th class="n">Total</th><th>Firma</th><th>Encargado</th><th></th></tr></thead><tbody>
+      ${vis.map((a) => `<tr><td>${esc(a.fecha_hora ? fmtFechaHora(a.fecha_hora) : '')}</td>
+        <td><b>${esc(a.nombre || '')}</b><small>C.C. ${esc(a.cedula || '')}</small></td>
+        <td>${esc(a.cargo || '')}${a.propietario ? `<small>Propietario: ${esc(a.propietario)}</small>` : ''}</td>
+        <td>${esc([a.periodo, a.anio].filter(Boolean).join(' '))}${a.tipo ? `<small>${esc(a.tipo)}</small>` : ''}</td>
+        <td><small>${esc(a.descripcion || '')}</small></td><td class="n">${dotN(Math.abs(Number(a.total_prendas || 0)))}${Number(a.total_prendas) > 0 ? ' <small title="En el Excel el total quedó positivo">(+)</small>' : ''}</td>
+        <td>${a.firma_png ? '✍️ en el ERP' : a.tiene_firma ? '<span title="La imagen está en el Drive de AppSheet">📎 AppSheet</span>' : '<span class="muted">—</span>'}</td>
+        <td><small>${esc(a.encargado || '')}</small></td>
+        <td><button type="button" class="btn btn-sm" data-dot-acta="${a.id}">Ver</button></td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+// ---------- 🎫 Bonos ----------
+function dotBonosHtml() {
+  if (_dot.bonosErr) return `<div class="pf-aviso rojo">No se pudo leer: ${esc(_dot.bonosErr)}</div>`;
+  const f = _dot.bonos || [];
+  if (!f.length) return '<div class="muted dp-vacio">No hay bonos registrados.</div>';
+  const total = f.reduce((s, b) => s + Number(b.valor || 0), 0);
+  return `<div class="muted dot-cuenta">${dotN(f.length)} bono(s) por ${esc(dotPesos(total))} · vienen de la hoja REGISTRO DE BONOS del Kardex</div>
+    <div class="dot-wrap"><table class="dot-tabla"><thead><tr><th>Recibido</th><th>Empleado</th><th>Cargo</th><th class="n">Valor</th><th>Descripción</th><th>Firma</th></tr></thead><tbody>
+      ${f.map((b) => `<tr><td>${esc(fechaLegible(b.fecha_recibido || ''))}</td><td><b>${esc(b.empleado || '')}</b><small>C.C. ${esc(b.cedula || '')}</small></td>
+        <td><small>${esc(b.cargo || '')}</small></td><td class="n">${esc(dotPesos(b.valor))}</td><td><small>${esc(b.descripcion || '')}</small></td>
+        <td>${b.firma ? '<span title="La imagen está en el Drive de AppSheet">📎 AppSheet</span>' : '—'}</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+// ---------- eventos de la página ----------
+async function dotClick(e) {
+  const t = e.target;
+  // casillas para escoger referencias
+  if (t.matches('input[type="checkbox"][data-dot-sel], input[type="checkbox"][data-dot-selgrupo], input[type="checkbox"][data-dot-seltodas]')) {
+    const refs = t.hasAttribute('data-dot-seltodas') ? (_dot.vis || [])
+      : t.dataset.dotSelgrupo != null ? t.dataset.dotSelgrupo.split(',').map((i) => _dot.vis[Number(i)]) : [_dot.vis[Number(t.dataset.dotSel)]];
+    refs.filter(Boolean).forEach((r) => { if (t.checked) _dot.sel.add(r.referencia); else _dot.sel.delete(r.referencia); });
+    const y = window.scrollY; const caja = dotVista().querySelector('.dot-body'); const st = caja ? caja.scrollTop : 0;
+    dotPintarExistTabla();
+    if (caja) caja.scrollTop = st; window.scrollTo(0, y);
+    return;
+  }
+  const b = t.closest('button');
+  if (!b) return;
+  if (b.matches('[data-dot-volver]')) { dotVista().hidden = true; selectTable(current); return; }
+  if (b.matches('[data-dot-recargar]')) { await dotCargarPestana(true); return; }
+  if (b.matches('[data-dot-ingreso]')) { dotIngresoAbrir(); return; }
+  if (b.matches('[data-dot-entrega]')) { dotEntregaAbrir(); return; }
+  if (b.matches('[data-dot-leerqr]')) { dotLeerQrPagina(); return; }
+  if (b.matches('[data-dot-excel]')) { _conExcelBtn(null, dotExcel); return; }
+  if (b.matches('[data-dot-hoja]')) { _conExcelBtn(null, () => dotExcelHoja(_dot.mov)); return; }
+  if (b.matches('[data-dot-excelsel]')) { _conExcelBtn(null, () => dotExcelExist(dotSeleccionadas(), 'seleccion')); return; }
+  if (b.matches('[data-dot-qrsel]')) { dotQrImprimir(dotSeleccionadas()); return; }
+  if (b.matches('[data-dot-selnada]')) { _dot.sel.clear(); dotPintarExistTabla(); return; }
+  if (b.dataset.dotPest) { _dot.pest = b.dataset.dotPest; await dotCargarPestana(false); return; }
+  if (b.dataset.dotQr != null) { const r = (_dot.vis || [])[Number(b.dataset.dotQr)]; if (r) dotQrAbrir(r); return; }
+  if (b.dataset.dotKx != null) { const r = (_dot.vis || [])[Number(b.dataset.dotKx)]; if (r) dotKardexAbrir(r.referencia); return; }
+  if (b.dataset.dotActa) { dotActaAbrir(Number(b.dataset.dotActa)); return; }
+  if (b.dataset.dotFirmar) { dotFirmarAbrir(b.dataset.dotFirmar); return; }
+  if (b.dataset.dotPt != null) {
+    const mismo = _dot.prenda === b.dataset.dotPt && _dot.talla === b.dataset.dotTl;
+    _dot.prenda = mismo ? '' : b.dataset.dotPt; _dot.talla = mismo ? '' : b.dataset.dotTl; _dot.ver = 'con';
+    dotPintar(); return;
+  }
+  if (b.matches('[data-dot-limpiar]')) { _dot.q = ''; _dot.prenda = ''; _dot.talla = ''; _dot.sexo = ''; _dot.prov = ''; _dot.ver = 'con'; dotPintar(); return; }
+  if (b.matches('[data-dot-negativas]')) { _dot.prenda = ''; _dot.talla = ''; _dot.sexo = ''; _dot.prov = ''; _dot.q = ''; _dot.ver = 'neg'; _dot.pest = 'exist'; dotPestanas(); dotPintar(); return; }
+  const M = _dot.mov;
+  const recargarMov = async () => { M.d = null; dotPintar(); await dotCargarMov(true); dotPintar(); };
+  if (b.matches('[data-dot-mov-limpiar]')) { M.q = ''; M.tipo = ''; M.ref = ''; DOT_MOV_CAMPOS.forEach(([k]) => { M[k] = ''; }); await recargarMov(); return; }
+  if (b.matches('[data-dot-mov-sinref]')) { M.ref = ''; await recargarMov(); return; }
+  if (b.matches('[data-dot-mov-60]')) { const h = (_dot.ex && _dot.ex.hoy) || hoyServidor(); M.hasta = h; M.desde = dotSumarDias(h, -60); await recargarMov(); return; }
+  if (b.matches('[data-dot-mov-anio]')) { const h = (_dot.ex && _dot.ex.hoy) || hoyServidor(); M.hasta = h; M.desde = h.slice(0, 4) + '-01-01'; await recargarMov(); return; }
+  for (const pref of ['mov', 'act']) {
+    if (b.matches(`[data-dot-${pref}-todo]`)) {
+      const o = pref === 'mov' ? _dot.mov : _dot.act;
+      o.desde = ''; o.hasta = ''; o.d = null; dotPintar();
+      if (pref === 'mov') await dotCargarMov(true); else await dotCargarActas(true);
+      dotPintar(); return;
+    }
+  }
+}
+// Las referencias escogidas, en el orden de la tabla (prenda, talla)
+function dotSeleccionadas() {
+  return ((_dot.ex && _dot.ex.filas) || []).filter((r) => _dot.sel.has(r.referencia)).sort(dotOrdenar);
+}
+// 📒 desde el kardex: ver esos movimientos en la pestaña, con la referencia EXACTA
+async function dotMovDeRef(ref) {
+  const M = _dot.mov;
+  M.ref = ref; M.q = ''; M.tipo = ''; DOT_MOV_CAMPOS.forEach(([k]) => { M[k] = ''; }); M.desde = ''; M.hasta = ''; M.ini = true; M.d = null;
+  _dot.pest = 'mov';
+  await dotCargarPestana(true);
+}
+function dotInput(e) {
+  const t = e.target;
+  if (t.matches('[data-dot-q]')) { _dot.q = t.value; dotPintarExistTabla(); return; }
+  for (const [attr, o, fn] of [['data-dot-mov-q', _dot.mov, dotCargarMov], ['data-dot-act-q', _dot.act, dotCargarActas]]) {
+    if (t.hasAttribute(attr)) {
+      o.q = t.value;
+      clearTimeout(_dot.tq);
+      _dot.tq = setTimeout(async () => { await fn(true); dotPintarConFoco(attr); }, 450);
+      return;
+    }
+  }
+}
+// La pistola en el 🔎 Buscar de Existencias: escribe el ID y da Enter → si es una referencia EXACTA (o la única que
+// se lee igual) se abre su kardex, que dice cuántas hay
+function dotTecla(e) {
+  if (e.key !== 'Enter' || !e.target.matches('[data-dot-q]')) return;
+  const { r } = dotRefBuscar(e.target.value, (_dot.ex && _dot.ex.filas) || []);
+  if (!r) return;
+  e.preventDefault();
+  dotKardexAbrir(r.referencia);
+}
+// Repinta sin perder lo que la persona está escribiendo en el buscador
+function dotPintarConFoco(attr) {
+  const prev = document.activeElement && document.activeElement.hasAttribute && document.activeElement.hasAttribute(attr);
+  const pos = prev ? document.activeElement.selectionStart : null;
+  dotPintar();
+  if (prev) { const i = dotVista().querySelector(`[${attr}]`); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch (_) { /* nada */ } } }
+}
+async function dotChange(e) {
+  const t = e.target;
+  if (t.matches('[data-dot-prenda]')) { _dot.prenda = t.value; _dot.talla = ''; dotPintar(); return; }
+  for (const [attr, k] of [['data-dot-talla', 'talla'], ['data-dot-sexo', 'sexo'], ['data-dot-prov', 'prov'], ['data-dot-ver', 'ver']]) {
+    if (t.hasAttribute(attr)) { _dot[k] = t.value; dotPintar(); return; }
+  }
+  const M = _dot.mov;
+  const movSel = ['tipo', ...DOT_MOV_CAMPOS.map(([k]) => k)].find((k) => t.hasAttribute('data-dot-mov-' + k));
+  if (movSel) { M[movSel] = t.value; M.d = null; dotPintar(); await dotCargarMov(true); dotPintar(); return; }
+  for (const pref of ['mov', 'act']) {
+    const o = pref === 'mov' ? _dot.mov : _dot.act;
+    if (t.matches(`[data-dot-${pref}-desde]`) || t.matches(`[data-dot-${pref}-hasta]`)) {
+      if (t.matches(`[data-dot-${pref}-desde]`)) o.desde = t.value; else o.hasta = t.value;
+      if (pref === 'mov') await dotCargarMov(true); else await dotCargarActas(true);
+      dotPintar(); return;
+    }
+  }
+}
+
+// ---------- ventanas ----------
+function dotModal(id, titulo, cls = '') {
+  let m = $(id);
+  if (!m) {
+    m = document.createElement('div');
+    m.id = id; m.className = 'modal'; m.hidden = true;
+    m.innerHTML = `<div class="modal-card dot-card ${cls}"><div class="modal-head"><h3></h3><span class="spacer"></span><button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
+      <div class="iv-modal-body dot-mbody"></div>
+      <div class="modal-foot"><span class="dot-err" data-err hidden></span><span class="spacer"></span>
+        <button type="button" class="btn" data-x>Cerrar</button><button type="button" class="btn btn-primary" data-ok hidden></button></div></div>`;
+    m.addEventListener('click', (e) => { if (e.target === m || e.target.closest('[data-x]')) m.hidden = true; });
+    document.body.appendChild(m);
+  }
+  m.querySelector('h3').textContent = titulo;
+  const err = m.querySelector('[data-err]'); err.hidden = true; err.textContent = '';
+  const ok = m.querySelector('[data-ok]'); ok.hidden = true; ok.disabled = false; ok.onclick = null;
+  return m;
+}
+function dotModalError(m, txt) {
+  const err = m.querySelector('[data-err]');
+  err.textContent = txt || ''; err.hidden = !txt;
+}
+
+// 📒 El kardex de una referencia: cada movimiento con el saldo que fue quedando
+async function dotKardexAbrir(ref) {
+  const m = dotModal('dot-kardex-modal', '📒 Kardex de la referencia', 'dot-card-ancha');
+  const body = m.querySelector('.dot-mbody');
+  body.innerHTML = '<div class="loading">Cargando…</div>';
+  m.hidden = false;
+  try {
+    const d = await dotRpc('dot_kardex', { p_referencia: ref });
+    const r = d.ref || {}; const f = d.filas || [];
+    const saldo = d.existencia != null ? Number(d.existencia) : (f.length ? f[f.length - 1].saldo : 0);
+    const porFirmar = f.filter((x) => x.estado_firma === 'PENDIENTE').reduce((s, x) => s - Number(x.cantidad || 0), 0);
+    body.innerHTML = `${dotStockHtml({ ...r, existencia: saldo, por_firmar: porFirmar }, { en: new Date() })}
+      <div class="iv-datos">
+        <div class="iv-d"><span>Prenda</span><b>${esc(r.prenda || '')}</b></div>
+        <div class="iv-d"><span>Talla</span><b>${esc(r.talla || '')}</b></div>
+        <div class="iv-d"><span>Proveedor · factura</span><b>${esc([r.proveedor, r.factura].filter(Boolean).join(' · '))}</b></div>
+        <div class="iv-d"><span>Valor con IVA</span><b>${esc(dotPesos(r.total_valor))}</b></div></div>
+      <div class="dot-kx-ref"><span class="muted">ID de la referencia:</span> <span class="dot-id">${esc(r.referencia || ref)}</span>
+        <span class="spacer"></span><button type="button" class="btn btn-sm" data-kx-qr>🔳 QR</button>
+        <button type="button" class="btn btn-sm" data-kx-mov title="Abrir la pestaña Movimientos solo con esta referencia">🔁 En Movimientos</button></div>
+      ${f.length ? `<div class="dot-wrap"><table class="dot-tabla"><thead><tr><th>Radicado</th><th>Fecha</th><th>Movimiento</th><th class="n">Cant.</th><th class="n">Saldo</th><th>Persona</th><th>Tipo · periodo</th><th>Novedades</th></tr></thead><tbody>
+        ${f.map((x) => `<tr><td>${esc(x.consecutivo || '')}</td><td>${esc(fechaLegible(x.fecha || ''))}</td>
+          <td>${x.movimiento === 'INGRESO MERCANCIA' ? '⬆️ Ingreso' : '⬇️ Salida'}</td><td class="n">${x.cantidad > 0 ? '+' : ''}${dotN(x.cantidad)}</td>
+          <td class="n"><b class="${x.saldo < 0 ? 'dot-rojo' : ''}">${dotN(x.saldo)}</b></td>
+          <td>${x.persona ? `${esc(x.persona)}<small>C.C. ${esc(x.cedula || '')}</small>` : '<span class="muted">—</span>'}${dotFirmaTag(x)}</td>
+          <td>${esc(x.entrega_venta || '')}<small>${esc([x.periodo, x.periodo_anio].filter(Boolean).join(' '))}</small></td>
+          <td><small>${esc(x.novedades || '')}${x.nota_excel ? `<span class="dot-nota">💬 ${esc(x.nota_excel)}</span>` : ''}</small></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="muted dp-vacio">Esta referencia no tiene movimientos.</div>'}`;
+    body.querySelector('[data-kx-qr]').onclick = () => {
+      const fila = ((_dot.ex && _dot.ex.filas) || []).find((x) => x.referencia === (r.referencia || ref)) || { ...r, existencia: saldo };
+      dotQrAbrir(fila);
+    };
+    body.querySelector('[data-kx-mov]').onclick = () => { m.hidden = true; if (dotVista().hidden) openDotacion(); dotMovDeRef(r.referencia || ref); };
+  } catch (e) { body.innerHTML = `<div class="pf-aviso rojo">${esc(dotErrTxt(e))}</div>`; }
+}
+
+// ✍️ Un acta: la firma y las prendas
+async function dotActaAbrir(id) {
+  const m = dotModal('dot-acta-modal', '✍️ Acta de entrega');
+  const body = m.querySelector('.dot-mbody');
+  body.innerHTML = '<div class="loading">Cargando…</div>';
+  m.hidden = false;
+  try {
+    const d = await dotRpc('dot_acta', { p_id: id });
+    const a = d.acta || {}; const p = d.prendas || [];
+    const firma = a.firma && /^data:image\/png;base64,/.test(a.firma)
+      ? `<img class="dot-firma-img" src="${esc(a.firma)}" alt="Firma de quien recibió">`
+      : a.firma ? `<div class="pf-aviso gris">La firma quedó en el Drive de la app de AppSheet: <code>${esc(a.firma)}</code></div>` : '<div class="muted">Sin firma.</div>';
+    body.innerHTML = `<div class="iv-datos">
+        <div class="iv-d"><span>Recibió</span><b>${esc(a.nombre || '')}</b><small class="muted"> C.C. ${esc(a.cedula || '')}</small></div>
+        <div class="iv-d"><span>Cargo</span><b>${esc(a.cargo || '')}</b></div>
+        <div class="iv-d"><span>Fecha y hora</span><b>${esc(a.fecha_hora ? fmtFechaHora(a.fecha_hora) : '')}</b></div>
+        <div class="iv-d"><span>Periodo</span><b>${esc([a.periodo, a.anio].filter(Boolean).join(' '))}</b></div>
+        ${a.tipo ? `<div class="iv-d"><span>Tipo</span><b>${esc(a.tipo)}</b></div>` : ''}
+        ${a.propietario ? `<div class="iv-d"><span>Propietario</span><b>${esc(a.propietario)}</b></div>` : ''}
+        <div class="iv-d"><span>Encargado</span><b>${esc(a.encargado || '')}</b></div></div>
+      <div class="iv-bloque"><span>Prendas</span><p>${esc(a.descripcion || '')} · total ${dotN(Math.abs(Number(a.total_prendas || 0)))}</p></div>
+      ${p.length ? `<div class="iv-bloque"><span>${d.enlazadas ? 'En el kardex' : 'Salidas de esa cédula ese mismo día en el kardex (en el Excel el acta no quedó enlazada)'}</span>
+        <ul class="dot-lista">${p.map((x) => `<li>${esc(x.consecutivo || '')} · ${esc(x.prenda || '')} talla ${esc(x.talla || '')} · <b>${dotN(Math.abs(x.cantidad))}</b>${x.entrega_venta ? ' · ' + esc(x.entrega_venta) : ''}</li>`).join('')}</ul></div>` : ''}
+      <div class="iv-bloque"><span>Firma de quien recibió</span>${firma}</div>
+      ${a.adjunto ? `<div class="iv-pie">Adjunto en AppSheet: <code>${esc(a.adjunto)}</code></div>` : ''}`;
+  } catch (e) { body.innerHTML = `<div class="pf-aviso rojo">${esc(dotErrTxt(e))}</div>`; }
+}
+
+// ---------- 🔳 QR de la referencia ----------
+// El QR lleva EXACTAMENTE el texto de «ID_REFERENCIA PRENDA», con sus espacios, en UTF-8 (como el «Script QR» del
+// Excel, que lo pedía a api.qrserver.com): se arma aquí, sin internet y sin logo en el centro. Antes de mostrarlo o
+// imprimirlo se vuelve a LEER con jsQR (el lector de la app) y se compara letra por letra y byte por byte con el ID.
+async function dotQrListo() {
+  await ensureQRGen();
+  try { await ensureJsQR(); } catch { /* sin lector no se puede verificar: se dice */ }
+}
+function dotQrCanvas(texto, escala = 6, margen = 4) {
+  const Q = window.qrcode;
+  const qr = Q(0, 'M');
+  const antes = Q.stringToBytes;
+  Q.stringToBytes = Q.stringToBytesFuncs['UTF-8'];   // tildes y Ñ como en api.qrserver.com
+  try { qr.addData(String(texto), 'Byte'); qr.make(); } finally { Q.stringToBytes = antes; }
+  const n = qr.getModuleCount();
+  const px = (n + margen * 2) * escala;
+  const cv = document.createElement('canvas'); cv.width = cv.height = px;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, px, px);
+  ctx.fillStyle = '#000';
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (qr.isDark(y, x)) ctx.fillRect((x + margen) * escala, (y + margen) * escala, escala, escala);
+  return cv;
+}
+// true: al leerlo sale el ID exacto (mismo texto y mismos bytes) · false: no · null: no hay lector para saberlo
+function dotQrVerificar(cv, texto) {
+  if (!window.jsQR) return null;
+  const img = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, cv.width, cv.height);
+  const r = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+  if (qrTextoJsqr(r) !== String(texto)) return false;
+  const bytes = new TextEncoder().encode(String(texto));
+  const bin = (r && r.binaryData) || [];
+  return bin.length === bytes.length && bytes.every((b, i) => b === bin[i]);
+}
+const dotQrArchivo = (ref) => 'QR ' + String(ref).replace(/[\\/:*?"<>|#%]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120) + '.png';
+async function dotQrAbrir(r) {
+  const m = dotModal('dot-qr-modal', '🔳 QR de la referencia');
+  const body = m.querySelector('.dot-mbody');
+  body.innerHTML = '<div class="loading">Armando el QR…</div>';
+  m.hidden = false;
+  try { await dotQrListo(); } catch { body.innerHTML = '<div class="pf-aviso rojo">No se pudo cargar el generador de QR. Revisa la conexión y vuelve a intentar.</div>'; return; }
+  const ref = String(r.referencia);
+  const cv = dotQrCanvas(ref, 7, 4);
+  const ok = dotQrVerificar(cv, ref);
+  const marcas = [/^\s/.test(ref) ? 'empieza con espacio' : '', /\s$/.test(ref) ? 'termina en espacio' : '', /\s\s/.test(ref) ? 'tiene espacios dobles' : ''].filter(Boolean);
+  body.innerHTML = `<div class="dot-qr-caja"><div class="dot-qr-img" data-qr></div>
+      <div class="dot-qr-datos"><div><b>${esc(r.prenda || '')}</b> · talla <b>${esc(r.talla || '')}</b></div>
+        <small class="muted">${esc([r.proveedor, r.factura].filter(Boolean).join(' · '))}${r.existencia != null ? ` · hay ${dotN(r.existencia)}` : ''}</small>
+        <div class="dot-qr-lleva"><span class="muted">El QR lleva exactamente este ID:</span>
+          <span class="dot-id dot-id-grande" data-qr-id>${esc(ref)}</span>
+          <small class="muted">${dotN(ref.length)} caracteres${marcas.length ? ' · ' + marcas.join(' · ') + ' (así está en el Excel y así va en el QR)' : ''}</small></div>
+        <div class="pf-aviso ${ok ? 'verde' : ok === false ? 'rojo' : 'gris'}" data-qr-ver>${ok ? '✅ Verificado: al leer este QR sale el ID exacto, letra por letra.'
+          : ok === false ? '❌ Al leer este QR no sale el mismo ID: no lo imprimas.' : 'No se pudo verificar (no cargó el lector de QR).'}</div>
+        <div class="dot-qr-bts"><button type="button" class="btn btn-sm" data-qr-png${ok === false ? ' disabled' : ''}>⬇️ Descargar imagen</button></div>
+      </div></div>`;
+  body.querySelector('[data-qr]').appendChild(cv);
+  body.querySelector('[data-qr-png]').onclick = () => {
+    const a = document.createElement('a');
+    a.href = dotQrCanvas(ref, 12, 4).toDataURL('image/png'); a.download = dotQrArchivo(ref); a.click();
+  };
+  const okb = m.querySelector('[data-ok]');
+  okb.hidden = false; okb.textContent = '🖨️ Imprimir etiqueta'; okb.disabled = ok === false;
+  okb.onclick = () => dotQrImprimir([r]);
+}
+// 🏷️ Etiquetas para imprimir: 3 por fila en carta, cada una con el QR, la prenda, la talla y el ID completo.
+// Cada QR se lee otra vez antes de ponerlo; el que no dé el ID exacto no sale (y se avisa).
+async function dotQrImprimir(refs) {
+  if (!refs || !refs.length) return;
+  if (refs.length > 600) { toast('Escoge hasta 600 referencias por impresión.', 'err'); return; }
+  const w = window.open('', '_blank');   // se abre ya: después de esperar, el navegador la bloquea
+  if (!w) { toast('Permite las ventanas emergentes para imprimir las etiquetas.', 'err'); return; }
+  w.document.write('<p style="font-family:sans-serif;padding:20px">Armando y verificando las etiquetas…</p>');
+  try { await dotQrListo(); } catch { w.close(); toast('No se pudo cargar el generador de QR.', 'err'); return; }
+  const malos = []; const et = []; let sinVer = 0;
+  for (const r of refs) {
+    const ref = String(r.referencia);
+    const cv = dotQrCanvas(ref, 6, 4);
+    const ok = dotQrVerificar(cv, ref);
+    if (ok === false) { malos.push(ref); continue; }
+    if (ok === null) sinVer += 1;
+    et.push(`<div class="et"><img src="${cv.toDataURL('image/png')}" alt="QR"><div class="tx"><b>${esc(r.prenda || '')}</b>
+      <span class="tl">TALLA ${esc(r.talla || '')}</span><span class="id">${esc(ref)}</span>
+      <span class="pf">${esc([r.proveedor, r.factura].filter(Boolean).join(' · '))}</span></div></div>`);
+  }
+  const aviso = `${dotN(et.length)} etiqueta(s). ${sinVer ? `${dotN(sinVer)} sin verificar (no cargó el lector).` : 'Cada QR se leyó otra vez y da el ID exacto.'}`
+    + (malos.length ? ` <b style="color:#b91c1c">${dotN(malos.length)} no salen: al leerlas no daba el mismo ID (${malos.map(esc).join(' | ')}).</b>` : '');
+  w.document.open();
+  w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Etiquetas QR · Dotación</title><style>
+    @page { size: letter; margin: 9mm; }
+    body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #111; }
+    .aviso { padding: 10px 12px; margin-bottom: 10px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; font-size: 13px; }
+    .aviso button { margin-left: 8px; font-size: 13px; padding: 4px 10px; cursor: pointer; }
+    .hoja { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3mm; }
+    .et { border: 1px dashed #9ca3af; border-radius: 2mm; padding: 2mm; display: flex; gap: 2mm; align-items: center; break-inside: avoid; page-break-inside: avoid; }
+    .et img { width: 28mm; height: 28mm; image-rendering: pixelated; flex: 0 0 auto; }
+    .tx { display: flex; flex-direction: column; gap: .5mm; min-width: 0; font-size: 8pt; line-height: 1.15; }
+    .tx b { font-size: 8.5pt; }
+    .tl { font-weight: 700; font-size: 9pt; }
+    .id { font-family: Consolas, 'Courier New', monospace; font-size: 6.5pt; white-space: pre-wrap; word-break: break-all; }
+    .pf { color: #4b5563; font-size: 6.5pt; }
+    @media print { .aviso { display: none; } }
+  </style></head><body><div class="aviso">${aviso}<button type="button" onclick="window.print()">🖨️ Imprimir</button></div>
+  <div class="hoja">${et.join('')}</div>
+  <script>window.onload = function () { setTimeout(function () { window.print(); }, 400); };<\/script></body></html>`);
+  w.document.close();
+  if (malos.length) toast(`${dotN(malos.length)} etiqueta(s) no salieron: su QR no daba el mismo ID.`, 'err');
+}
+// 📷 La cámara del celular o del computador (el lector de la app), por encima de la ventana abierta
+async function dotEscanearQr(pista) {
+  const qm = $('qr-modal');
+  const z = qm ? qm.style.zIndex : '';
+  if (qm) qm.style.zIndex = '2600';
+  try { return await openQrScanner(pista); } finally { if (qm) qm.style.zIndex = z; }
+}
+// 📷 Leer QR desde la página: abre el kardex de esa referencia
+async function dotLeerQrPagina() {
+  const txt = await dotEscanearQr('Apunta la cámara al QR de la prenda…');
+  if (!txt) return;
+  await dotCargarExist(false);
+  const { r, varias } = dotRefBuscar(txt, (_dot.ex && _dot.ex.filas) || []);
+  if (r) { dotKardexAbrir(r.referencia); return; }
+  if (varias.length) {
+    _dot.q = dotRefTexto(txt); _dot.ver = 'todas'; _dot.prenda = ''; _dot.talla = ''; _dot.sexo = ''; _dot.prov = ''; _dot.pest = 'exist';
+    dotPestanas(); dotPintar(); toast('Hay varias referencias que se leen igual: están en la tabla.', 'err'); return;
+  }
+  toast(`Ese QR no es de ninguna referencia: «${dotRefTexto(txt)}».`, 'err');
+}
+// ¿El texto lo puso una elección de la lista o un pegado (y no el teclado o la pistola, letra por letra)?
+const dotEsEleccion = (e) => !e || !e.inputType || e.inputType === 'insertReplacementText' || e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop';
+// Varias referencias que se leen igual (solo cambian espacios o mayúsculas): botones para escoger la exacta
+function dotVariasHtml(lista) {
+  return `<div class="pf-aviso ambar">Hay ${lista.length} referencias que se leen igual. Escoge la que es:
+    ${lista.map((x, i) => `<button type="button" class="btn btn-sm dot-varia" data-varia="${i}"><span class="dot-id">${esc(x.referencia)}</span> · hay ${dotN(x.existencia)}</button>`).join('')}</div>`;
+}
+
+// ---------- ➕ Ingreso ----------
+function dotLineaCompra() { return { prenda: '', talla: '', sexo: 'HOMBRE', cantidad: 1, vu: '', iva: true }; }
+async function dotIngresoAbrir() {
+  await dotCargarExist(false);
+  if (!_dot.ex) { toast('No se pudo leer la dotación.', 'err'); return; }
+  const m = dotModal('dot-ing-modal', '➕ Ingreso de mercancía', 'dot-card-ancha');
+  const st = { modo: 'COMPRA', lineas: [dotLineaCompra()], reint: [] };
+  const hoy = _dot.ex.hoy || hoyServidor();
+  const body = m.querySelector('.dot-mbody');
+  const refsTodas = (_dot.ex.filas || []);
+  body.innerHTML = `<div class="dot-modo" role="tablist">
+      <button type="button" class="ghi-tab on" data-modo="COMPRA">🧾 Compra con factura</button>
+      <button type="button" class="ghi-tab" data-modo="REINTEGRO">↩️ Reintegro o ajuste</button></div>
+    <div data-sec="COMPRA">
+      <div class="iv-form">
+        <label class="field"><span>Factura *</span><input data-f="factura" placeholder="Ej. FE 19507" autocomplete="off"></label>
+        <label class="field"><span>Fecha de la factura *</span><input type="date" data-f="fecha" max="${esc(hoy)}" value="${esc(hoy)}"></label>
+        <label class="field"><span>Proveedor *</span><input data-f="proveedor" list="dot-dl-prov" placeholder="Escribe o elige" autocomplete="off"></label>
+      </div>
+      <datalist id="dot-dl-prov">${(_dot.ex.proveedores || []).map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
+      <datalist id="dot-dl-prenda">${(_dot.ex.prendas || []).map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
+      <datalist id="dot-dl-talla">${['UNICA', ...DOT_TALLAS, ...Array.from({ length: 27 }, (_, i) => String(6 + i * 2))].map((t) => `<option value="${t}">`).join('')}</datalist>
+      <div class="dot-sub">Prendas de la factura <small class="muted">· la referencia queda como en el Excel: «PRENDA TALLA talla FACTURA PROVEEDOR»</small></div>
+      <div data-lineas></div>
+      <button type="button" class="btn btn-sm" data-mas>＋ Otra prenda</button>
+    </div>
+    <div data-sec="REINTEGRO" hidden>
+      <p class="muted">Para una prenda que <b>devolvieron</b> o para <b>corregir</b> la existencia de una referencia que ya existe (como los «ajuste» del Excel). Suma a esa referencia; el motivo queda en el kardex.</p>
+      <label class="field full"><span>Referencia (escribe la prenda, la talla o la factura, o lee el QR con la pistola o con 📷)</span>
+        <span class="dot-busca"><input data-buscaref list="dot-dl-refs" placeholder="Ej. camisa azul hombre talla 40" autocomplete="off">
+        <button type="button" class="btn" data-camara title="Leer el QR con la cámara">📷</button></span></label>
+      <div data-varias></div>
+      <datalist id="dot-dl-refs">${refsTodas.map((r) => `<option value="${esc(r.referencia)}">${esc(`${r.prenda || ''} · talla ${r.talla || ''} · ${r.factura || ''} · hay ${r.existencia}`)}</option>`).join('')}</datalist>
+      <div data-reint></div>
+    </div>
+    <label class="field full dot-nov"><span data-novlbl>Novedades (opcional)</span><textarea data-f="nov" rows="2" placeholder=""></textarea></label>
+    <div class="dot-totales" data-tot></div>`;
+  const pintarLineas = () => {
+    body.querySelector('[data-lineas]').innerHTML = `<div class="dot-wrap"><table class="dot-tabla dot-form-tabla"><thead><tr><th>Prenda *</th><th>Talla *</th><th>Sexo</th><th class="n">Cantidad *</th><th class="n">Valor unitario sin IVA *</th><th>IVA 19 %</th><th class="n">Con IVA</th><th></th></tr></thead><tbody>
+      ${st.lineas.map((l, i) => {
+        const vu = Number(l.vu || 0); const con = l.vu === '' ? '' : dotPesos(Math.round((vu + (l.iva ? vu * 0.19 : 0)) * 100) / 100);
+        return `<tr data-i="${i}"><td><input data-l="prenda" list="dot-dl-prenda" value="${esc(l.prenda)}" placeholder="Prenda" autocomplete="off"></td>
+          <td><input data-l="talla" list="dot-dl-talla" value="${esc(l.talla)}" placeholder="Talla" class="dot-in-corto" autocomplete="off"></td>
+          <td><select data-l="sexo">${['HOMBRE', 'MUJER', 'UNISEX'].map((s) => `<option${l.sexo === s ? ' selected' : ''}>${s}</option>`).join('')}</select></td>
+          <td class="n"><input data-l="cantidad" type="number" min="1" max="5000" step="1" value="${esc(l.cantidad)}" class="dot-in-num"></td>
+          <td class="n"><input data-l="vu" type="number" min="0" step="1" value="${esc(l.vu)}" placeholder="$" class="dot-in-num"></td>
+          <td><input data-l="iva" type="checkbox"${l.iva ? ' checked' : ''} aria-label="Lleva IVA"></td>
+          <td class="n" data-con>${esc(con)}</td>
+          <td>${st.lineas.length > 1 ? `<button type="button" class="icon-btn dot-x" data-quitar="${i}" aria-label="Quitar">✕</button>` : ''}</td></tr>`;
+      }).join('')}</tbody></table></div>`;
+    totales();
+  };
+  const pintarReint = () => {
+    body.querySelector('[data-reint]').innerHTML = st.reint.length ? `<ul class="dot-lineas">${st.reint.map((l, i) => `<li>
+        <span><b>${esc(l.prenda || '')}</b> talla ${esc(l.talla || '')} <small class="muted">· ${esc(l.factura || '')} · hay ${dotN(l.hay)}</small><small class="dot-ref">${esc(l.referencia)}</small></span>
+        <label>Suma <input type="number" min="1" max="5000" step="1" value="${l.cantidad}" data-rcant="${i}" class="dot-in-num"></label>
+        <button type="button" class="icon-btn dot-x" data-rquitar="${i}" aria-label="Quitar">✕</button></li>`).join('')}</ul>`
+      : '<div class="muted dp-vacio">Busca la referencia arriba.</div>';
+    totales();
+  };
+  const totales = () => {
+    if (st.modo === 'COMPRA') {
+      const u = st.lineas.reduce((s, l) => s + (Number(l.cantidad) || 0), 0);
+      const v = st.lineas.reduce((s, l) => { const vu = Number(l.vu || 0); return s + (Number(l.cantidad) || 0) * (vu + (l.iva ? vu * 0.19 : 0)); }, 0);
+      body.querySelector('[data-tot]').innerHTML = `Entran <b>${dotN(u)}</b> prenda(s) por <b>${esc(dotPesos(Math.round(v)))}</b> con IVA`;
+    } else {
+      body.querySelector('[data-tot]').innerHTML = `Entran <b>${dotN(st.reint.reduce((s, l) => s + (Number(l.cantidad) || 0), 0))}</b> prenda(s)`;
+    }
+  };
+  const ponModo = (modo) => {
+    st.modo = modo;
+    body.querySelectorAll('[data-modo]').forEach((b) => b.classList.toggle('on', b.dataset.modo === modo));
+    body.querySelectorAll('[data-sec]').forEach((s) => { s.hidden = s.dataset.sec !== modo; });
+    body.querySelector('[data-novlbl]').textContent = modo === 'REINTEGRO' ? 'Motivo del reintegro o del ajuste *' : 'Novedades (opcional)';
+    totales();
+  };
+  // La referencia EXACTA del texto (o la única que se lee igual); con varias que se leen igual, se escoge
+  let varias = [];
+  const ponRef = (r) => {
+    const ya = st.reint.find((x) => x.referencia === r.referencia);
+    if (ya) ya.cantidad = Number(ya.cantidad || 0) + 1;
+    else st.reint.push({ referencia: r.referencia, prenda: r.prenda, talla: r.talla, factura: r.factura, hay: r.existencia, cantidad: 1 });
+    pintarReint();
+  };
+  const tomarRef = (txt, exacta) => {
+    body.querySelector('[data-varias]').innerHTML = ''; varias = [];
+    const b = dotRefBuscar(txt, refsTodas);
+    if (exacta && !(b.r && b.r.referencia === dotRefTexto(txt))) return { ok: false };
+    if (!b.r) {
+      if (b.varias.length > 1) { varias = b.varias; body.querySelector('[data-varias]').innerHTML = dotVariasHtml(varias); return { ok: false, msg: 'Hay varias referencias que se leen igual: escoge cuál.' }; }
+      return { ok: false, msg: 'No hay una referencia con ese texto: elígela de la lista.' };
+    }
+    ponRef(b.r);
+    return { ok: true };
+  };
+  body.onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.modo) { ponModo(b.dataset.modo); return; }
+    if (b.matches('[data-mas]')) {
+      const ult = st.lineas[st.lineas.length - 1];
+      st.lineas.push({ ...dotLineaCompra(), prenda: ult ? ult.prenda : '', sexo: ult ? ult.sexo : 'HOMBRE', vu: ult ? ult.vu : '', iva: ult ? ult.iva : true });
+      pintarLineas(); return;
+    }
+    if (b.dataset.quitar != null) { st.lineas.splice(Number(b.dataset.quitar), 1); pintarLineas(); return; }
+    if (b.dataset.rquitar != null) { st.reint.splice(Number(b.dataset.rquitar), 1); pintarReint(); return; }
+    if (b.dataset.varia != null) { const r = varias[Number(b.dataset.varia)]; body.querySelector('[data-varias]').innerHTML = ''; if (r) { ponRef(r); dotModalError(m, ''); } return; }
+    if (b.matches('[data-camara]')) {
+      dotEscanearQr('Apunta la cámara al QR de la prenda…').then((txt) => {
+        if (!txt) return;
+        const x = tomarRef(txt); dotModalError(m, x.ok ? '' : x.msg);
+      });
+    }
+  };
+  body.oninput = (e) => {
+    const t = e.target;
+    const tr = t.closest('tr[data-i]');
+    if (tr && t.dataset.l) {
+      const l = st.lineas[Number(tr.dataset.i)];
+      l[t.dataset.l] = t.type === 'checkbox' ? t.checked : t.value;
+      const vu = Number(l.vu || 0);
+      tr.querySelector('[data-con]').textContent = l.vu === '' ? '' : dotPesos(Math.round((vu + (l.iva ? vu * 0.19 : 0)) * 100) / 100);
+      totales(); return;
+    }
+    if (t.dataset.rcant != null) { st.reint[Number(t.dataset.rcant)].cantidad = t.value; totales(); return; }
+    // de la lista o pegado: si es una referencia exacta entra de una; lo que se escribe o lee la pistola espera el Enter
+    if (t.matches('[data-buscaref]') && dotEsEleccion(e) && tomarRef(t.value, true).ok) { t.value = ''; dotModalError(m, ''); }
+  };
+  body.onchange = (e) => {
+    const t = e.target;
+    const tr = t.closest('tr[data-i]');
+    if (tr && t.type === 'checkbox') { st.lineas[Number(tr.dataset.i)].iva = t.checked; pintarLineas(); }
+  };
+  body.querySelector('[data-buscaref]').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const x = tomarRef(e.target.value);
+    // si no la halló, el texto queda escogido: la siguiente lectura de la pistola lo reemplaza (no se le pega detrás)
+    if (x.ok) { e.target.value = ''; dotModalError(m, ''); } else { dotModalError(m, x.msg); e.target.select(); }
+  });
+  pintarLineas(); pintarReint(); ponModo('COMPRA');
+  const ok = m.querySelector('[data-ok]');
+  ok.hidden = false; ok.textContent = 'Guardar el ingreso';
+  ok.onclick = async () => {
+    const v = (k) => (body.querySelector(`[data-f="${k}"]`).value || '').trim();
+    let p;
+    if (st.modo === 'COMPRA') {
+      if (!v('factura')) return dotModalError(m, 'Escribe el número de la factura.');
+      if (!v('fecha')) return dotModalError(m, 'Escribe la fecha de la factura.');
+      if (!v('proveedor')) return dotModalError(m, 'Escribe el proveedor.');
+      for (const l of st.lineas) {
+        if (!String(l.prenda).trim() || !String(l.talla).trim()) return dotModalError(m, 'A cada prenda le falta el nombre o la talla.');
+        if (!(Number(l.cantidad) >= 1) || !Number.isInteger(Number(l.cantidad))) return dotModalError(m, 'Revisa las cantidades: números enteros desde 1.');
+        if (l.vu === '' || !(Number(l.vu) >= 0)) return dotModalError(m, `Falta el valor unitario de ${String(l.prenda).trim() || 'una prenda'}.`);
+      }
+      p = { tipo: 'COMPRA', factura: v('factura'), fecha_factura: v('fecha'), proveedor: v('proveedor'), novedades: v('nov'),
+        lineas: st.lineas.map((l) => ({ prenda: String(l.prenda).trim(), talla: String(l.talla).trim(), sexo: l.sexo, cantidad: Number(l.cantidad),
+          valor_unitario: Number(l.vu), valor_iva: l.iva ? Math.round(Number(l.vu) * 0.19 * 100) / 100 : 0 })) };
+    } else {
+      if (!st.reint.length) return dotModalError(m, 'Busca la referencia que entra.');
+      if (st.reint.some((l) => !(Number(l.cantidad) >= 1) || !Number.isInteger(Number(l.cantidad)))) return dotModalError(m, 'Revisa las cantidades: números enteros desde 1.');
+      if (!v('nov')) return dotModalError(m, 'Escribe el motivo del reintegro o del ajuste: queda en el kardex.');
+      p = { tipo: 'REINTEGRO', novedades: v('nov'), lineas: st.reint.map((l) => ({ referencia: l.referencia, cantidad: Number(l.cantidad) })) };
+    }
+    dotModalError(m, ''); ok.disabled = true; ok.textContent = 'Guardando…';
+    try {
+      const d = await dotRpc('dot_ingresar', { p });
+      m.hidden = true;
+      toast(`✅ Entraron ${dotN(d.unidades)} prenda(s) · ${(d.radicados || []).length} radicado(s)`, 'ok');
+      _dot.mov.d = null;
+      await dotCargarPestana(true);
+    } catch (e) {
+      dotModalError(m, dotErrTxt(e));
+    } finally { ok.disabled = false; ok.textContent = 'Guardar el ingreso'; }
+  };
+  m.hidden = false;
+  setTimeout(() => body.querySelector('[data-f="factura"]').focus(), 60);
+}
+
+// 📦 Cuántas hay de UNA referencia: el número grande, el ID exacto y, en una entrega, cuántas quedan
+function dotStockHtml(r, o = {}) {
+  const hay = Number(r.existencia || 0);
+  const sale = o.sale != null ? Number(o.sale) || 0 : null;
+  const quedan = sale != null ? hay - sale : null;
+  const hora = o.en && !o.cache ? new Date(o.en).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+  const mal = hay <= 0 || (quedan != null && quedan < 0);
+  return `<div class="dot-stock${mal ? ' dot-stock-no' : ''}" data-stock-ref>
+    <div class="dot-stock-num"><span>Hay</span> <b>${dotN(hay)}</b> <span>en bodega</span></div>
+    <div class="dot-stock-txt"><span><b>${esc(r.prenda || '')}</b> talla <b>${esc(r.talla || '')}</b></span>
+      <span class="dot-id">${esc(r.referencia || '')}</span>
+      ${sale != null ? `<span class="dot-stock-q">${quedan < 0 ? `⛔ No alcanza: se piden ${dotN(sale)}` : `Con esta entrega salen ${dotN(sale)} y quedan <b>${dotN(quedan)}</b>`}</span>` : ''}
+      ${r.por_firmar ? `<small class="muted">Además salieron ${dotN(r.por_firmar)} que esperan la firma de quien las recibió (ya no están en bodega).</small>` : ''}
+      <small class="muted">${o.cache ? 'Según lo cargado en la página: no se pudo preguntar a la base.' : hora ? `Contado en la base a las ${esc(hora)}` : ''}</small></div></div>`;
+}
+
+// ---------- ➖ Entrega: las prendas SALEN del inventario; la firma va aparte (🖊️ Por firmar) ----------
+async function dotEntregaAbrir() {
+  await dotCargarExist(false);
+  if (!_dot.ex) { toast('No se pudo leer la dotación.', 'err'); return; }
+  const m = dotModal('dot-ent-modal', '➖ Entrega de dotación · salida del inventario', 'dot-card-ancha');
+  const per0 = _dot.ex.periodo || { periodo: DOT_PERIODOS[2], anio: String(new Date().getFullYear()) };
+  const st = { persona: null, puede: true, lineas: [], n: 0, ultima: null };
+  const body = m.querySelector('.dot-mbody');
+  const ok = m.querySelector('[data-ok]');
+  const conExist = () => (_dot.ex.filas || []).filter((r) => r.existencia > 0);
+  body.innerHTML = `<div class="pf-aviso dot-ayuda">Al guardar, las prendas <b>salen del inventario</b> a nombre de la persona. Ella <b>firma aparte</b>,
+      una sola vez por todo lo que salió a su nombre, en 🖊️ Por firmar.</div>
+    <div class="iv-form">
+      <label class="field"><span>Cédula de quien recibe *</span><input data-e="ced" inputmode="numeric" autocomplete="off" placeholder="Escribe la cédula y pulsa Enter"></label>
+      <label class="field"><span>Tipo</span><select data-e="tipo">${DOT_TIPOS.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
+      <label class="field"><span>Periodo</span><select data-e="periodo">${DOT_PERIODOS.map((p) => `<option${p === per0.periodo ? ' selected' : ''}>${p}</option>`).join('')}</select></label>
+      <label class="field"><span>Año del periodo</span><input data-e="anio" inputmode="numeric" maxlength="4" value="${esc(per0.anio)}"></label>
+    </div>
+    <div data-quien class="dot-quien"></div>
+    <div class="dot-sub">Prendas</div>
+    <label class="field full"><span>Escribe la prenda o la talla, o lee el QR de la bolsa con la pistola o con 📷: sale cuántas hay en la bodega</span>
+      <span class="dot-busca"><input data-e="busca" list="dot-dl-con" placeholder="Ej. camisa azul hombre 40" autocomplete="off">
+      <button type="button" class="btn" data-camara title="Leer el QR con la cámara">📷</button></span></label>
+    <datalist id="dot-dl-con"></datalist>
+    <div data-varias></div>
+    <div data-stock></div>
+    <div data-lineas></div>
+    <label class="field full dot-nov"><span data-novlbl>Novedades (opcional)</span><textarea data-e="nov" rows="2"></textarea></label>
+    <div class="pf-aviso verde" data-cont hidden></div>`;
+  const busca = body.querySelector('[data-e="busca"]');
+  const camara = body.querySelector('[data-camara]');
+  // Persona que no puede recibir: no se escanea ni se guarda nada
+  const bloquear = (si) => { st.puede = !si; busca.disabled = si; camara.disabled = si; ok.disabled = si; };
+  const pintarDl = () => {
+    body.querySelector('#dot-dl-con').innerHTML = conExist().map((r) => `<option value="${esc(r.referencia)}">${esc(`${r.prenda || ''} · talla ${r.talla || ''} · hay ${r.existencia}`)}</option>`).join('');
+  };
+  const sumaSalen = () => st.lineas.reduce((s, l) => s + (Number(l.cantidad) || 0), 0);
+  const quedanTxt = (l) => { const q = l.hay - (Number(l.cantidad) || 0); return { q, cls: q < 0 ? 'dot-rojo' : '' }; };
+  const pintarLineas = () => {
+    body.querySelector('[data-lineas]').innerHTML = st.lineas.length ? `<ul class="dot-lineas">${st.lineas.map((l, i) => { const { q, cls } = quedanTxt(l);
+      return `<li>
+        <span><b>${esc(l.prenda || '')}</b> talla ${esc(l.talla || '')} <small class="muted">· hay <b data-hay="${i}">${dotN(l.hay)}</b> · quedan <b data-quedan="${i}" class="${cls}">${dotN(q)}</b></small><small class="dot-ref">${esc(l.referencia)}</small></span>
+        <label>Cantidad <input type="number" min="1" max="${l.hay}" step="1" value="${l.cantidad}" data-cant="${i}" class="dot-in-num"></label>
+        <button type="button" class="icon-btn dot-x" data-quitar="${i}" aria-label="Quitar">✕</button></li>`; }).join('')}</ul>
+      <div class="dot-totales">Salen <b data-total>${dotN(sumaSalen())}</b> prenda(s) del inventario</div>`
+      : '<div class="muted dp-vacio">Busca las prendas arriba.</div>';
+  };
+  const pintarStock = () => {
+    const caja = body.querySelector('[data-stock]');
+    const u = st.ultima;
+    if (!u) { caja.innerHTML = ''; return; }
+    const l = st.lineas.find((x) => x.referencia === u.referencia);
+    caja.innerHTML = dotStockHtml({ ...u, existencia: l ? l.hay : u.existencia }, { en: u.en, cache: u.cache, sale: l ? Number(l.cantidad) || 0 : null });
+  };
+  // Cuántas hay EN ESTE MOMENTO (la base), no lo que se cargó al abrir la página
+  const verStock = async (ref) => {
+    let info;
+    try {
+      const d = await dotRpc('dot_existencia_ref', { p_referencia: ref });
+      info = { ...(d.ref || {}), referencia: ref, existencia: Number(d.existencia), por_firmar: Number(d.por_firmar || 0), en: d.en || new Date(), cache: false };
+      const fila = (_dot.ex.filas || []).find((x) => x.referencia === ref);
+      if (fila) fila.existencia = info.existencia;
+    } catch (_) {
+      const r = (_dot.ex.filas || []).find((x) => x.referencia === ref) || { referencia: ref };
+      info = { ...r, cache: true };
+    }
+    const l = st.lineas.find((x) => x.referencia === ref);
+    if (l && !info.cache) l.hay = info.existencia;
+    st.ultima = info;
+    pintarLineas(); pintarStock();
+    if (l && Number(l.cantidad) > l.hay) dotModalError(m, `No alcanza: ${l.prenda} talla ${l.talla} — hay ${dotN(l.hay)}.`);
+  };
+  // La referencia EXACTA del texto leído (o la única que se lee igual), y que tenga existencia
+  let varias = [];
+  const ponLinea = (r) => {
+    if (!(r.existencia > 0)) { st.ultima = { ...r, cache: true }; pintarStock(); verStock(r.referencia); return { ok: false, msg: `No hay existencia de esa referencia (hay ${dotN(r.existencia)}): ${r.referencia}` }; }
+    const ya = st.lineas.find((x) => x.referencia === r.referencia);
+    if (ya) ya.cantidad = Math.min(ya.hay, Number(ya.cantidad || 0) + 1);
+    else st.lineas.push({ referencia: r.referencia, prenda: r.prenda, talla: r.talla, hay: r.existencia, cantidad: 1 });
+    st.ultima = { ...r, cache: true };
+    pintarLineas(); pintarStock();
+    verStock(r.referencia);
+    return { ok: true };
+  };
+  const agregar = (txt, exacta) => {
+    body.querySelector('[data-varias]').innerHTML = ''; varias = [];
+    const b = dotRefBuscar(txt, _dot.ex.filas || []);
+    if (exacta && !(b.r && b.r.referencia === dotRefTexto(txt))) return { ok: false };
+    if (!b.r) {
+      if (b.varias.length > 1) { varias = b.varias; body.querySelector('[data-varias]').innerHTML = dotVariasHtml(varias); return { ok: false, msg: 'Hay varias referencias que se leen igual: escoge cuál.' }; }
+      return { ok: false, msg: 'No hay existencia de esa referencia: elígela de la lista.' };
+    }
+    return ponLinea(b.r);
+  };
+  const buscar = async () => {
+    const ced = (body.querySelector('[data-e="ced"]').value || '').replace(/\D/g, '');
+    const caja = body.querySelector('[data-quien]');
+    st.persona = null; bloquear(false);
+    if (!ced) { caja.innerHTML = ''; return; }
+    caja.innerHTML = '<small>Buscando…</small>';
+    try {
+      const d = await dotRpc('dot_persona', { p_cedula: ced, p_periodo: body.querySelector('[data-e="periodo"]').value, p_anio: body.querySelector('[data-e="anio"]').value });
+      const p = d.persona; const en = d.en_periodo || []; const h = d.historial || []; const pend = d.pendientes || [];
+      const sin293 = d.puede_recibir === undefined;
+      const activo = String(p.estado || '').trim().toUpperCase() === 'ACTIVO';
+      const puede = sin293 ? activo : !!d.puede_recibir;
+      st.persona = p;
+      const nPend = pend.reduce((s, x) => s + Number(x.cantidad || 0), 0);
+      caja.innerHTML = `<div class="${puede ? 'ac-si' : 'ac-no dot-quien-no'}"><b>${esc(p.nombre || '')}</b> <span>${esc([p.tipo, p.cargo && p.cargo !== p.tipo ? p.cargo : ''].filter(Boolean).join(' · '))}</span>
+          ${!activo ? `<span class="chip chip-amber">${esc(p.estado || 'SIN ESTADO')}</span>` : ''}
+          ${p.centro_costos ? `<small class="muted"> · centro de costos ${esc(p.centro_costos)}</small>` : ''}
+          ${p.nombre_propietario ? `<small class="muted"> · propietario ${esc(p.nombre_propietario)}</small>` : ''}</div>
+        ${!puede ? `<div class="pf-aviso rojo" data-bloqueo>⛔ Figura <b>${esc(p.estado || 'SIN ESTADO')}</b> en el personal: no se le entrega dotación.</div>` : ''}
+        ${d.prueba ? '<div class="pf-aviso ambar" data-prueba>🧪 Cédula de pruebas: se deja entregar aunque figure INACTIVO. Lo que se entregue <b>sí sale del inventario</b>; si no se le entrega, en 🖊️ Por firmar «No se entregó» lo devuelve.</div>' : ''}
+        ${sin293 && puede ? '<div class="pf-aviso rojo">Falta aplicar sql/293 en la base: la entrega sin firma todavía no se puede guardar.</div>' : ''}
+        ${pend.length ? `<div class="pf-aviso ambar dot-pend-aviso">⏳ Tiene <b>${dotN(nPend)}</b> prenda(s) que ya salieron y esperan su firma.
+            <button type="button" class="btn btn-sm" data-firmar-ahora="${esc(p.cedula || ced)}">🖊️ Que firme ahora</button></div>` : ''}
+        ${en.length ? `<div class="pf-aviso ambar">Ya recibió en el ${esc(body.querySelector('[data-e="periodo"]').value)} ${esc(body.querySelector('[data-e="anio"]').value)}:
+            ${en.map((x) => `${dotN(x.cantidad)} ${esc(String(x.prenda || '').toLowerCase())} talla ${esc(x.talla || '')} (${esc(fechaLegible(x.fecha || ''))}${x.entrega_venta && x.entrega_venta !== 'ENTREGA' ? ', ' + esc(String(x.entrega_venta).toLowerCase()) : ''})`).join(', ')}.</div>` : ''}
+        ${h.length ? `<details class="dot-hist"><summary>Lo último que ha recibido (${h.length})</summary><ul class="dot-lista">${h.map((x) => `<li>${esc(fechaLegible(x.fecha || ''))} · ${dotN(x.cantidad)} ${esc(String(x.prenda || '').toLowerCase())} talla ${esc(x.talla || '')} · ${esc([x.periodo, x.periodo_anio].filter(Boolean).join(' '))}${x.entrega_venta && x.entrega_venta !== 'ENTREGA' ? ' · ' + esc(String(x.entrega_venta).toLowerCase()) : ''}${dotFirmaTag(x)}</li>`).join('')}</ul></details>`
+          : '<small class="muted">No tiene entregas registradas.</small>'}`;
+      bloquear(!puede || sin293);
+      if (!puede) dotModalError(m, '');
+    } catch (e) { st.persona = null; caja.innerHTML = `<div class="ac-no">⚠️ ${esc(dotErrTxt(e))}</div>`; }
+  };
+  const ced = body.querySelector('[data-e="ced"]');
+  ced.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); buscar(); } });
+  ced.addEventListener('change', buscar);
+  body.querySelector('[data-e="periodo"]').addEventListener('change', () => { if (st.persona) buscar(); });
+  body.querySelector('[data-e="anio"]').addEventListener('change', () => { if (st.persona) buscar(); });
+  body.querySelector('[data-e="tipo"]').addEventListener('change', (e) => {
+    body.querySelector('[data-novlbl]').textContent = e.target.value === 'VENTA' ? 'Cómo se paga * (por ejemplo, descuento de nómina)' : 'Novedades (opcional)';
+  });
+  // De la lista o pegado: si es una referencia exacta entra de una. Lo que se escribe o lo que lee la pistola (que
+  // escribe letra por letra) espera el Enter: 461 IDs son el comienzo de otro y se agregaría el corto a mitad.
+  busca.addEventListener('input', (e) => { if (dotEsEleccion(e) && agregar(busca.value, true).ok) { busca.value = ''; dotModalError(m, ''); } });
+  busca.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const x = agregar(busca.value);
+    // si no la halló, el texto queda escogido: la siguiente lectura de la pistola lo reemplaza (no se le pega detrás)
+    if (x.ok) { busca.value = ''; dotModalError(m, ''); } else { dotModalError(m, x.msg); busca.select(); }
+  });
+  // Después de firmar (o de devolver algo) desde aquí: se vuelve a mirar a la persona
+  const trasFirmar = () => { if (st.persona) buscar(); };
+  body.onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.quitar != null) {
+      const [l] = st.lineas.splice(Number(b.dataset.quitar), 1);
+      if (l && st.ultima && st.ultima.referencia === l.referencia) st.ultima = null;
+      pintarLineas(); pintarStock(); return;
+    }
+    if (b.dataset.varia != null) {
+      const r = varias[Number(b.dataset.varia)]; body.querySelector('[data-varias]').innerHTML = '';
+      if (r) { const x = ponLinea(r); dotModalError(m, x.ok ? '' : x.msg); }
+      return;
+    }
+    if (b.dataset.firmarAhora) { dotFirmarAbrir(b.dataset.firmarAhora, trasFirmar); return; }
+    if (b.matches('[data-camara]')) {
+      dotEscanearQr('Apunta la cámara al QR de la bolsa…').then((txt) => {
+        if (!txt) return;
+        const x = agregar(txt); dotModalError(m, x.ok ? '' : x.msg);
+      });
+    }
+  };
+  body.oninput = (e) => {
+    const i = e.target.dataset.cant;
+    if (i == null) return;
+    const l = st.lineas[Number(i)]; if (!l) return;
+    l.cantidad = e.target.value;
+    const { q, cls } = quedanTxt(l);
+    const sq = body.querySelector(`[data-quedan="${i}"]`); if (sq) { sq.textContent = dotN(q); sq.className = cls; }
+    const tot = body.querySelector('[data-total]'); if (tot) tot.textContent = dotN(sumaSalen());
+    if (st.ultima && st.ultima.referencia === l.referencia) pintarStock();
+  };
+  pintarDl(); pintarLineas();
+  m.hidden = false;
+  ok.hidden = false; ok.textContent = 'Guardar la salida';
+  ok.onclick = async () => {
+    const val = (k) => (body.querySelector(`[data-e="${k}"]`).value || '').trim();
+    if (!st.persona) { await buscar(); if (!st.persona) return dotModalError(m, 'Busca primero la cédula: el nombre sale del Perfil.'); }
+    if (!st.puede) return dotModalError(m, 'A esta persona no se le entrega dotación.');
+    if (!st.lineas.length) return dotModalError(m, 'Agrega al menos una prenda.');
+    for (const l of st.lineas) {
+      const c = Number(l.cantidad);
+      if (!(c >= 1) || !Number.isInteger(c)) return dotModalError(m, 'Revisa las cantidades: números enteros desde 1.');
+      if (c > l.hay) return dotModalError(m, `No alcanza: ${l.prenda} talla ${l.talla} — hay ${dotN(l.hay)}.`);
+    }
+    if (val('tipo') === 'VENTA' && !val('nov')) return dotModalError(m, 'En una venta escribe cómo se paga (por ejemplo, descuento de nómina).');
+    if (!/^20\d\d$/.test(val('anio'))) return dotModalError(m, 'Revisa el año del periodo.');
+    dotModalError(m, ''); ok.disabled = true; ok.textContent = 'Guardando…';
+    try {
+      const d = await dotRpc('dot_entregar', { p: { cedula: st.persona.cedula, tipo: val('tipo'), periodo: val('periodo'), anio: val('anio'), novedades: val('nov'),
+        lineas: st.lineas.map((l) => ({ referencia: l.referencia, cantidad: Number(l.cantidad) })) } });
+      st.n += 1;
+      toast(`✅ Salieron ${dotN(d.unidades)} prenda(s) a ${d.nombre}: falta su firma`, 'ok');
+      // Listo para el siguiente de la fila: se limpia todo menos el tipo y el periodo
+      const cont = body.querySelector('[data-cont]');
+      cont.hidden = false;
+      cont.innerHTML = `✅ <b>${st.n}</b> salida(s) en esta sesión. Última: ${esc(d.nombre)} — salieron ${dotN(d.unidades)} prenda(s) y esperan su firma
+        (en total tiene ${dotN(d.pendientes != null ? d.pendientes : d.unidades)} sin firmar).
+        <button type="button" class="btn btn-sm btn-primary" data-firmar-ahora="${esc(d.cedula || st.persona.cedula)}">🖊️ Que firme ahora</button>`;
+      st.persona = null; st.lineas = []; st.ultima = null;
+      ced.value = ''; body.querySelector('[data-e="nov"]').value = ''; body.querySelector('[data-quien]').innerHTML = '';
+      _dot.mov.d = null;
+      await Promise.all([dotCargarExist(true), dotCargarPend(true)]);
+      pintarDl(); pintarLineas(); pintarStock();
+      if (!dotVista().hidden) dotCargarPestana(false);
+      ced.focus();
+    } catch (e) {
+      dotModalError(m, dotErrTxt(e));
+    } finally { ok.disabled = !st.puede; ok.textContent = 'Guardar la salida'; }
+  };
+  setTimeout(() => ced.focus(), 60);
+}
+
+// ---------- 🖊️ Firmar el acta: UNA firma por todo lo que salió a su nombre ----------
+// La base solo deja firmar si la lista que vio la persona es EXACTAMENTE lo que está pendiente a su nombre.
+async function dotFirmarAbrir(ced, alTerminar) {
+  const m = dotModal('dot-firma-modal', '🖊️ Firma del acta de entrega', 'dot-card-ancha');
+  document.body.appendChild(m);   // encima de la entrega si se abre desde ahí
+  const body = m.querySelector('.dot-mbody');
+  const ok = m.querySelector('[data-ok]');
+  body.innerHTML = `<div data-fl><div class="loading">Cargando…</div></div>
+    <div data-fz hidden>
+      <p class="dot-firma-decl" data-decl></p>
+      <div class="dot-sub">🖊️ Firma de quien recibe <button type="button" class="btn btn-sm" data-borrar>Borrar</button></div>
+      <canvas class="dca-canvas dot-canvas" data-firma></canvas>
+    </div>`;
+  m.hidden = false;
+  let p = null; let pad = null;
+  const refrescar = async () => {
+    _dot.mov.d = null; _dot.act.d = null;
+    await Promise.all([dotCargarPend(true), dotCargarExist(true)]);
+    if (!dotVista().hidden) await dotCargarPestana(false);
+    if (alTerminar) alTerminar();
+  };
+  const cargar = async () => {
+    const lista = body.querySelector('[data-fl]');
+    const zona = body.querySelector('[data-fz]');
+    try {
+      const d = await dotRpc('dot_pendientes_firma', { p_cedula: ced });
+      p = (d.personas || [])[0] || null;
+    } catch (e) { p = null; lista.innerHTML = `<div class="pf-aviso rojo">${esc(dotErrTxt(e))}</div>`; zona.hidden = true; ok.hidden = true; return; }
+    if (!p) { lista.innerHTML = '<div class="muted dp-vacio">✅ No tiene prendas pendientes de firma.</div>'; zona.hidden = true; ok.hidden = true; return; }
+    const ls = p.detalle || [];
+    lista.innerHTML = `<div class="ac-si"><b>${esc(p.nombre || '')}</b> <span>C.C. ${esc(p.cedula || '')}${p.tipo ? ' · ' + esc(String(p.tipo).toLowerCase()) : ''}${p.cargo ? ' · ' + esc(p.cargo) : ''}</span></div>
+      <div class="dot-sub">Lo que salió del inventario a su nombre y falta firmar</div>
+      <div class="dot-wrap"><table class="dot-tabla dot-firma-tabla"><thead><tr><th>Prenda · ID de la referencia</th><th class="n">Cant.</th><th>Salió · radicado</th><th>Tipo · periodo</th><th></th></tr></thead><tbody>
+      ${ls.map((l) => `<tr><td><b>${esc(l.prenda || '')}</b> talla <b>${esc(l.talla || '')}</b><small class="dot-id">${esc(l.referencia || '')}</small></td>
+          <td class="n dot-firma-cant"><b>${dotN(l.cantidad)}</b></td>
+          <td>${esc(fechaLegible(l.fecha || ''))}<small>${esc(l.consecutivo || '')}</small></td>
+          <td>${esc(l.entrega_venta || '')}<small>${esc([l.periodo, l.periodo_anio].filter(Boolean).join(' '))}</small></td>
+          <td><button type="button" class="btn btn-sm" data-noent="${l.id}" title="Salió del inventario pero no se le entregó: vuelve a la bodega">↩️ No se entregó</button></td></tr>
+        <tr class="dot-noent" data-noent-fila="${l.id}" hidden><td colspan="5">
+          <label class="field full"><span>¿Por qué no se le entregó? (queda en el kardex)</span><input data-motivo="${l.id}" maxlength="300" autocomplete="off"></label>
+          <button type="button" class="btn btn-sm btn-primary" data-noent-ok="${l.id}">↩️ Devolver al inventario</button>
+          <button type="button" class="btn btn-sm" data-noent-no="${l.id}">Cancelar</button></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="dot-totales">Total: <b>${dotN(p.prendas)}</b> prenda(s)</div>`;
+    body.querySelector('[data-decl]').innerHTML = `Yo, <b>${esc(p.nombre || '')}</b>, con C.C. ${esc(p.cedula || '')}, recibí a satisfacción las <b>${dotN(p.prendas)}</b> prenda(s) de esta lista.`;
+    zona.hidden = false;
+    ok.hidden = false; ok.textContent = '🖊️ Firmar el acta';
+    if (!pad) pad = firmaPad(body.querySelector('[data-firma]'), () => { if (/firma/.test(m.querySelector('[data-err]').textContent)) dotModalError(m, ''); });
+  };
+  body.onclick = async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.matches('[data-borrar]')) { if (pad) pad.limpiar(); return; }
+    if (b.dataset.verActa) { m.hidden = true; dotActaAbrir(Number(b.dataset.verActa)); return; }
+    if (b.dataset.noent) {
+      body.querySelector(`[data-noent-fila="${b.dataset.noent}"]`).hidden = false;
+      body.querySelector(`[data-motivo="${b.dataset.noent}"]`).focus();
+      return;
+    }
+    if (b.dataset.noentNo) { body.querySelector(`[data-noent-fila="${b.dataset.noentNo}"]`).hidden = true; return; }
+    if (b.dataset.noentOk) {
+      const id = Number(b.dataset.noentOk);
+      const mot = (body.querySelector(`[data-motivo="${id}"]`).value || '').trim();
+      if (!mot) { dotModalError(m, 'Escribe por qué no se le entregó: queda en el kardex.'); return; }
+      b.disabled = true;
+      try {
+        await dotRpc('dot_anular_salida', { p: { id, motivo: mot } });
+        dotModalError(m, '');
+        toast('↩️ Volvió al inventario.', 'ok');
+        if (pad) pad.limpiar();   // la lista cambió: que firme la nueva
+        await cargar();
+        refrescar();
+      } catch (er) { dotModalError(m, dotErrTxt(er)); b.disabled = false; }
+    }
+  };
+  ok.onclick = async () => {
+    if (!p) return;
+    if (!pad || pad.vacio()) { dotModalError(m, 'Falta la firma de quien recibe.'); return; }
+    dotModalError(m, ''); ok.disabled = true; ok.textContent = 'Firmando…';
+    try {
+      const d = await dotRpc('dot_firmar', { p: { cedula: p.cedula, firma: pad.dataUrl(), ids: (p.detalle || []).map((l) => l.id) } });
+      toast(`✅ Acta #${d.acta_id} firmada: ${dotN(d.unidades)} prenda(s)`, 'ok');
+      body.innerHTML = `<div class="pf-aviso verde" data-firmado>✅ <b>${esc(d.nombre || '')}</b> firmó el acta #${esc(String(d.acta_id))}: ${esc(d.descripcion || '')}.</div>
+        <button type="button" class="btn" data-ver-acta="${esc(String(d.acta_id))}">✍️ Ver el acta</button>`;
+      ok.hidden = true;
+      refrescar();
+    } catch (er) {
+      dotModalError(m, dotErrTxt(er));
+      if (/vuelve a abrir/.test(String((er && er.message) || ''))) { pad = null; body.querySelector('[data-firma]').replaceWith(Object.assign(document.createElement('canvas'), { className: 'dca-canvas dot-canvas' })); body.querySelector('.dot-canvas').setAttribute('data-firma', ''); await cargar(); }
+    } finally { ok.disabled = false; if (!ok.hidden) ok.textContent = '🖊️ Firmar el acta'; }
+  };
+  await cargar();
+}
+
+// ---------- ⬇️ Excel ----------
+// Las actas se traen por tramos de fechas (la base devuelve hasta 5.000 por consulta).
+async function dotTraerTodo(fn, desde, hasta, extra) {
+  const d = await dotRpc(fn, { p_desde: desde || null, p_hasta: hasta || null, ...extra });
+  if (!d.recortado) return d.filas || [];
+  const a = desde || '2018-01-01'; const b = hasta || ((_dot.ex && _dot.ex.hoy) || hoyServidor());
+  const dias = Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+  if (dias < 1) return d.filas || [];
+  const mitad = dotSumarDias(a, Math.floor(dias / 2));
+  const [x, y] = await Promise.all([dotTraerTodo(fn, a, mitad, extra), dotTraerTodo(fn, dotSumarDias(mitad, 1), b, extra)]);
+  return [...y, ...x];
+}
+// Todos los movimientos de esos filtros, en el orden de la hoja (renglón del Excel; lo del ERP después)
+async function dotMovTodos(o) {
+  const filas = [];
+  let despues = null;
+  for (let i = 0; i < 60; i++) {
+    const d = await dotMovRpc(dotMovArgs(o, { p_orden: 'asc', p_despues: despues }));
+    filas.push(...(d.filas || []));
+    if (d.sin292) {   // sin sql/292: por tramos de fechas y se ordena aquí
+      if (d.recortado) {
+        const todo = await dotTraerTodo('dot_movimientos_lista', o.desde, o.hasta, { p_q: o.q || null, p_tipo: o.tipo || null });
+        const filt = (await dotMovRpcLocal(todo, dotMovArgs(o)));
+        return { filas: filt.sort((a, b) => a.orden_hoja - b.orden_hoja), sin292: true };
+      }
+      return { filas, sin292: true };
+    }
+    if (!d.hay_mas || !(d.filas || []).length) break;
+    despues = d.filas[d.filas.length - 1].orden_hoja;
+  }
+  return { filas, sin292: false };
+}
+// (sin sql/292) los filtros de prenda, talla, periodo… sobre filas ya traídas
+function dotMovRpcLocal(filas, args) {
+  const vac = (v) => v == null || v === '';
+  return filas.filter((x) => DOT_MOV_CAMPOS.every(([k, c]) => { const w = args['p_' + k]; return !w || (w === DOT_VACIO ? vac(x[c]) : x[c] === w); })
+    && (!args.p_referencia || x.referencia === args.p_referencia))
+    .map((x) => ({ ...x, orden_hoja: x.fila_excel != null ? Number(x.fila_excel) : 100000000 + Number(x.id) }));
+}
+// Una celda como en la hoja: la fecha como fecha; si en el Excel el valor era un texto que no se pudo leer como
+// número o fecha, el texto original (excel_texto)
+function dotCelda(x, col, campo, tipo) {
+  const v = x[campo];
+  if (v == null || v === '') {
+    const orig = x.excel_texto && x.excel_texto[col];
+    return orig != null ? orig : '';
+  }
+  return tipo === 'f' ? (celdaFechaXlsx(v) || v) : v;
+}
+// ⬇️ «Copia de movimientos» tal cual: las 30 columnas con sus nombres, en el orden de la hoja
+async function dotExcelHoja(o) {
+  const { filas, sin292 } = await dotMovTodos(o);
+  const aoa = [DOT_HOJA_MOV.map(([c]) => c)];
+  filas.forEach((x) => aoa.push(DOT_HOJA_MOV.map(([c, campo, tipo]) => dotCelda(x, c, campo, tipo))));
+  const hoy = (_dot.ex && _dot.ex.hoy) || hoyServidor();
+  const filtrado = !!(o.desde || o.hasta || o.q || o.tipo || o.ref || DOT_MOV_CAMPOS.some(([k]) => o[k]));
+  await _xlsxDescargar([{ name: 'Copia de movimientos', aoa, filtro: true }], `KARDEX movimientos${filtrado ? ' (filtrado)' : ''} ${hoy}.xlsx`);
+  if (sin292) toast('Sin sql/292 en la base, la columna FIRMA sale vacía.', 'err');
+  return filas.length;
+}
+// ⬇️ Existencias con las columnas de la hoja interm (y su «Script QR»), más lo que entró, salió y hay
+async function dotExcelExist(filas, nombre) {
+  const f = celdaFechaXlsx;
+  const hoy = (_dot.ex && _dot.ex.hoy) || hoyServidor();
+  const aoa = [['PRENDA', 'ID_REFERENCIA PRENDA', 'TALLA', 'PROVEEDOR', 'GRUPO BENEFICIARIO', 'FACTURA', 'FECHA FACTURA', 'VALOR UNITARIO',
+    'VALOR IVA INCLUIDO', 'TOTA VALOR', 'SEXO', 'ESTADO', 'Script QR', 'ENTRÓ', 'SALIÓ', 'EXISTENCIA', 'VALOR DE LA EXISTENCIA', 'ÚLTIMO MOVIMIENTO']];
+  filas.forEach((r) => aoa.push([r.prenda, r.referencia, r.talla, r.proveedor, r.grupo_beneficiario, r.factura, f(r.fecha_factura) || '',
+    r.valor_unitario, r.valor_iva, r.total_valor, r.sexo, r.estado, DOT_QR_URL + dotEncodeUrl(r.referencia),
+    r.entradas, r.salidas, r.existencia, Math.round(r.existencia * Number(r.total_valor || 0) * 100) / 100, f(r.ultimo) || ''].map((v) => (v == null ? '' : v))));
+  await _xlsxDescargar([{ name: 'Existencias', aoa, filtro: true }], `dotacion_${nombre}_${hoy}.xlsx`);
+}
+async function dotExcel() {
+  const f = celdaFechaXlsx;
+  const hoy = (_dot.ex && _dot.ex.hoy) || hoyServidor();
+  if (_dot.pest === 'mov') { await dotExcelHoja(_dot.mov); return; }
+  if (_dot.pest === 'actas') {
+    const A = _dot.act;
+    const filas = await dotTraerTodo('dot_actas_lista', A.desde, A.hasta, { p_q: A.q || null });
+    const aoa = [['FECHA Y HORA', 'NOMBRE PERSONA', 'CEDULA', 'CARGO', 'PROPIETARIO', 'PERIODO ENTREGADO', 'AÑO', 'TIPO', 'TOTAL PRENDAS', 'DESCRIPCION PRENDAS',
+      'CORREO PROPIETARIO', 'CELULAR PROPIETARIO', 'FIRMA', 'ENCARGADO', 'ADJUNTO', 'ORIGEN']];
+    filas.forEach((a) => aoa.push([f(a.fecha_hora) || '', a.nombre, a.cedula, a.cargo, a.propietario, a.periodo, a.anio, a.tipo, a.total_prendas, a.descripcion,
+      a.correo_propietario, a.celular_propietario, a.firma_png ? 'Firmada en el ERP' : (a.firma_ruta || ''), a.encargado, a.adjunto, a.origen].map((v) => (v == null ? '' : v))));
+    await _xlsxDescargar([{ name: 'Actas de entrega', aoa, filtro: true }], `dotacion_actas_${hoy}.xlsx`);
+    return;
+  }
+  if (_dot.pest === 'bonos') {
+    const aoa = [['FECHA RECIBIDO', 'EMPLEADO', 'CEDULA', 'CARGO', 'VALOR', 'DESCRIPCION DE BONO ENTREGADO', 'FIRMA']];
+    (_dot.bonos || []).forEach((b) => aoa.push([f(b.fecha_recibido) || '', b.empleado, b.cedula, b.cargo, b.valor, b.descripcion, b.firma].map((v) => (v == null ? '' : v))));
+    await _xlsxDescargar([{ name: 'Bonos', aoa, filtro: true }], `dotacion_bonos_${hoy}.xlsx`);
+    return;
+  }
+  await dotExcelExist(dotExistFiltradas().slice().sort(dotOrdenar), 'existencias');
 }
 
 // ---------- 📷 Foto y 📁 papelería del empleado en la ficha (sql/215) ----------

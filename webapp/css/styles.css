@@ -6605,3 +6605,149 @@ body:has(#nmi-modal) .toast { z-index: 2600; }
   .liq-tabla-wrap .liq-tabla .liq-pago-chip { white-space: nowrap; }
   .liq-tabla-wrap { -webkit-overflow-scrolling: touch; }
 }
+
+/* ---------- 👕 Dotación · Kardex de uniformes (sql/291) ---------- */
+.app:has(#dot-view:not([hidden])) { height: 100%; }
+.app:has(#dot-view:not([hidden])) .main { overflow: hidden; }
+.dot-res { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.dot-kpi { background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 7px 12px; font-size: 13px; color: var(--muted); }
+.dot-kpi b { color: var(--text); font-size: 15px; }
+button.dot-kpi-neg { background: #fef2f2; border-color: #fecaca; color: #991b1b; cursor: pointer; font: inherit; font-size: 13px; }
+button.dot-kpi-neg b { color: #991b1b; }
+.dot-porprenda { border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; margin-bottom: 12px; background: #fff; }
+.dot-porprenda > summary { cursor: pointer; font-weight: 600; font-size: 13.5px; }
+.dot-pp { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.dot-pp-fila { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; border-top: 1px solid #f1f0ee; padding-top: 6px; }
+.dot-pp-n { min-width: 220px; font-size: 13px; }
+.dot-pp-t { display: flex; flex-wrap: wrap; gap: 4px; }
+.dot-talla { border: 1px solid #dbe3ee; background: #f5f8fc; border-radius: 999px; padding: 2px 9px; font-size: 12px; cursor: pointer; color: var(--text); }
+.dot-talla b { color: var(--primary); margin-left: 2px; }
+.dot-talla.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.dot-talla.on b { color: #fff; }
+.dot-filtros select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 13px; background: var(--surface); }
+.dot-quitar { border: 0; cursor: pointer; font: inherit; font-size: 12px; }
+.dot-cuenta { font-size: 12.5px; margin: 2px 0 8px; }
+.dot-wrap { overflow-x: auto; border: 1px solid #e7e5e4; border-radius: 12px; background: #fff; -webkit-overflow-scrolling: touch; }
+.dot-tabla { width: 100%; table-layout: auto; border-collapse: collapse; font-size: 12.5px; }
+.dot-tabla th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 600; background: #fafbfd; position: sticky; top: 0; z-index: 1; }
+.dot-tabla th, .dot-tabla td { padding: 6px 8px; border-bottom: 1px solid #efeeeb; vertical-align: top; }
+.dot-tabla td small { display: block; color: var(--muted); font-size: 11px; }
+.dot-tabla .n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dot-tabla tr.dot-neg td { background: #fef2f2; }
+.dot-tabla tr.dot-cero td { color: #94a3b8; }
+.dot-ref { font-family: ui-monospace, Consolas, monospace; font-size: 10.5px !important; overflow-wrap: anywhere; }
+.dot-lineas .dot-ref { display: block; }
+.dot-nota { display: block; color: #92400e; }
+.dot-rojo { color: #b91c1c; }
+.modal-card.dot-card { max-width: 720px; }
+.modal-card.dot-card-ancha { max-width: 980px; }
+.dot-mbody { max-height: 74vh; }
+.dot-err { color: #b91c1c; font-size: 13px; }
+.dot-modo { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+.dot-sub { font-weight: 600; font-size: 13px; margin: 14px 0 6px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dot-form-tabla input, .dot-form-tabla select { padding: 6px 8px !important; font-size: 13px; }
+.dot-form-tabla td { vertical-align: middle; }
+.dot-in-num { width: 92px !important; text-align: right; }
+.dot-in-corto { width: 86px !important; }
+.dot-x { width: 28px; height: 28px; font-size: 13px; background: #f1f5f9; color: #475569; }
+.dot-lineas { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.dot-lineas li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 10px; padding: 7px 10px; background: #fafbfd; }
+.dot-lineas li > span { flex: 1 1 260px; min-width: 0; font-size: 13px; }
+.dot-lineas li label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.dot-nov { margin-top: 12px; }
+.dot-totales { margin-top: 8px; font-size: 13.5px; }
+.dot-quien { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.dot-quien .pf-aviso { margin-top: 0; }
+.dot-hist summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
+.dot-lista { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; }
+.dot-canvas { height: 130px; }
+.dot-firma-img { max-width: 100%; max-height: 180px; border: 1px dashed #cbd5e1; border-radius: 10px; background: #fff; display: block; margin-top: 4px; }
+/* segunda vuelta (29/12): filtros con su nombre, grupos por prenda, casillas, QR y etiquetas */
+.dot-ref, .dot-id { white-space: pre-wrap; }
+.dot-id { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; overflow-wrap: anywhere; color: #1f2937; }
+.dot-tabla td small.dot-id { color: #475569; font-size: 10.5px; }
+.dot-id-grande { display: block; font-size: 14px; font-weight: 600; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; margin: 4px 0; }
+.dot-filtros { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; margin-bottom: 10px; padding: 10px 12px; background: #fff; border: 1px solid var(--border); border-radius: 12px; }
+.dot-salto { flex-basis: 100%; height: 0; }
+.dot-f { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--muted); font-weight: 600; min-width: 130px; }
+.dot-f.dot-f-c { min-width: 96px; }
+.dot-f.dot-f-q { flex: 1 1 240px; }
+.dot-f select, .dot-f input { padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 13px; font-weight: 400; color: var(--text); background: var(--surface); min-width: 0; }
+.dot-rapido { display: inline-flex; gap: 6px; flex-wrap: wrap; align-self: flex-end; }
+.dot-limpiar { align-self: flex-end; }
+.dot-chips { margin: -2px 0 10px; }
+.dot-selbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; margin-bottom: 10px; border-radius: 12px; background: #eff6ff; border: 1px solid #bfdbfe; font-size: 13px; position: sticky; top: 0; z-index: 3; }
+.dot-selbar[hidden] { display: none; }
+.dot-cuenta-fila { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 8px; }
+.dot-cuenta-fila .dot-cuenta { margin: 0; }
+.dot-tabla .dot-ck { width: 30px; text-align: center; }
+.dot-tabla .dot-ck input { width: 16px; height: 16px; cursor: pointer; accent-color: var(--primary); }
+.dot-tabla tr.dot-grupo td { background: #f1f5f9; border-top: 2px solid #e2e8f0; font-size: 13px; padding-top: 7px; padding-bottom: 7px; }
+.dot-tabla tr.dot-sel td { background: #eff6ff; }
+.dot-tabla .dot-acc { white-space: nowrap; }
+.dot-tabla .dot-acc .btn { margin: 1px 0; }
+.dot-kx-ref { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; font-size: 12.5px; }
+.dot-busca { display: flex; gap: 6px; align-items: stretch; }
+.dot-busca input { flex: 1 1 auto; min-width: 0; }
+.dot-busca .btn { padding: 6px 12px; font-size: 16px; }
+.dot-varia { display: inline-flex; align-items: center; gap: 4px; margin: 4px 6px 0 0; }
+.dot-qr-caja { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+.dot-qr-img canvas { display: block; width: 260px; height: 260px; image-rendering: pixelated; border: 1px solid #e2e8f0; border-radius: 10px; }
+.dot-qr-datos { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+.dot-qr-datos .pf-aviso { margin: 4px 0 0; }
+.dot-qr-lleva { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; font-size: 12.5px; }
+.dot-qr-bts { display: flex; gap: 8px; flex-wrap: wrap; }
+/* sql/293: la firma va aparte, inactivos y cuántas hay de cada QR */
+.dot-badge { display: inline-block; min-width: 18px; padding: 0 6px; margin-left: 4px; border-radius: 9px; background: #f59e0b; color: #fff;
+  font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+.pf-aviso.dot-ayuda { background: #eff6ff; color: #1e3a8a; border-color: #bfdbfe; font-size: 13px; }
+.chip.dot-tag { margin-left: 4px; font-size: 11px; white-space: nowrap; }
+.dot-stock { display: flex; gap: 14px; align-items: center; margin: 8px 0; padding: 10px 14px; border-radius: 12px;
+  background: #ecfdf5; border: 2px solid #86efac; }
+.dot-stock.dot-stock-no { background: #fef2f2; border-color: #fca5a5; }
+.dot-stock-num { display: flex; flex-direction: column; align-items: center; min-width: 86px; line-height: 1.1; color: #166534; }
+.dot-stock-no .dot-stock-num { color: #991b1b; }
+.dot-stock-num span { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.dot-stock-num b { font-size: 40px; font-weight: 800; }
+.dot-stock-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 13.5px; }
+.dot-stock-txt .dot-id { font-size: 12px; }
+.dot-stock-q { font-size: 14px; }
+.dot-quien-no { background: #fef2f2; }
+.dot-pend-aviso .btn { margin-left: 6px; }
+.dot-firma-decl { margin: 12px 0 4px; padding: 10px 12px; border-left: 4px solid var(--primary); background: #f8fafc; font-size: 14px; }
+.dot-tabla tr.dot-noent td { background: #fffbeb; }
+.dot-tabla tr.dot-noent .field { margin-bottom: 6px; }
+.dot-firma-tabla .dot-firma-cant b { font-size: 16px; }
+@media (max-width: 760px) {
+  .dot-stock-num b { font-size: 32px; }
+  .dot-firma-tabla td:first-child { min-width: 170px; max-width: 210px; white-space: normal; }
+  .dot-pp-n { min-width: 0; flex-basis: 100%; }
+  .dot-tabla { width: max-content; min-width: 100%; font-size: 12px; }
+  .dot-form-tabla { width: max-content; }
+  .dot-kpi { font-size: 12px; padding: 6px 10px; }
+  .dot-f, .dot-f.dot-f-c { min-width: calc(50% - 6px); flex: 1 1 calc(50% - 6px); }
+  .dot-f.dot-f-q { flex-basis: 100%; }
+  .dot-qr-img canvas { width: 220px; height: 220px; }
+}
+
+/* ---------- 🧪 Modo local (localhost): sin el logo y azul en vez del rojo de la marca; lo demás igual y funcionando ---------- */
+html.modo-local {
+  --primary: #1D4ED8;
+  --primary-dark: #1E3A8A;
+  --primary-2: #3B82F6;
+  --grad: linear-gradient(135deg, #2563EB 0%, #1D4ED8 55%, #1E40AF 100%);
+  --grad-soft: linear-gradient(135deg, #eff6ff, #dbeafe);
+  --border: #dde3ee;
+  --shadow: 0 10px 30px rgba(29,78,216,.12);
+  --shadow-sm: 0 2px 8px rgba(29,78,216,.10);
+}
+.modo-local img[src$="icons/logo.png"] { display: none !important; }
+.modo-local .topbar-logo::after { content: '🧪 LOCAL'; font-size: 11px; font-weight: 800; letter-spacing: .05em; color: #1D4ED8; }
+.modo-local .brand::before { content: '🧪 MODO LOCAL'; display: block; text-align: center; font-size: 26px; font-weight: 900; letter-spacing: .04em; color: #1D4ED8; }
+.modo-local .brand::after { content: 'Misma base de datos que la app publicada'; display: block; text-align: center; font-size: 12px; color: var(--muted); margin-top: 4px; }
+/* sombras y brillos que tenían el rojo escrito a mano */
+.modo-local .login-card button { box-shadow: 0 8px 20px rgba(29,78,216,.32); }
+.modo-local .btn-primary { box-shadow: 0 8px 18px rgba(29,78,216,.30); }
+.modo-local .topbar { box-shadow: 0 4px 20px rgba(29,78,216,.30); }
+.modo-local .cal-day.cal-sel { box-shadow: 0 4px 12px rgba(29,78,216,.35); }
+.modo-local .edit-form input:focus, .modo-local .edit-form select:focus, .modo-local .edit-form textarea:focus { box-shadow: 0 0 0 3px rgba(29,78,216,.15); }
