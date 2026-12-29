@@ -25876,6 +25876,15 @@ async function vrsExcel() {
 //    no deja firmar si la lista no es exactamente lo pendiente. Lo que salió y no se entregó vuelve al inventario
 //    con «No se entregó» (un reintegro con el motivo).
 //  · Al leer o escoger una prenda, la entrega le pregunta a la base cuántas hay EN ESE MOMENTO (dot_existencia_ref).
+// Cuarta vuelta (29/12/2026, sql/298): «que le diga el stock real que hay de esa prenda» y que la factura llegue sola.
+//  · La misma prenda y talla suele estar en varias facturas (101 de las 173 con existencia, hasta 7). Al leer o
+//    escoger una prenda, la entrega dice en grande cuántas hay de ESA PRENDA Y TALLA en bodega (todas sus facturas,
+//    contado en la base) y cuánto hay en cada factura, la más vieja primero; es la cuenta de «Lo que hay por prenda y
+//    talla» de Existencias.
+//  · La lista trae cada prenda y talla («todas las facturas»): al escogerla, la prenda sale de la factura más vieja
+//    que tenga. Con el QR sale de la factura de esa bolsa. Si la factura no alcanza (o ya no tiene), lo que falta
+//    sigue con la factura más vieja que tenga, y el aviso lo dice. Cada salida lleva su factura (como en el Excel).
+//  · El ingreso ya era UNA factura (número, fecha y proveedor) para todas las prendas que se montan.
 // ===================================================================================
 const DOT_PERIODOS = ['PERIODO 1 ABRIL', 'PERIODO 2 AGOSTO', 'PERIODO 3 DICIEMBRE'];
 const DOT_TIPOS = [['ENTREGA', '👕 Entrega'], ['VENTA', '💵 Venta'], ['OBSEQUIO', '🎁 Obsequio']];
@@ -26679,7 +26688,7 @@ async function dotIngresoAbrir() {
       <datalist id="dot-dl-prov">${(_dot.ex.proveedores || []).map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
       <datalist id="dot-dl-prenda">${(_dot.ex.prendas || []).map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
       <datalist id="dot-dl-talla">${['UNICA', ...DOT_TALLAS, ...Array.from({ length: 27 }, (_, i) => String(6 + i * 2))].map((t) => `<option value="${t}">`).join('')}</datalist>
-      <div class="dot-sub">Prendas de la factura <small class="muted">· la referencia queda como en el Excel: «PRENDA TALLA talla FACTURA PROVEEDOR»</small></div>
+      <div class="dot-sub">Prendas de esta factura <small class="muted">· una sola factura para todas: cada prenda queda con su referencia «PRENDA TALLA talla FACTURA PROVEEDOR» y, al entregarla, la salida lleva esta factura sola</small></div>
       <div data-lineas></div>
       <button type="button" class="btn btn-sm" data-mas>＋ Otra prenda</button>
     </div>
@@ -26851,13 +26860,51 @@ function dotStockHtml(r, o = {}) {
       <small class="muted">${o.cache ? 'Según lo cargado en la página: no se pudo preguntar a la base.' : hora ? `Contado en la base a las ${esc(hora)}` : ''}</small></div></div>`;
 }
 
+// 👕 La prenda y talla de una referencia (como «Lo que hay por prenda y talla» de Existencias)
+const dotGk = (prenda, talla) => `${prenda == null ? '' : prenda}\u0001${talla == null ? '' : talla}`;
+// La factura más vieja primero (sin fecha, al final)
+const dotOrdenFactura = (a, b) => String(a.fecha_factura || '9999').localeCompare(String(b.fecha_factura || '9999'))
+  || String(a.factura || '').localeCompare(String(b.factura || '')) || String(a.referencia || '').localeCompare(String(b.referencia || ''));
+// Lo que hay de una prenda y talla según lo cargado en la página (mientras la base responde, o si no tiene sql/298)
+function dotGrupoLocal(prenda, talla) {
+  const fs = ((_dot.ex && _dot.ex.filas) || []).filter((r) => r.prenda === prenda && r.talla === talla && r.existencia > 0)
+    .map((r) => ({ referencia: r.referencia, factura: r.factura, fecha_factura: r.fecha_factura, proveedor: r.proveedor, existencia: Number(r.existencia) }))
+    .sort(dotOrdenFactura);
+  return { prenda, talla, existencia: fs.reduce((s, f) => s + f.existencia, 0), facturas: fs, cache: true };
+}
+// 📦 En la entrega: cuánto hay de ESA PRENDA Y TALLA en bodega (todas sus facturas), en cuál factura y cuántas quedan
+function dotStockGrupoHtml(g, o = {}) {
+  const fs = g.facturas || [];
+  const hay = Number(g.existencia || 0);
+  const salen = o.salen || {};   // referencia → unidades que salen en esta entrega
+  const sale = Object.values(salen).reduce((s, n) => s + (Number(n) || 0), 0);
+  const quedan = hay - sale;
+  const hora = g.en && !g.cache ? new Date(g.en).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+  const mal = hay <= 0 || quedan < 0;
+  const tiene = o.ref && fs.some((f) => f.referencia === o.ref);
+  return `<div class="dot-stock dot-stock-g${mal ? ' dot-stock-no' : ''}" data-stock-ref>
+    <div class="dot-stock-num"><span>Hay</span> <b>${dotN(hay)}</b> <span>en bodega</span></div>
+    <div class="dot-stock-txt"><span><b>${esc(g.prenda || '')}</b> talla <b>${esc(g.talla || '')}</b>
+        <span class="muted">· ${!fs.length ? 'ninguna factura tiene' : fs.length === 1 ? 'en 1 factura' : `en ${dotN(fs.length)} facturas`}</span></span>
+      ${sale ? `<span class="dot-stock-q">${quedan < 0 ? `⛔ No alcanza: se piden ${dotN(sale)}` : `Con esta entrega salen ${dotN(sale)} y quedan <b>${dotN(quedan)}</b>`}</span>` : ''}
+      ${fs.length ? `<ul class="dot-stock-fact" aria-label="Lo que hay por factura">${fs.map((f) => { const s = Number(salen[f.referencia] || 0);
+        return `<li class="${f.referencia === o.ref ? 'dot-esta' : ''}${s ? ' dot-sale' : ''}"><span>🧾 <b>${esc(f.factura || 'Sin factura')}</b>${f.fecha_factura ? ` <small>${esc(fechaLegible(f.fecha_factura))}</small>` : ''}${f.proveedor ? ` <small class="muted">· ${esc(f.proveedor)}</small>` : ''}</span>
+          <span class="dot-sf-n">hay <b>${dotN(f.existencia)}</b>${s ? ` · salen <b>${dotN(s)}</b>` : ''}</span></li>`; }).join('')}</ul>
+        <small class="muted">Por factura, de la más vieja a la más nueva. Si la factura escogida no alcanza, sigue con la más vieja que tenga.</small>` : ''}
+      ${o.ref ? `<small>${tiene ? 'Leída o escogida:' : '<span class="dot-rojo">Esta factura ya no tiene existencia:</span>'} <span class="dot-id">${esc(o.ref)}</span></small>` : ''}
+      ${o.porFirmar ? `<small class="muted">De esa factura salieron además ${dotN(o.porFirmar)} que esperan la firma de quien las recibió (ya no están en bodega).</small>` : ''}
+      <small class="muted">${g.pendiente ? 'Preguntando a la base cuántas hay…' : g.falla ? 'Según lo cargado en la página: no se pudo preguntar a la base.'
+        : g.cache ? 'Según lo cargado en la página.' : hora ? `Contado en la base a las ${esc(hora)}` : ''}</small></div></div>`;
+}
+
 // ---------- ➖ Entrega: las prendas SALEN del inventario; la firma va aparte (🖊️ Por firmar) ----------
 async function dotEntregaAbrir() {
   await dotCargarExist(false);
   if (!_dot.ex) { toast('No se pudo leer la dotación.', 'err'); return; }
   const m = dotModal('dot-ent-modal', '➖ Entrega de dotación · salida del inventario', 'dot-card-ancha');
   const per0 = _dot.ex.periodo || { periodo: DOT_PERIODOS[2], anio: String(new Date().getFullYear()) };
-  const st = { persona: null, puede: true, lineas: [], n: 0, ultima: null };
+  // grupos: lo que dijo la base de cada prenda y talla (sql/298); gmap: las opciones «prenda · talla» de la lista
+  const st = { persona: null, puede: true, lineas: [], n: 0, ultima: null, grupos: new Map(), porFirmar: {}, gmap: new Map() };
   const body = m.querySelector('.dot-mbody');
   const ok = m.querySelector('[data-ok]');
   const conExist = () => (_dot.ex.filas || []).filter((r) => r.existencia > 0);
@@ -26871,12 +26918,13 @@ async function dotEntregaAbrir() {
     </div>
     <div data-quien class="dot-quien"></div>
     <div class="dot-sub">Prendas</div>
-    <label class="field full"><span>Escribe la prenda o la talla, o lee el QR de la bolsa con la pistola o con 📷: sale cuántas hay en la bodega</span>
+    <label class="field full"><span>Escribe la prenda y la talla, o lee el QR de la bolsa con la pistola o con 📷: sale cuántas hay en bodega de esa prenda y talla, y en qué factura</span>
       <span class="dot-busca"><input data-e="busca" list="dot-dl-con" placeholder="Ej. camisa azul hombre 40" autocomplete="off">
       <button type="button" class="btn" data-camara title="Leer el QR con la cámara">📷</button></span></label>
     <datalist id="dot-dl-con"></datalist>
     <div data-varias></div>
     <div data-stock></div>
+    <div class="pf-aviso ambar dot-repartio" data-aviso hidden></div>
     <div data-lineas></div>
     <label class="field full dot-nov"><span data-novlbl>Novedades (opcional)</span><textarea data-e="nov" rows="2"></textarea></label>
     <div class="pf-aviso verde" data-cont hidden></div>`;
@@ -26884,16 +26932,37 @@ async function dotEntregaAbrir() {
   const camara = body.querySelector('[data-camara]');
   // Persona que no puede recibir: no se escanea ni se guarda nada
   const bloquear = (si) => { st.puede = !si; busca.disabled = si; camara.disabled = si; ok.disabled = si; };
+  // La lista: primero cada prenda y talla («todas las facturas»: sale de la más vieja) y después cada factura (su QR)
   const pintarDl = () => {
-    body.querySelector('#dot-dl-con').innerHTML = conExist().map((r) => `<option value="${esc(r.referencia)}">${esc(`${r.prenda || ''} · talla ${r.talla || ''} · hay ${r.existencia}`)}</option>`).join('');
+    const con = conExist().slice().sort((a, b) => String(a.prenda || '').localeCompare(String(b.prenda || ''), 'es')
+      || dotTallaOrden(a.talla) - dotTallaOrden(b.talla) || String(a.talla || '').localeCompare(String(b.talla || '')) || dotOrdenFactura(a, b));
+    const grupos = new Map();
+    con.forEach((r) => {
+      const k = dotGk(r.prenda, r.talla);
+      const g = grupos.get(k) || { prenda: r.prenda, talla: r.talla, hay: 0, n: 0 };
+      g.hay += r.existencia; g.n += 1; grupos.set(k, g);
+    });
+    st.gmap = new Map();
+    const opts = [];
+    grupos.forEach((g) => {
+      const v = `${g.prenda || ''} · talla ${g.talla || ''} · todas las facturas`;
+      st.gmap.set(dotRefNorm(v), g);
+      opts.push(`<option value="${esc(v)}">${esc(`hay ${g.hay} en bodega${g.n > 1 ? ` en ${g.n} facturas: sale de la más vieja` : ''}`)}</option>`);
+    });
+    con.forEach((r) => opts.push(`<option value="${esc(r.referencia)}">${esc(`${r.prenda || ''} · talla ${r.talla || ''} · factura ${r.factura || '—'} · hay ${r.existencia}`)}</option>`));
+    body.querySelector('#dot-dl-con').innerHTML = opts.join('');
   };
+  const gkL = (l) => dotGk(l.prenda, l.talla);
+  const grupoDe = (prenda, talla) => st.grupos.get(dotGk(prenda, talla)) || dotGrupoLocal(prenda, talla);
+  const usados = (ref) => st.lineas.filter((x) => x.referencia === ref).reduce((s, x) => s + (Number(x.cantidad) || 0), 0);
+  const aviso = (t) => { const a = body.querySelector('[data-aviso]'); a.hidden = !t; a.innerHTML = t || ''; };
   const sumaSalen = () => st.lineas.reduce((s, l) => s + (Number(l.cantidad) || 0), 0);
   const quedanTxt = (l) => { const q = l.hay - (Number(l.cantidad) || 0); return { q, cls: q < 0 ? 'dot-rojo' : '' }; };
   const pintarLineas = () => {
     body.querySelector('[data-lineas]').innerHTML = st.lineas.length ? `<ul class="dot-lineas">${st.lineas.map((l, i) => { const { q, cls } = quedanTxt(l);
       return `<li>
-        <span><b>${esc(l.prenda || '')}</b> talla ${esc(l.talla || '')} <small class="muted">· hay <b data-hay="${i}">${dotN(l.hay)}</b> · quedan <b data-quedan="${i}" class="${cls}">${dotN(q)}</b></small><small class="dot-ref">${esc(l.referencia)}</small></span>
-        <label>Cantidad <input type="number" min="1" max="${l.hay}" step="1" value="${l.cantidad}" data-cant="${i}" class="dot-in-num"></label>
+        <span><b>${esc(l.prenda || '')}</b> talla ${esc(l.talla || '')} <small class="muted">· 🧾 factura <b data-fac="${i}">${esc(l.factura || 'sin factura')}</b> · hay <b data-hay="${i}">${dotN(l.hay)}</b> · quedan <b data-quedan="${i}" class="${cls}">${dotN(q)}</b></small><small class="dot-ref">${esc(l.referencia)}</small></span>
+        <label>Cantidad <input type="number" min="1" step="1" value="${l.cantidad}" data-cant="${i}" class="dot-in-num"></label>
         <button type="button" class="icon-btn dot-x" data-quitar="${i}" aria-label="Quitar">✕</button></li>`; }).join('')}</ul>
       <div class="dot-totales">Salen <b data-total>${dotN(sumaSalen())}</b> prenda(s) del inventario</div>`
       : '<div class="muted dp-vacio">Busca las prendas arriba.</div>';
@@ -26902,41 +26971,127 @@ async function dotEntregaAbrir() {
     const caja = body.querySelector('[data-stock]');
     const u = st.ultima;
     if (!u) { caja.innerHTML = ''; return; }
-    const l = st.lineas.find((x) => x.referencia === u.referencia);
-    caja.innerHTML = dotStockHtml({ ...u, existencia: l ? l.hay : u.existencia }, { en: u.en, cache: u.cache, sale: l ? Number(l.cantidad) || 0 : null });
+    const k = dotGk(u.prenda, u.talla);
+    const salen = {};
+    st.lineas.forEach((l) => { if (gkL(l) === k) salen[l.referencia] = (salen[l.referencia] || 0) + (Number(l.cantidad) || 0); });
+    // mientras la base no ha contestado por esa prenda y talla, se ve lo cargado en la página y que se está preguntando
+    const g = st.grupos.get(k) || { ...dotGrupoLocal(u.prenda, u.talla), pendiente: true };
+    caja.innerHTML = dotStockGrupoHtml(g, { ref: u.referencia, salen, porFirmar: st.porFirmar[u.referencia] || 0 });
   };
-  // Cuántas hay EN ESTE MOMENTO (la base), no lo que se cargó al abrir la página
+  // Lo que no alcanza en la factura de la línea sigue con las otras facturas de la misma prenda y talla, la más vieja
+  // primero. Todo o nada: si entre todas no alcanza, no se mueve nada y queda el «No alcanza».
+  const repartir = (l) => {
+    const hayAqui = Math.max(0, Number(l.hay) || 0);
+    const exceso = (Number(l.cantidad) || 0) - hayAqui;
+    if (!(exceso > 0)) return { msg: '', falta: 0 };
+    const plan = [];
+    let resta = exceso;
+    for (const f of grupoDe(l.prenda, l.talla).facturas || []) {
+      if (resta <= 0) break;
+      if (f.referencia === l.referencia) continue;
+      const libre = Number(f.existencia) - usados(f.referencia);
+      if (libre > 0) { const toma = Math.min(libre, resta); plan.push([f, toma]); resta -= toma; }
+    }
+    if (resta > 0) return { msg: '', falta: exceso };
+    plan.forEach(([f, toma]) => {
+      const otra = st.lineas.find((x) => x.referencia === f.referencia);
+      if (otra) otra.cantidad = (Number(otra.cantidad) || 0) + toma;
+      else st.lineas.splice(st.lineas.indexOf(l) + 1, 0, { referencia: f.referencia, prenda: l.prenda, talla: l.talla, factura: f.factura,
+        fecha_factura: f.fecha_factura, hay: Number(f.existencia), cantidad: toma });
+    });
+    l.cantidad = hayAqui;
+    if (!(hayAqui > 0)) st.lineas.splice(st.lineas.indexOf(l), 1);
+    const lista = plan.map(([f, c]) => `<b>${esc(f.factura || 'sin factura')}</b> (${dotN(c)})`).join(' y ');
+    return { falta: 0, msg: `🧾 De la factura <b>${esc(l.factura || 'sin factura')}</b> ${hayAqui ? `hay ${dotN(hayAqui)}` : 'ya no hay'}: `
+      + `${exceso === 1 ? 'la prenda sale' : `${hayAqui ? 'las otras ' : 'las '}${dotN(exceso)} salen`} de ${plan.length === 1 ? 'la factura' : 'las facturas'} ${lista}, la más vieja que tiene.` };
+  };
+  const noAlcanza = (l) => {
+    const g = grupoDe(l.prenda, l.talla);
+    return `No alcanza: ${l.prenda} talla ${l.talla} — de esa prenda y talla hay ${dotN(g.existencia)} en bodega${g.facturas && g.facturas.length > 1 ? ` (en ${dotN(g.facturas.length)} facturas)` : ''}.`;
+  };
+  // Cuántas hay EN ESTE MOMENTO (la base): de la factura leída y de toda su prenda y talla (sql/298)
   const verStock = async (ref) => {
-    let info;
+    const fila = (_dot.ex.filas || []).find((x) => x.referencia === ref);
+    let prenda = fila ? fila.prenda : null; let talla = fila ? fila.talla : null;
+    let g; let ex = null;
     try {
       const d = await dotRpc('dot_existencia_ref', { p_referencia: ref });
-      info = { ...(d.ref || {}), referencia: ref, existencia: Number(d.existencia), por_firmar: Number(d.por_firmar || 0), en: d.en || new Date(), cache: false };
-      const fila = (_dot.ex.filas || []).find((x) => x.referencia === ref);
-      if (fila) fila.existencia = info.existencia;
+      ex = Number(d.existencia);
+      st.porFirmar[ref] = Number(d.por_firmar || 0);
+      if (d.ref) { prenda = d.ref.prenda; talla = d.ref.talla; }
+      if (fila) fila.existencia = ex;
+      if (d.grupo) {
+        g = { ...d.grupo, facturas: (d.grupo.facturas || []).map((f) => ({ ...f, existencia: Number(f.existencia) })), en: d.en || new Date(), cache: false };
+        prenda = g.prenda; talla = g.talla;
+        // lo cargado en la página se pone al día con lo que dijo la base
+        const vivas = new Map(g.facturas.map((f) => [f.referencia, f.existencia]));
+        (_dot.ex.filas || []).forEach((x) => {
+          if (x.prenda !== prenda || x.talla !== talla || x.referencia === ref) return;
+          if (vivas.has(x.referencia)) x.existencia = vivas.get(x.referencia); else if (x.existencia > 0) x.existencia = 0;
+        });
+      } else {
+        g = dotGrupoLocal(prenda, talla);   // la base todavía no tiene sql/298: la factura leída sí se contó en vivo
+      }
     } catch (_) {
-      const r = (_dot.ex.filas || []).find((x) => x.referencia === ref) || { referencia: ref };
-      info = { ...r, cache: true };
+      g = { ...dotGrupoLocal(prenda, talla), falla: true };
     }
-    const l = st.lineas.find((x) => x.referencia === ref);
-    if (l && !info.cache) l.hay = info.existencia;
-    st.ultima = info;
+    const k = dotGk(prenda, talla);
+    st.grupos.set(k, g);
+    const vivas = new Map((g.facturas || []).map((f) => [f.referencia, Number(f.existencia)]));
+    st.lineas.forEach((l) => {
+      if (gkL(l) !== k) return;
+      if (l.referencia === ref && ex != null) l.hay = ex;
+      else if (!g.cache) l.hay = vivas.has(l.referencia) ? vivas.get(l.referencia) : 0;
+    });
+    // si una factura ya no alcanza, lo que falta sigue con la más vieja que tenga
+    const msgs = [];
+    st.lineas.slice().forEach((l) => {
+      if (gkL(l) === k && st.lineas.includes(l) && Number(l.cantidad) > l.hay) { const x = repartir(l); if (x.msg) msgs.push(x.msg); }
+    });
     pintarLineas(); pintarStock();
-    if (l && Number(l.cantidad) > l.hay) dotModalError(m, `No alcanza: ${l.prenda} talla ${l.talla} — hay ${dotN(l.hay)}.`);
+    if (msgs.length) aviso(msgs.join('<br>'));
+    const corta = st.lineas.find((l) => gkL(l) === k && Number(l.cantidad) > l.hay);
+    if (corta) dotModalError(m, noAlcanza(corta));
   };
-  // La referencia EXACTA del texto leído (o la única que se lee igual), y que tenga existencia
+  // Una prenda más de esa factura (la referencia EXACTA leída o escogida). Si la factura no tiene, sigue con la más
+  // vieja de la misma prenda y talla; si ninguna tiene, avisa.
   let varias = [];
   const ponLinea = (r) => {
-    if (!(r.existencia > 0)) { st.ultima = { ...r, cache: true }; pintarStock(); verStock(r.referencia); return { ok: false, msg: `No hay existencia de esa referencia (hay ${dotN(r.existencia)}): ${r.referencia}` }; }
-    const ya = st.lineas.find((x) => x.referencia === r.referencia);
-    if (ya) ya.cantidad = Math.min(ya.hay, Number(ya.cantidad || 0) + 1);
-    else st.lineas.push({ referencia: r.referencia, prenda: r.prenda, talla: r.talla, hay: r.existencia, cantidad: 1 });
-    st.ultima = { ...r, cache: true };
-    pintarLineas(); pintarStock();
+    aviso('');
+    let l = st.lineas.find((x) => x.referencia === r.referencia);
+    const nueva = !l;
+    if (nueva) {
+      l = { referencia: r.referencia, prenda: r.prenda, talla: r.talla, factura: r.factura, fecha_factura: r.fecha_factura, hay: Number(r.existencia) || 0, cantidad: 0 };
+      st.lineas.push(l);
+    }
+    l.cantidad = (Number(l.cantidad) || 0) + 1;
+    const x = repartir(l);
+    st.ultima = { referencia: r.referencia, prenda: r.prenda, talla: r.talla };
+    if (x.falta > 0) {   // entre todas las facturas no alcanza: se deshace
+      l.cantidad = (Number(l.cantidad) || 0) - 1;
+      if (!(l.cantidad > 0) && st.lineas.includes(l)) st.lineas.splice(st.lineas.indexOf(l), 1);
+      pintarLineas(); pintarStock(); verStock(r.referencia);
+      const g = grupoDe(r.prenda, r.talla);
+      return { ok: false, msg: g.existencia > 0 ? `No alcanza: de ${r.prenda} talla ${r.talla} hay ${dotN(g.existencia)} en bodega y ya van todas en esta entrega.`
+        : `No hay existencia de ${r.prenda} talla ${r.talla} (hay ${dotN(r.existencia)} en esa factura): ${r.referencia}` };
+    }
+    pintarLineas(); pintarStock(); aviso(x.msg);
     verStock(r.referencia);
     return { ok: true };
   };
+  // Escogió «prenda · talla · todas las facturas»: sale de la factura más vieja que tenga
+  const ponGrupo = (gr) => {
+    const g = grupoDe(gr.prenda, gr.talla);
+    const fs = g.facturas || [];
+    const f = fs.find((x) => Number(x.existencia) - usados(x.referencia) > 0) || fs[0];
+    if (!f) return { ok: false, msg: `No hay existencia de ${gr.prenda} talla ${gr.talla}.` };
+    const fila = (_dot.ex.filas || []).find((x) => x.referencia === f.referencia) || {};
+    return ponLinea({ ...fila, ...f, prenda: g.prenda, talla: g.talla, existencia: Number(f.existencia) });
+  };
   const agregar = (txt, exacta) => {
     body.querySelector('[data-varias]').innerHTML = ''; varias = [];
+    const gr = st.gmap.get(dotRefNorm(txt));
+    if (gr) return ponGrupo(gr);
     const b = dotRefBuscar(txt, _dot.ex.filas || []);
     if (exacta && !(b.r && b.r.referencia === dotRefTexto(txt))) return { ok: false };
     if (!b.r) {
@@ -27000,7 +27155,8 @@ async function dotEntregaAbrir() {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.quitar != null) {
       const [l] = st.lineas.splice(Number(b.dataset.quitar), 1);
-      if (l && st.ultima && st.ultima.referencia === l.referencia) st.ultima = null;
+      if (l && st.ultima && dotGk(st.ultima.prenda, st.ultima.talla) === gkL(l) && !st.lineas.some((x) => gkL(x) === gkL(l))) st.ultima = null;
+      aviso(''); dotModalError(m, '');
       pintarLineas(); pintarStock(); return;
     }
     if (b.dataset.varia != null) {
@@ -27024,7 +27180,18 @@ async function dotEntregaAbrir() {
     const { q, cls } = quedanTxt(l);
     const sq = body.querySelector(`[data-quedan="${i}"]`); if (sq) { sq.textContent = dotN(q); sq.className = cls; }
     const tot = body.querySelector('[data-total]'); if (tot) tot.textContent = dotN(sumaSalen());
-    if (st.ultima && st.ultima.referencia === l.referencia) pintarStock();
+    if (st.ultima && dotGk(st.ultima.prenda, st.ultima.talla) === gkL(l)) pintarStock();
+  };
+  // Al terminar de escribir la cantidad: si la factura no alcanza, lo que falta sigue con la más vieja que tenga
+  body.onchange = (e) => {
+    const i = e.target.dataset.cant;
+    if (i == null) return;
+    const l = st.lineas[Number(i)]; if (!l) return;
+    l.cantidad = e.target.value;
+    const x = Number(l.cantidad) > l.hay ? repartir(l) : { msg: '', falta: 0 };
+    st.ultima = { referencia: l.referencia, prenda: l.prenda, talla: l.talla };
+    pintarLineas(); pintarStock(); aviso(x.msg);
+    dotModalError(m, x.falta > 0 ? noAlcanza(l) : '');
   };
   pintarDl(); pintarLineas();
   m.hidden = false;
@@ -27037,7 +27204,7 @@ async function dotEntregaAbrir() {
     for (const l of st.lineas) {
       const c = Number(l.cantidad);
       if (!(c >= 1) || !Number.isInteger(c)) return dotModalError(m, 'Revisa las cantidades: números enteros desde 1.');
-      if (c > l.hay) return dotModalError(m, `No alcanza: ${l.prenda} talla ${l.talla} — hay ${dotN(l.hay)}.`);
+      if (c > l.hay) return dotModalError(m, `No alcanza: ${l.prenda} talla ${l.talla} de la factura ${l.factura || '(sin factura)'} — hay ${dotN(l.hay)}. ${noAlcanza(l).replace(/^No alcanza: .*? — /, 'Y ')}`);
     }
     if (val('tipo') === 'VENTA' && !val('nov')) return dotModalError(m, 'En una venta escribe cómo se paga (por ejemplo, descuento de nómina).');
     if (!/^20\d\d$/.test(val('anio'))) return dotModalError(m, 'Revisa el año del periodo.');
@@ -27053,7 +27220,7 @@ async function dotEntregaAbrir() {
       cont.innerHTML = `✅ <b>${st.n}</b> salida(s) en esta sesión. Última: ${esc(d.nombre)} — salieron ${dotN(d.unidades)} prenda(s) y esperan su firma
         (en total tiene ${dotN(d.pendientes != null ? d.pendientes : d.unidades)} sin firmar).
         <button type="button" class="btn btn-sm btn-primary" data-firmar-ahora="${esc(d.cedula || st.persona.cedula)}">🖊️ Que firme ahora</button>`;
-      st.persona = null; st.lineas = []; st.ultima = null;
+      st.persona = null; st.lineas = []; st.ultima = null; st.grupos = new Map(); st.porFirmar = {}; aviso('');
       ced.value = ''; body.querySelector('[data-e="nov"]').value = ''; body.querySelector('[data-quien]').innerHTML = '';
       _dot.mov.d = null;
       await Promise.all([dotCargarExist(true), dotCargarPend(true)]);

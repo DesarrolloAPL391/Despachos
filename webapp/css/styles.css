@@ -6739,6 +6739,15 @@ button.dot-kpi-neg b { color: #991b1b; }
 .dot-stock-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 13.5px; }
 .dot-stock-txt .dot-id { font-size: 12px; }
 .dot-stock-q { font-size: 14px; }
+/* sql/298: en la entrega, lo que hay de la prenda y talla en todas sus facturas */
+.dot-stock-g { align-items: flex-start; }
+.dot-stock-fact { list-style: none; margin: 4px 0 2px; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.dot-stock-fact li { display: flex; justify-content: space-between; gap: 10px; padding: 3px 8px; border-radius: 6px; background: rgba(255, 255, 255, .65);
+  border: 1px solid rgba(22, 101, 52, .18); font-size: 12.5px; }
+.dot-stock-fact li.dot-esta { border-color: #16a34a; box-shadow: inset 3px 0 0 #16a34a; }
+.dot-stock-fact li.dot-sale { background: #fff; font-weight: 600; }
+.dot-stock-fact .dot-sf-n { white-space: nowrap; }
+.pf-aviso.dot-repartio { margin: 6px 0; font-size: 13px; }
 .dot-quien-no { background: #fef2f2; }
 .dot-pend-aviso .btn { margin-left: 6px; }
 .dot-firma-decl { margin: 12px 0 4px; padding: 10px 12px; border-left: 4px solid var(--primary); background: #f8fafc; font-size: 14px; }
@@ -6747,6 +6756,9 @@ button.dot-kpi-neg b { color: #991b1b; }
 .dot-firma-tabla .dot-firma-cant b { font-size: 16px; }
 @media (max-width: 760px) {
   .dot-stock-num b { font-size: 32px; }
+  .dot-stock-g { flex-direction: column; align-items: stretch; gap: 6px; }
+  .dot-stock-g .dot-stock-num { flex-direction: row; gap: 8px; align-items: baseline; justify-content: center; }
+  .dot-stock-fact li { flex-direction: column; gap: 0; }
   .dot-firma-tabla td:first-child { min-width: 170px; max-width: 210px; white-space: normal; }
   .dot-pp-n { min-width: 0; flex-basis: 100%; }
   .dot-tabla { width: max-content; min-width: 100%; font-size: 12px; }
