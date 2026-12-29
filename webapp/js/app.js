@@ -6972,6 +6972,11 @@ function renderTable(cfg, rows, count, diaSel = false) {
             { className: 'act act-ver', innerHTML: '👁️', title: 'Ver la ficha completa' });
           ver.onclick = () => openPerfilFicha(row);
           act.appendChild(ver);
+          // 🔳 Código QR personal: lleva el nombre, fijo, para ver y descargar en PNG
+          const qrb = Object.assign(document.createElement('button'),
+            { className: 'act act-ver', innerHTML: '🔳', title: 'Ver el código QR (lleva el nombre)' });
+          qrb.onclick = () => pfQrAbrir(row);
+          act.appendChild(qrb);
           // Link personal para que la persona llene su hoja de vida FO-GH-03 (sql/151)
           if (row.estado !== 'INACTIVO') {
             const hv = Object.assign(document.createElement('button'),
@@ -23098,6 +23103,7 @@ function pfRender(row, hist, sin) {
         <div class="pf-chips">${chips}</div>
       </div>
       ${pfDocsEdita() ? `<button type="button" class="btn ${_pfFoto ? '' : 'btn-primary '}pf-foto-abrir" data-pffoto>${_pfFoto ? '📷 Cambiar foto' : '📷 Subir foto'}</button>` : ''}
+      <button type="button" class="btn pf-foto-abrir" data-pfqr title="Ver y descargar su código QR personal (lleva el nombre)">🔳 Ver código QR</button>
       ${row.celular ? `<a class="pf-wabtn" href="https://wa.me/57${esc(String(row.celular).trim())}" target="_blank" rel="noopener">💬 ${esc(row.celular)}</a>` : ''}
     </header>
     ${kpis ? `<div class="pf-kpis">${kpis}</div>` : ''}
@@ -23109,6 +23115,7 @@ function pfRender(row, hist, sin) {
     ${pfHistorialHtml(hist)}`;
   // 📷 foto (el botón con texto y el avatar) y 📁 papelería (sql/215)
   body.querySelectorAll('[data-pffoto]').forEach((b) => { b.onclick = () => pfFotoAbrir(row); });
+  body.querySelector('[data-pfqr]').onclick = () => pfQrAbrir(row);   // 🔳 código QR personal
   pfDocsWire(row);
   vrsFichaWire(row);   // 🚫 restringir / corregir / desbloquear (sql/288)
   // Cada siniestro de la lista abre su reporte completo
@@ -25507,6 +25514,197 @@ async function openPerfilFicha(row) {
   } catch (e) {
     m.querySelector('.pf-body').innerHTML = `<div class="rst-empty">Error: ${esc(e.message || e)}</div>`;
   }
+}
+
+// ---------- 🔳 CÓDIGO QR PERSONAL (29/12/2026) ----------
+// Pedido: «toda persona que ingrese … le haga el código QR con el nombre, sea administrativo, sea conductor … un botón
+// ver el código QR … lo puedan descargar en un PNG, algo bien bonito que se pueda leer … que sea estático».
+//  · Lleva SOLO el NOMBRE, como está en la ficha (espacios de más quitados). Es lo mismo que traía el carnet de AppSheet,
+//    así que lo leen sin cambios el despacho (_carnet_es_de), la portería y el taller (_tport_por_carnet).
+//  · Es estático: se arma aquí con el nombre, sin internet, sin fecha ni consecutivo. Sale siempre igual y no vence;
+//    solo cambiaría si se corrige el nombre en la ficha. Toda persona lo tiene apenas queda guardada en el Perfil.
+//  · Antes de mostrarlo se LEE la imagen completa con jsQR (el lector de la app): si no sale el nombre exacto, letra
+//    por letra, no se deja descargar. Sin cambios en la base.
+const PFQR_ROJO = '#ED1C24';   // el rojo de la marca, fijo (en localhost la app sale en azul y la imagen no debe)
+const PFQR_FUENTE = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+function pfQrTexto(row) { return String(row?.nombre || '').trim().replace(/\s+/g, ' '); }
+// Corrección Q (25 %): se sigue leyendo con el carnet rayado o un poco doblado. Con un nombre muy largo, Q deja el código
+// muy denso (más de 33×33 cuadros) y de lejos se lee peor: ahí va M (15 %), con cuadros más grandes. Siempre sale igual.
+function pfQrMatriz(texto) {
+  const Q = window.qrcode;
+  const antes = Q.stringToBytes;
+  Q.stringToBytes = Q.stringToBytesFuncs['UTF-8'];   // tildes y Ñ como en api.qrserver.com
+  try {
+    let qr = null;
+    for (const nivel of ['Q', 'M']) {
+      qr = Q(0, nivel); qr.addData(texto, 'Byte'); qr.make();
+      if (qr.getModuleCount() <= 33) break;
+    }
+    return qr;
+  } finally { Q.stringToBytes = antes; }
+}
+// Parte un texto en renglones que quepan en el ancho
+function pfQrRenglones(ctx, txt, ancho) {
+  const out = []; let l = '';
+  for (const p of String(txt).split(' ')) {
+    const t = l ? `${l} ${p}` : p;
+    if (!l || ctx.measureText(t).width <= ancho) l = t; else { out.push(l); l = p; }
+  }
+  if (l) out.push(l);
+  return out;
+}
+// La imagen (1080 px de ancho): logo, nombre, tipo y cargo o código, el QR grande con su margen blanco y el pie
+function pfQrTarjeta(row, logo) {
+  const texto = pfQrTexto(row);
+  const qr = pfQrMatriz(texto), n = qr.getModuleCount();
+  const W = 1080, MARGEN = 4;                            // 4 módulos blancos alrededor, como pide la norma del QR
+  const mod = Math.floor(680 / (n + 2 * MARGEN));        // módulo en píxeles enteros: bordes nítidos
+  const qs = mod * (n + 2 * MARGEN);
+  const conductor = String(row.tipo || '').toUpperCase() === 'CONDUCTOR';
+  const tipo = String(row.tipo || '').trim().toUpperCase();
+  const detalle = conductor ? (String(row.codigo || '').trim() ? `Código ${String(row.codigo).trim()}` : '')
+    : String(row.cargo || '').trim();
+  // el nombre: la letra se achica hasta que quepa en 2 renglones (3 si es muy largo)
+  const med = document.createElement('canvas').getContext('2d');
+  let fs = 70, lineas = [];
+  for (; fs >= 46; fs -= 4) {
+    med.font = `800 ${fs}px ${PFQR_FUENTE}`;
+    lineas = pfQrRenglones(med, texto, W - 150);
+    if (lineas.length <= 2 && lineas.every((l) => med.measureText(l).width <= W - 150)) break;
+  }
+  if (fs < 46) { fs = 46; med.font = `800 ${fs}px ${PFQR_FUENTE}`; lineas = pfQrRenglones(med, texto, W - 150); }
+  if (lineas.length === 2) {   // dos renglones parejos (no «CONDUCTOR DE EJEMPLO» arriba y «UNO» solo abajo)
+    const pal = texto.split(' '); let mejor = null;
+    for (let k = 1; k < pal.length; k++) {
+      const par = [pal.slice(0, k).join(' '), pal.slice(k).join(' ')];
+      const ancho = Math.max(...par.map((l) => med.measureText(l).width));
+      if (ancho <= W - 150 && (!mejor || ancho < mejor.ancho)) mejor = { par, ancho };
+    }
+    if (mejor) lineas = mejor.par;
+  }
+  med.font = `500 32px ${PFQR_FUENTE}`;
+  const detLineas = detalle ? pfQrRenglones(med, detalle, W - 200).slice(0, 2) : [];
+  // alturas
+  const logoW = 330, logoH = logo ? Math.round(logoW * logo.naturalHeight / logo.naturalWidth) : 0;
+  const altoNombre = Math.round(lineas.length * fs * 1.16);
+  const marco = qs + 2 * 22;
+  let y = 16 + 52;
+  const yLogo = y; y += logo ? logoH + 44 : 0;
+  const yRaya = y; y += 40;
+  const yNombre = y; y += altoNombre + 18;
+  const yPill = tipo ? y : null; y += tipo ? 58 + 14 : 0;
+  const yDet = y; y += detLineas.length * 42 + (detLineas.length ? 10 : 0);
+  y += 26;
+  const yMarco = y; y += marco + 40;
+  const yPie = y; y += 44 + 40 + 40;
+  const H = y + 16;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = PFQR_ROJO; ctx.fillRect(0, 0, W, 16); ctx.fillRect(0, H - 16, W, 16);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  if (logo) ctx.drawImage(logo, (W - logoW) / 2, yLogo, logoW, logoH);
+  // raya fina con un punto rojo al centro
+  ctx.fillStyle = '#eadede'; ctx.fillRect(140, yRaya, W - 280, 3);
+  ctx.fillStyle = PFQR_ROJO; ctx.fillRect(W / 2 - 40, yRaya - 1, 80, 5);
+  // nombre
+  ctx.fillStyle = '#1c1c1c'; ctx.font = `800 ${fs}px ${PFQR_FUENTE}`;
+  lineas.forEach((l, i) => ctx.fillText(l, W / 2, yNombre + fs * 0.92 + i * fs * 1.16));
+  // tipo (pastilla roja) y cargo o código
+  if (tipo) {
+    ctx.font = `800 28px ${PFQR_FUENTE}`;
+    const pw = Math.ceil(ctx.measureText(tipo).width) + 56;
+    ctx.fillStyle = PFQR_ROJO; _roundRect(ctx, (W - pw) / 2, yPill, pw, 58, 29); ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.fillText(tipo, W / 2, yPill + 39);
+  }
+  ctx.fillStyle = '#555555'; ctx.font = `500 32px ${PFQR_FUENTE}`;
+  detLineas.forEach((l, i) => ctx.fillText(l, W / 2, yDet + 32 + i * 42));
+  // el QR en su marco
+  const xm = Math.floor((W - marco) / 2);   // en píxeles ENTEROS: corrido medio píxel, cada borde sale gris y jsQR no lo lee
+  ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#e5e7eb'; ctx.lineWidth = 3;
+  _roundRect(ctx, xm, yMarco, marco, marco, 34); ctx.fill(); ctx.stroke();
+  const x0 = xm + 22 + MARGEN * mod, y0 = yMarco + 22 + MARGEN * mod;
+  ctx.fillStyle = '#000000';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) ctx.fillRect(x0 + c * mod, y0 + r * mod, mod, mod);
+  // pie
+  ctx.fillStyle = '#1c1c1c'; ctx.font = `700 34px ${PFQR_FUENTE}`;
+  ctx.fillText('Código QR personal', W / 2, yPie + 34);
+  ctx.fillStyle = '#6b6b6b'; ctx.font = `500 26px ${PFQR_FUENTE}`;
+  ctx.fillText('Autobuses El Poblado Laureles S.A. · Talento humano', W / 2, yPie + 34 + 44);
+  return cv;
+}
+// true: al leer la imagen sale el nombre exacto (texto y bytes) · false: no · null: no hay lector para saberlo.
+// Se lee la imagen completa y también achicada al 40 % (como la ve la cámara de un celular de lejos).
+function pfQrVerificar(cv, texto) {
+  if (!window.jsQR) return null;
+  const bytes = new TextEncoder().encode(texto);
+  return [1, 0.4].every((s) => {
+    let c = cv;
+    if (s !== 1) {
+      c = document.createElement('canvas'); c.width = Math.round(cv.width * s); c.height = Math.round(cv.height * s);
+      c.getContext('2d', { willReadFrequently: true }).drawImage(cv, 0, 0, c.width, c.height);
+    }
+    const img = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height);
+    const r = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+    if (qrTextoJsqr(r) !== texto) return false;
+    const bin = (r && r.binaryData) || [];
+    return bin.length === bytes.length && bytes.every((b, i) => b === bin[i]);
+  });
+}
+const pfQrArchivo = (texto) => 'QR ' + String(texto).replace(/[\\/:*?"<>|#%]+/g, '_').slice(0, 120) + '.png';
+function pfQrModal() {
+  let m = $('pf-qr-modal');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'pf-qr-modal'; m.className = 'modal'; m.hidden = true;
+  m.innerHTML = `<div class="modal-card pfqr-card">
+    <div class="modal-head"><h3>🔳 Código QR personal</h3><span class="spacer"></span>
+      <button type="button" class="icon-btn" data-x aria-label="Cerrar">✕</button></div>
+    <div class="pfqr-body"></div>
+    <div class="modal-foot"><span class="spacer"></span>
+      <button type="button" class="btn btn-primary" data-png disabled>⬇️ Descargar PNG</button>
+      <button type="button" class="btn" data-x>Cerrar</button></div>
+  </div>`;
+  m.addEventListener('click', (e) => { if (e.target === m || e.target.closest('[data-x]')) m.hidden = true; });
+  document.body.appendChild(m);
+  return m;
+}
+async function pfQrAbrir(row) {
+  const m = pfQrModal(), body = m.querySelector('.pfqr-body'), png = m.querySelector('[data-png]');
+  png.disabled = true; png.onclick = null;
+  body.innerHTML = '<div class="loading">Armando el código QR…</div>';
+  document.body.appendChild(m);   // al final: queda encima de la ficha aunque se haya creado antes desde la lista
+  m.hidden = false;
+  const texto = pfQrTexto(row);
+  if (!texto) { body.innerHTML = '<div class="pf-aviso ambar">Esta ficha no tiene nombre: complétalo para armar su código QR.</div>'; return; }
+  try { await ensureQRGen(); } catch { body.innerHTML = '<div class="pf-aviso rojo">No se pudo cargar el generador de QR. Revisa la conexión y vuelve a intentar.</div>'; return; }
+  try { await ensureJsQR(); } catch { /* sin lector no se puede verificar: se dice */ }
+  const logo = await ensureLogo();
+  let cv;
+  try { cv = pfQrTarjeta(row, logo); } catch (e) { body.innerHTML = `<div class="pf-aviso rojo">No se pudo armar el código QR: ${esc(e.message || e)}</div>`; return; }
+  const ok = pfQrVerificar(cv, texto);
+  const conductor = String(row.tipo || '').toUpperCase() === 'CONDUCTOR';
+  body.innerHTML = `<div class="pfqr-caja"><div class="pfqr-img" data-img></div>
+      <div class="pfqr-datos">
+        <div class="pfqr-lleva"><span class="muted">El código lleva el nombre tal como está en la ficha:</span>
+          <b class="pfqr-nombre">${esc(texto)}</b></div>
+        <div class="pf-aviso ${ok ? 'verde' : ok === false ? 'rojo' : 'gris'}">${ok ? '✅ Verificado: al leer este código sale el nombre exacto, letra por letra.'
+          : ok === false ? '❌ Al leer este código no sale el mismo nombre: no lo descargues y avisa a sistemas.' : 'No se pudo verificar (no cargó el lector de QR).'}</div>
+        <p class="pfqr-nota">📌 <b>Es fijo:</b> no cambia ni vence, sale igual cada vez que se abra. Solo cambiaría si se corrige el nombre en la ficha.</p>
+        ${conductor ? '<p class="pfqr-nota">🪪 Es el mismo código del carnet: lo leen el despacho, la portería y el taller.</p>' : ''}
+        ${row.estado === 'INACTIVO' ? '<div class="pf-aviso gris">Esta persona está <b>INACTIVA</b>.</div>' : ''}
+      </div></div>`;
+  const vista = Object.assign(document.createElement('img'), { src: cv.toDataURL('image/png'), alt: `Código QR de ${texto}` });
+  body.querySelector('[data-img]').appendChild(vista);
+  if (ok === false) return;
+  png.disabled = false;
+  png.onclick = () => cv.toBlob((b) => {
+    if (!b) { toast('No se pudo armar la imagen.', 'err'); return; }
+    const url = URL.createObjectURL(b);
+    const a = Object.assign(document.createElement('a'), { href: url, download: pfQrArchivo(texto) });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }, 'image/png');
 }
 
 // ============================================================ 🚫 RESTRICCIONES DE VINCULACIÓN (sql/288)

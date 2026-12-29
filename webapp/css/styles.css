@@ -6782,6 +6782,21 @@ button.dot-kpi-neg b { color: #991b1b; }
   .dot-qr-img canvas { width: 220px; height: 220px; }
 }
 
+/* 🔳 Código QR personal del Perfil (29/12/2026) */
+.pfqr-card { max-width: 720px; }
+.pfqr-body { padding: 16px 18px 14px; }
+.pfqr-caja { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+.pfqr-img img { display: block; width: 280px; height: auto; border: 1px solid #e5e7eb; border-radius: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.08); }
+.pfqr-datos { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; }
+.pfqr-datos .pf-aviso, .pfqr-nota { margin: 0; }
+.pfqr-lleva { display: flex; flex-direction: column; gap: 3px; }
+.pfqr-nombre { font-size: 16px; overflow-wrap: anywhere; }
+.pfqr-nota { color: #4b5563; font-size: 13px; line-height: 1.45; }
+@media (max-width: 720px) {
+  .pfqr-img { width: 100%; }
+  .pfqr-img img { width: min(300px, 100%); margin: 0 auto; }
+}
+
 /* ---------- 🧪 Modo local (localhost): sin el logo y azul en vez del rojo de la marca; lo demás igual y funcionando ---------- */
 html.modo-local {
   --primary: #1D4ED8;
