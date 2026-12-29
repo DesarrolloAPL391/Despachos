@@ -281,7 +281,7 @@
     let calculo = null;     // última respuesta de vacaciones_fechas
 
     if (PRUEBA) $('prueba').hidden = false;
-    $('inicio').min = sumarDias(hoyIso(), 1);
+    $('inicio').min = hoyIso(); // sql/289: se puede empezar hoy
 
     // ---- Vista de prueba: personas inventadas y el cálculo hecho aquí. Al administrativo se le
     //      pregunta quién lo reemplaza (con compañeros inventados); al conductor no. ----
@@ -501,7 +501,8 @@
       const dias = num('dias'), din = num('dinero'), inicio = $('inicio').value;
       if (dias && inicio) {
         const ant = Math.round((new Date(inicio + 'T12:00:00') - new Date(hoyIso() + 'T12:00:00')) / 864e5);
-        if (ant < 15) a.push(`Faltan ${ant} día(s) para el inicio: se piden con mínimo 15 días de anticipación.`);
+        if (ant === 0) a.push('Empiezan hoy: se piden con mínimo 15 días de anticipación. Gestión Humana decide.');
+        else if (ant < 15) a.push(`Faltan ${ant} día(s) para el inicio: se piden con mínimo 15 días de anticipación.`);
       }
       if (dias > 0 && dias < 8) a.push('El mínimo de disfrute por período cumplido es de 8 días hábiles.');
       if (din > 7) a.push('En dinero se puede pagar hasta la mitad de las vacaciones (7 días por período).');
@@ -531,7 +532,7 @@
       if (dias + din === 0) return mostrarError(err, 'Escribe cuántos días pides.');
       if (dias > 30 || din > 15) return mostrarError(err, 'Revisa los días: máximo 30 de disfrute y 15 en dinero.');
       if (dias && !inicio) return mostrarError(err, 'Elige la fecha en que empiezan tus vacaciones.');
-      if (dias && inicio <= hoyIso()) return mostrarError(err, 'La fecha de inicio debe ser posterior a hoy.');
+      if (dias && inicio < hoyIso()) return mostrarError(err, 'La fecha de inicio no puede ser anterior a hoy.');
       if (!sinFirma && firma.vacia()) return mostrarError(err, 'Firma en el recuadro con el dedo (o toca «No puedo firmar aquí»).');
       mostrarError(err, '');
       const b = $('enviar'); b.disabled = true; b.textContent = 'Enviando…';
