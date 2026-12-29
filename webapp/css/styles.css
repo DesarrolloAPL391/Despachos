@@ -3716,6 +3716,21 @@ input.pqr-dest { width: 100%; min-width: 150px; font: inherit; font-size: 13px; 
 .liq-cond { max-width: 260px; }
 .liq-fila-vista td { background: #fff8e6; }
 .liq-volver { margin-bottom: 12px; }
+/* La cuenta de la hoja columna por columna; Liquidar (lo que se cobra) resaltado como en la hoja (29/12/2026) */
+.liq-tabla th.liq-col-liq, .liq-dia-tabla th.liq-col-liq { background: #fde047; color: #422006; }
+.liq-tabla td.liq-col-liq, .liq-dia-tabla td.liq-col-liq { background: #fef9c3; font-weight: 800; color: #422006; }
+.liq-formula { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+.liq-formula b { color: var(--text); }
+.liq-formula b.liq-col-liq { background: #fef08a; padding: 0 5px; border-radius: 5px; color: #422006; }
+/* Con las 13 columnas la lista no cabía en el computador y cortaba Pago y Soporte: los encabezados bajan a dos renglones,
+   el nombre y el estado del pago se acomodan en dos si hace falta y las celdas son un poco más justas. El celular no cambia
+   (allá la lista se desliza de lado, v446). */
+@media (min-width: 761px) {
+  .liq-tabla-wrap .liq-tabla thead th { white-space: normal; vertical-align: bottom; line-height: 1.25; padding: 7px 7px; }
+  .liq-tabla-wrap .liq-tabla td { padding: 10px 7px; }
+  .liq-tabla-wrap .liq-tabla td.liq-cond { white-space: normal; max-width: 200px; line-height: 1.25; }
+  .liq-tabla-wrap .liq-tabla .liq-pago-chip { white-space: normal; display: inline-block; border-radius: 12px; line-height: 1.25; }
+}
 .liq-cond-box { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 12px 16px; font-size: 16px; }
 /* 🔎 Qué corregir en la hoja */
 .liq-guia { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 12px 16px;
@@ -6603,6 +6618,7 @@ body:has(#nmi-modal) .toast { z-index: 2600; }
   .liq-tabla-wrap .liq-tabla th { padding: 7px 8px; font-size: 11px; letter-spacing: .3px; }
   .liq-tabla-wrap .liq-tabla td { padding: 9px 8px; }
   .liq-tabla-wrap .liq-tabla .liq-pago-chip { white-space: nowrap; }
+  .liq-tabla-wrap .liq-tabla td.liq-cond { max-width: 190px; }   /* el conductor quedó al lado de la ruta: que se lea */
   .liq-tabla-wrap { -webkit-overflow-scrolling: touch; }
 }
 

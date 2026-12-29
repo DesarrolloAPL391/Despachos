@@ -20120,27 +20120,28 @@ async function cargarLiqPagina() {
     <b>${Number(t.filas || 0).toLocaleString('es-CO')}</b> liquidación(es) ·
     <b>${Number(t.viajes || 0).toLocaleString('es-CO')}</b> viajes ·
     <b>${Number(t.unidades || 0).toLocaleString('es-CO')}</b> unidades ·
+    <b>${Number(t.liquidar || 0).toLocaleString('es-CO')}</b> a liquidar ·
     <b class="liq-plata">${liqPlata(t.dinero)}</b> ·
     ${t.con_foto || 0} con foto<span id="liq-tot-col"></span>
-    <div id="liq-tot-pago" class="liq-tot-pago">🏦 Cruzando con el banco…</div>`;
+    <div id="liq-tot-pago" class="liq-tot-pago">🏦 Cruzando con el banco…</div>
+    ${LIQ_FORMULA_HTML}`;
 
   const fs = d.filas || [];
   lista.innerHTML = fs.length
     ? `<table class="pp-tabla liq-tabla"><thead><tr>
-        <th>Fecha</th><th>Bus</th><th>Ruta</th><th>Viajes</th><th>Unidades</th>
-        <th title="Las unidades que se cobran: Dinero = Liquidar × tarifa">Liquidar</th><th>Dinero</th>
-        <th title="Lo que dice el banco, con el mismo cruce de la cartera">Pago</th><th>Conductor</th>
+        <th>Fecha de labor</th><th>Bus</th><th>Ruta</th><th>Conductor</th><th>Viajes</th>
+        ${LIQ_TH_CUENTA}<th>Dinero</th>
+        <th title="Lo que dice el banco, con el mismo cruce de la cartera">Pago</th>
         <th title="🧾 la colilla que mandó el conductor por el link de consignación (el color dice si el banco ya la confirmó) · 📎 la foto montada en el ERP">Soporte</th></tr></thead><tbody>
         ${fs.map((f) => `<tr class="liq-fila" data-movil="${esc(f.movil)}" data-fecha="${esc(f.fecha_iso)}">
           <td>${esc(f.fecha)}</td>
           <td><b>${esc(f.movil)}</b>${f.no_cuadran ? ' <span title="La hoja no cuadra">⚠️</span>' : ''}</td>
           <td>${esc(f.rutas || '')}</td>
+          <td class="liq-cond">${esc(f.conductor || '—')}${f.sin_cedula ? ' <span title="Sin cédula">❓</span>' : ''}</td>
           <td>${f.viajes || 0}</td>
-          <td>${Number(f.unidades || 0).toLocaleString('es-CO')}</td>
-          <td>${Number(f.liquidar || 0).toLocaleString('es-CO')}</td>
+          ${liqTdCuenta(f)}
           <td class="liq-plata">${liqPlata(f.dinero)}</td>
           <td class="liq-pago-celda"><span class="liq-pago-chip">⏳</span></td>
-          <td class="liq-cond">${esc(f.conductor || '—')}${f.sin_cedula ? ' <span title="Sin cédula">❓</span>' : ''}</td>
           <td class="liq-sop-celda"><span class="liq-sop">${f.foto ? '<span title="Foto montada en el ERP">📎</span>' : ''}<span class="liq-col-slot"></span>${f.foto ? '' : '<span class="liq-falta">—</span>'}</span></td>
         </tr>`).join('')}</tbody></table>`
     : '<div class="cump-empty">No hay liquidaciones con esos filtros.</div>';
@@ -20162,6 +20163,30 @@ async function cargarLiqPagina() {
     $('liq-lista').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }));
 }
+
+// La cuenta de la hoja columna por columna, como la ve el administrador en la hoja (pedido del 29/12/2026, «para mejor
+// entendimiento de los administradores»): Total unidades − Pasajeros a descontar (uno por viaje) = Total a liquidar;
+// Total a liquidar − Cívica = Liquidar (los que pagaron en efectivo, lo que se cobra, resaltado); Dinero = Liquidar × tarifa.
+// La hoja no trae la Cívica: es Total a liquidar − Liquidar. La lista (por bus y día) no trae Pasajeros a descontar: es
+// Total unidades − Total a liquidar (en la hoja cuadra siempre; si no, el bus ya sale con ⚠️). La usan la lista y el día.
+const LIQ_TH_CUENTA = `<th>Total unidades</th>
+  <th title="Se descuenta un pasajero por cada viaje">Pasajeros a descontar</th>
+  <th title="Total unidades − Pasajeros a descontar">Total a liquidar</th>
+  <th title="Los que pasaron la tarjeta Cívica: Total a liquidar − Liquidar">Cívica</th>
+  <th class="liq-col-liq" title="Los que pagaron en efectivo: es lo que se cobra. Dinero = Liquidar × tarifa ($3.800 en 2026)">Liquidar</th>`;
+function liqTdCuenta(x) {
+  const n = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+  const u = n(x.unidades), tl = n(x.total_liquidar), lq = n(x.liquidar);
+  const desc = n(x.descontar) ?? (u !== null && tl !== null ? u - tl : null);
+  const civ = tl !== null && lq !== null ? tl - lq : null;
+  const c = (v) => (v === null ? '<span class="liq-falta">—</span>' : v.toLocaleString('es-CO'));
+  return `<td>${c(u)}</td><td>${c(desc)}</td><td>${c(tl)}${x.cuadra === false ? ' ⚠️' : ''}</td><td>${c(civ)}</td>`
+    + `<td class="liq-col-liq">${c(lq)}</td>`;
+}
+const LIQ_FORMULA_HTML = `<div class="liq-formula" role="note"><b>Cómo sale el dinero:</b>
+  <span>Total unidades − Pasajeros a descontar (1 por viaje) = <b>Total a liquidar</b></span>
+  <span>Total a liquidar − Cívica = <b class="liq-col-liq">Liquidar</b> (pagaron en efectivo)</span>
+  <span><b class="liq-col-liq">Liquidar</b> × $3.800 (tarifa 2026) = <b>Dinero</b></span></div>`;
 
 // ---------- El día de un vehículo: sus rutas y el soporte ----------
 async function abrirLiqDia(movil, fechaIso) {
@@ -20196,20 +20221,15 @@ async function abrirLiqDia(movil, fechaIso) {
     </section>
     <section class="pst-card liq-lista-card"><div class="liq-tabla-wrap">
     <table class="pp-tabla liq-dia-tabla"><thead><tr><th>Ruta</th><th>Punto</th><th>Viajes</th>
-      <th>Unidades</th><th>Pasajeros a descontar</th><th>Total a liquidar</th>
-      <th title="Las unidades que se cobran: Dinero = Liquidar × tarifa">Liquidar</th><th>Dinero</th></tr></thead>
+      ${LIQ_TH_CUENTA}<th>Dinero</th></tr></thead>
       <tbody>${fs.map((x) => `<tr${x.cuadra === false ? ' class="liq-malo"' : ''}>
         <td><b>${esc(x.ruta || '')}</b></td><td>${esc(x.punto || '')}</td><td>${x.viajes || 0}</td>
-        <td>${Number(x.unidades || 0).toLocaleString('es-CO')}</td>
-        <td>${x.descontar || 0}</td>
-        <td>${Number(x.total_liquidar || 0).toLocaleString('es-CO')}${x.cuadra === false ? ' ⚠️' : ''}</td>
-        <td>${Number(x.liquidar || 0).toLocaleString('es-CO')}</td>
+        ${liqTdCuenta(x)}
         <td class="liq-plata">${liqPlata(x.dinero)}</td></tr>`).join('')}
       <tr class="liq-suma"><td colspan="2">Total del día</td><td>${suma('viajes')}</td>
-        <td>${suma('unidades').toLocaleString('es-CO')}</td><td>${suma('descontar')}</td>
-        <td>${suma('total_liquidar').toLocaleString('es-CO')}</td>
-        <td>${suma('liquidar').toLocaleString('es-CO')}</td>
-        <td class="liq-plata">${liqPlata(suma('dinero'))}</td></tr></tbody></table></div></section>
+        ${liqTdCuenta({ unidades: suma('unidades'), descontar: suma('descontar'), total_liquidar: suma('total_liquidar'), liquidar: suma('liquidar') })}
+        <td class="liq-plata">${liqPlata(suma('dinero'))}</td></tr></tbody></table></div>
+      ${LIQ_FORMULA_HTML}</section>
     <section class="pst-card liq-foto">
       <h4>📎 Soporte de la liquidación</h4>
       <div class="liq-col-dia" id="liq-col-dia"><div class="loading">Buscando las colillas que mandó el conductor…</div></div>
