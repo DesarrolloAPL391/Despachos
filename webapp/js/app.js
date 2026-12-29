@@ -25885,6 +25885,10 @@ async function vrsExcel() {
 //    que tenga. Con el QR sale de la factura de esa bolsa. Si la factura no alcanza (o ya no tiene), lo que falta
 //    sigue con la factura más vieja que tenga, y el aviso lo dice. Cada salida lleva su factura (como en el Excel).
 //  · El ingreso ya era UNA factura (número, fecha y proveedor) para todas las prendas que se montan.
+// Quinta vuelta (29/12/2026, sql/299): el ARCHIVO de la factura (PDF o foto), UNO por factura (número + proveedor),
+// en el bucket privado «dotacion». Se sube en el ingreso (opcional) o después en el 📒 kardex, también para lo que ya
+// está en bodega; sirve para todas las prendas de esa factura y cada ingreso y salida del ERP lo lleva. «📄» lo abre
+// en Existencias, Movimientos, el kardex y la entrega. Las filas del Excel no se tocan.
 // ===================================================================================
 const DOT_PERIODOS = ['PERIODO 1 ABRIL', 'PERIODO 2 AGOSTO', 'PERIODO 3 DICIEMBRE'];
 const DOT_TIPOS = [['ENTREGA', '👕 Entrega'], ['VENTA', '💵 Venta'], ['OBSEQUIO', '🎁 Obsequio']];
@@ -25964,6 +25968,53 @@ async function dotRpc(fn, args) {
   if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo leer.');
   return data;
 }
+// 🧾 El archivo de la factura (sql/299): la llave es número + proveedor, como _dot_fkey en la base
+const dotFKey = (f, p) => `${dotRefNorm(f)}\u0001${dotRefNorm(p)}`;
+const dotArchivo = (f, p) => (dotRefNorm(f) && _dot.adj ? _dot.adj.get(dotFKey(f, p)) || null : null);
+async function dotCargarArchivos() {
+  try {
+    const d = await dotRpc('dot_facturas_archivos');
+    _dot.adj = new Map((d.filas || []).map((x) => [dotFKey(x.factura, x.proveedor), x]));
+    _dot.sin299 = false;
+  } catch (_) {
+    _dot.adj = _dot.adj || new Map();
+    _dot.sin299 = true;   // sin sql/299 en la base (o sin conexión): no se ofrece subir
+  }
+}
+const DOT_FAC_MAX = 10 * 1024 * 1024;   // = file_size_limit del bucket «dotacion»
+function dotFacClase(f) {
+  const ext = ((/\.(\w+)$/.exec(String(f.name || '').toLowerCase()) || [])[1] || '');
+  if (/hei[cf]/i.test(f.type) || ext === 'heic' || ext === 'heif') return { error: 'Las fotos HEIC del iPhone no se pueden abrir aquí: envíala como JPG o en PDF.' };
+  if (f.type === 'application/pdf' || ext === 'pdf') return f.size > DOT_FAC_MAX ? { error: 'El PDF pesa más de 10 MB.' } : { ext: 'pdf' };
+  if (/^image\/(jpeg|png|webp)$/.test(f.type) || ['jpg', 'jpeg', 'png', 'webp'].includes(ext)) return { imagen: true };
+  return { error: 'Ese tipo de archivo no se puede subir: usa PDF o foto (JPG o PNG).' };
+}
+// Sube el archivo (la foto se achica a JPG) y devuelve su ruta; el registro lo hace la base
+async function dotSubirFactura(file) {
+  const c = dotFacClase(file);
+  if (c.error) throw new Error(c.error);
+  let blob = file, ext = 'pdf', mime = 'application/pdf';
+  if (c.imagen) { blob = await comprimirFoto(file, 2200, 0.85); ext = 'jpg'; mime = 'image/jpeg'; }
+  if (!blob || blob.size > DOT_FAC_MAX) throw new Error('El archivo pesa más de 10 MB.');
+  const path = `f/${crypto.randomUUID()}.${ext}`;
+  const up = await sb.storage.from('dotacion').upload(path, blob, { contentType: mime, upsert: false });
+  if (up.error) throw up.error;
+  return path;
+}
+async function dotVerFactura(archivo) {
+  if (!archivo) return;
+  const w = window.open('', '_blank');
+  const { data, error } = await sb.storage.from('dotacion').createSignedUrl(archivo, 300);
+  if (error || !data) { if (w) w.close(); toast('No se pudo abrir el archivo de la factura.', 'err'); return; }
+  if (w) w.location = data.signedUrl; else window.open(data.signedUrl, '_blank');
+}
+// «📄» que abre el archivo (en cualquier parte del módulo: Existencias, Movimientos, kardex, entrega)
+const dotVerArchBtn = (archivo, factura, txt = '📄 Ver') => (archivo ? `<button type="button" class="dot-verfac" data-verarch="${esc(archivo)}" title="Abrir el archivo de la factura ${esc(factura || '')}">${txt}</button>` : '');
+const dotVerFacBtn = (f, p, txt) => { const a = dotArchivo(f, p); return a ? dotVerArchBtn(a.archivo, f, txt) : ''; };
+document.addEventListener('click', (e) => {
+  const b = e.target && e.target.closest ? e.target.closest('[data-verarch]') : null;
+  if (b) { e.preventDefault(); dotVerFactura(b.dataset.verarch); }
+});
 // Movimientos con los filtros de sql/292. Mientras sql/292 no esté en la base, se pide con los filtros de sql/291
 // (fechas, movimiento y buscador) y el resto se filtra aquí; el aviso lo dice.
 const DOT_MOV_CAMPOS = [['prenda', 'prenda'], ['talla', 'talla'], ['periodo', 'periodo'], ['anio', 'periodo_anio'], ['ev', 'entrega_venta'], ['personal', 'personal_entrega']];
@@ -26053,7 +26104,7 @@ async function dotCargarPend(forzar) {
 async function dotCargarExist(forzar) {
   if (_dot.ex && !forzar) return;
   _dot.err = '';
-  try { _dot.ex = await dotRpc('dot_existencias'); } catch (e) { _dot.ex = null; _dot.err = dotErrTxt(e); }
+  try { [_dot.ex] = await Promise.all([dotRpc('dot_existencias'), dotCargarArchivos()]); } catch (e) { _dot.ex = null; _dot.err = dotErrTxt(e); }
 }
 async function dotCargarMov(forzar) {
   const M = _dot.mov;
@@ -26202,7 +26253,7 @@ function dotPintarExistTabla() {
             <td class="dot-ck"><input type="checkbox" data-dot-sel="${i}"${_dot.sel.has(r.referencia) ? ' checked' : ''} aria-label="Escoger"></td>
             <td><b>${esc(r.talla || '')}</b></td><td>${esc(r.sexo || '')}</td>
             <td><span class="dot-id" title="El texto exacto del QR">${esc(r.referencia || '')}</span>${r.estado === 'INACTIVO' ? ' <span class="chip chip-gray">INACTIVO</span>' : ''}</td>
-            <td>${esc(r.proveedor || '')}<small>${esc(r.factura || '')}${r.fecha_factura ? ' · ' + esc(fechaLegible(r.fecha_factura)) : ''}</small></td>
+            <td>${esc(r.proveedor || '')}<small>${esc(r.factura || '')}${r.fecha_factura ? ' · ' + esc(fechaLegible(r.fecha_factura)) : ''} ${dotVerFacBtn(r.factura, r.proveedor, '📄 Factura')}</small></td>
             <td class="n">${esc(dotPesos(r.total_valor))}</td><td class="n">${dotN(r.entradas)}</td><td class="n">${dotN(r.salidas)}</td>
             <td class="n"><b>${dotN(r.existencia)}</b></td>
             <td class="dot-acc"><button type="button" class="btn btn-sm" data-dot-qr="${i}" title="Ver, descargar o imprimir el QR">🔳 QR</button>
@@ -26258,7 +26309,7 @@ function dotMovHtml() {
         return `<tr><td>${esc(x.consecutivo || '')}${x.origen === 'ERP' ? ' <span class="chip chip-blue" title="Registrado en el ERP">ERP</span>' : ''}</td>
           <td>${esc(fechaLegible(x.fecha_entrega || x.fecha_factura || ''))}</td>
           <td><span class="chip ${ing ? 'chip-green' : 'chip-gray'}">${ing ? '⬆️ Ingreso' : '⬇️ Salida'}</span></td>
-          <td><b>${esc(x.prenda || '')}</b><small class="dot-id">${esc(x.referencia || '')}</small></td><td>${esc(x.talla || '')}</td>
+          <td><b>${esc(x.prenda || '')}</b><small class="dot-id">${esc(x.referencia || '')}</small>${x.factura_adjunto ? dotVerArchBtn(x.factura_adjunto, x.factura, '📄 Factura') : dotVerFacBtn(x.factura, x.proveedor, '📄 Factura')}</td><td>${esc(x.talla || '')}</td>
           <td class="n"><b>${x.cantidad > 0 ? '+' : ''}${dotN(x.cantidad)}</b></td>
           <td>${x.persona ? `${esc(x.persona)}<small>C.C. ${esc(x.cedula || '')}${x.personal_entrega ? ' · ' + esc(String(x.personal_entrega).toLowerCase()) : ''}</small>` : '<span class="muted">—</span>'}${dotFirmaTag(x)}</td>
           <td>${esc(x.entrega_venta || '')}<small>${esc([x.periodo, x.periodo_anio].filter(Boolean).join(' '))}</small></td>
@@ -26488,6 +26539,7 @@ async function dotKardexAbrir(ref) {
       <div class="dot-kx-ref"><span class="muted">ID de la referencia:</span> <span class="dot-id">${esc(r.referencia || ref)}</span>
         <span class="spacer"></span><button type="button" class="btn btn-sm" data-kx-qr>🔳 QR</button>
         <button type="button" class="btn btn-sm" data-kx-mov title="Abrir la pestaña Movimientos solo con esta referencia">🔁 En Movimientos</button></div>
+      <div data-kx-facbox>${dotKxFacHtml(r)}</div>
       ${f.length ? `<div class="dot-wrap"><table class="dot-tabla"><thead><tr><th>Radicado</th><th>Fecha</th><th>Movimiento</th><th class="n">Cant.</th><th class="n">Saldo</th><th>Persona</th><th>Tipo · periodo</th><th>Novedades</th></tr></thead><tbody>
         ${f.map((x) => `<tr><td>${esc(x.consecutivo || '')}</td><td>${esc(fechaLegible(x.fecha || ''))}</td>
           <td>${x.movimiento === 'INGRESO MERCANCIA' ? '⬆️ Ingreso' : '⬇️ Salida'}</td><td class="n">${x.cantidad > 0 ? '+' : ''}${dotN(x.cantidad)}</td>
@@ -26501,7 +26553,37 @@ async function dotKardexAbrir(ref) {
       dotQrAbrir(fila);
     };
     body.querySelector('[data-kx-mov]').onclick = () => { m.hidden = true; if (dotVista().hidden) openDotacion(); dotMovDeRef(r.referencia || ref); };
+    // 📎 Subir (o cambiar) el archivo de la factura: queda para TODAS las prendas de esa factura
+    body.querySelector('[data-kx-facbox]').onchange = async (e) => {
+      const i = e.target; if (!i.matches('[data-kx-subir]')) return;
+      const file = i.files && i.files[0]; i.value = '';
+      if (!file) return;
+      const msg = body.querySelector('[data-kx-facmsg]');
+      const c = dotFacClase(file);
+      if (c.error) { msg.className = 'dot-kx-facmsg dot-rojo'; msg.textContent = '⚠️ ' + c.error; return; }
+      msg.className = 'dot-kx-facmsg'; msg.textContent = 'Subiendo el archivo…';
+      try {
+        const archivo = await dotSubirFactura(file);
+        await dotRpc('dot_factura_adjuntar', { p: { factura: r.factura, proveedor: r.proveedor, archivo, archivo_nombre: file.name || null } });
+        await dotCargarArchivos();
+        body.querySelector('[data-kx-facbox]').innerHTML = dotKxFacHtml(r);
+        toast(`✅ Quedó el archivo de la factura ${r.factura}: sirve para todas sus prendas y cada salida lo lleva`, 'ok');
+        if (!dotVista().hidden && _dot.pest === 'exist') dotPintarExistTabla();
+      } catch (er) { msg.className = 'dot-kx-facmsg dot-rojo'; msg.textContent = '⚠️ ' + dotErrTxt(er); }
+    };
   } catch (e) { body.innerHTML = `<div class="pf-aviso rojo">${esc(dotErrTxt(e))}</div>`; }
+}
+// La factura de la referencia en el kardex: su archivo (📄 Ver) o 📎 Subir el archivo
+function dotKxFacHtml(r) {
+  if (!dotRefNorm(r.factura)) return '';
+  const a = dotArchivo(r.factura, r.proveedor);
+  return `<div class="dot-kx-fac${a ? ' dot-kx-fac-si' : ''}">🧾 <span>Factura <b>${esc(r.factura)}</b>${r.proveedor ? ` · ${esc(r.proveedor)}` : ''}
+      <small class="muted">${a ? `· archivo subido${a.subido_en ? ' el ' + esc(fechaLegible(String(a.subido_en).slice(0, 10))) : ''}: sirve para todas las prendas de esta factura`
+        : '· sin el archivo de la factura'}</small></span>
+    <span class="spacer"></span>
+    ${a ? dotVerArchBtn(a.archivo, r.factura, '📄 Ver la factura') : ''}
+    ${_dot.sin299 ? '' : `<label class="btn btn-sm dot-subir">${a ? '🔁 Cambiar' : '📎 Subir el archivo'}<input type="file" data-kx-subir accept="application/pdf,image/jpeg,image/png,image/webp" hidden></label>`}
+    <small class="dot-kx-facmsg" data-kx-facmsg></small></div>`;
 }
 
 // ✍️ Un acta: la firma y las prendas
@@ -26672,7 +26754,8 @@ async function dotIngresoAbrir() {
   await dotCargarExist(false);
   if (!_dot.ex) { toast('No se pudo leer la dotación.', 'err'); return; }
   const m = dotModal('dot-ing-modal', '➕ Ingreso de mercancía', 'dot-card-ancha');
-  const st = { modo: 'COMPRA', lineas: [dotLineaCompra()], reint: [] };
+  // archivo: el de la factura (uno solo, opcional); archPath: ya subido (si el guardado falla no se sube otra vez)
+  const st = { modo: 'COMPRA', lineas: [dotLineaCompra()], reint: [], archivo: null, archPath: null };
   const hoy = _dot.ex.hoy || hoyServidor();
   const body = m.querySelector('.dot-mbody');
   const refsTodas = (_dot.ex.filas || []);
@@ -26685,6 +26768,9 @@ async function dotIngresoAbrir() {
         <label class="field"><span>Fecha de la factura *</span><input type="date" data-f="fecha" max="${esc(hoy)}" value="${esc(hoy)}"></label>
         <label class="field"><span>Proveedor *</span><input data-f="proveedor" list="dot-dl-prov" placeholder="Escribe o elige" autocomplete="off"></label>
       </div>
+      ${_dot.sin299 ? '' : `<div class="dot-arch">
+        <label class="btn btn-sm dot-subir">📎 Archivo de la factura (PDF o foto)<input type="file" data-arch accept="application/pdf,image/jpeg,image/png,image/webp" hidden></label>
+        <span data-archtxt></span></div>`}
       <datalist id="dot-dl-prov">${(_dot.ex.proveedores || []).map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
       <datalist id="dot-dl-prenda">${(_dot.ex.prendas || []).map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
       <datalist id="dot-dl-talla">${['UNICA', ...DOT_TALLAS, ...Array.from({ length: 27 }, (_, i) => String(6 + i * 2))].map((t) => `<option value="${t}">`).join('')}</datalist>
@@ -26703,6 +26789,16 @@ async function dotIngresoAbrir() {
     </div>
     <label class="field full dot-nov"><span data-novlbl>Novedades (opcional)</span><textarea data-f="nov" rows="2" placeholder=""></textarea></label>
     <div class="dot-totales" data-tot></div>`;
+  // El archivo de la factura: el escogido, o el que ya tiene esa factura (si se escoge otro, lo reemplaza)
+  const pintarArch = () => {
+    const caja = body.querySelector('[data-archtxt]'); if (!caja) return;
+    const val = (k) => (body.querySelector(`[data-f="${k}"]`).value || '').trim();
+    const ya = dotArchivo(val('factura'), val('proveedor'));
+    caja.innerHTML = st.archivo ? `📄 <b>${esc(st.archivo.name || 'archivo')}</b> <small class="muted">· ${esc(pfDocPeso(st.archivo.size))}${ya ? ' · reemplaza el que ya tiene esta factura' : ''}</small>
+        <button type="button" class="icon-btn dot-x" data-arch-quitar aria-label="Quitar el archivo">✕</button>`
+      : ya ? `<small>Esta factura ya tiene su archivo ${dotVerArchBtn(ya.archivo, val('factura'), '📄 Ver')}: las prendas que entren quedan con él.</small>`
+      : '<small class="muted">Opcional · uno solo para toda la factura: queda con todas sus prendas y cada salida lo lleva. Si no lo tienes, se sube después en el 📒 kardex.</small>';
+  };
   const pintarLineas = () => {
     body.querySelector('[data-lineas]').innerHTML = `<div class="dot-wrap"><table class="dot-tabla dot-form-tabla"><thead><tr><th>Prenda *</th><th>Talla *</th><th>Sexo</th><th class="n">Cantidad *</th><th class="n">Valor unitario sin IVA *</th><th>IVA 19 %</th><th class="n">Con IVA</th><th></th></tr></thead><tbody>
       ${st.lineas.map((l, i) => {
@@ -26770,6 +26866,7 @@ async function dotIngresoAbrir() {
       pintarLineas(); return;
     }
     if (b.dataset.quitar != null) { st.lineas.splice(Number(b.dataset.quitar), 1); pintarLineas(); return; }
+    if (b.matches('[data-arch-quitar]')) { st.archivo = null; st.archPath = null; pintarArch(); return; }
     if (b.dataset.rquitar != null) { st.reint.splice(Number(b.dataset.rquitar), 1); pintarReint(); return; }
     if (b.dataset.varia != null) { const r = varias[Number(b.dataset.varia)]; body.querySelector('[data-varias]').innerHTML = ''; if (r) { ponRef(r); dotModalError(m, ''); } return; }
     if (b.matches('[data-camara]')) {
@@ -26781,6 +26878,7 @@ async function dotIngresoAbrir() {
   };
   body.oninput = (e) => {
     const t = e.target;
+    if (t.matches('[data-f="factura"], [data-f="proveedor"]')) { pintarArch(); return; }
     const tr = t.closest('tr[data-i]');
     if (tr && t.dataset.l) {
       const l = st.lineas[Number(tr.dataset.i)];
@@ -26795,6 +26893,13 @@ async function dotIngresoAbrir() {
   };
   body.onchange = (e) => {
     const t = e.target;
+    if (t.matches('[data-arch]')) {
+      const f = t.files && t.files[0]; t.value = '';
+      if (!f) return;
+      const c = dotFacClase(f);
+      if (c.error) { dotModalError(m, c.error); return; }
+      dotModalError(m, ''); st.archivo = f; st.archPath = null; pintarArch(); return;
+    }
     const tr = t.closest('tr[data-i]');
     if (tr && t.type === 'checkbox') { st.lineas[Number(tr.dataset.i)].iva = t.checked; pintarLineas(); }
   };
@@ -26805,7 +26910,7 @@ async function dotIngresoAbrir() {
     // si no la halló, el texto queda escogido: la siguiente lectura de la pistola lo reemplaza (no se le pega detrás)
     if (x.ok) { e.target.value = ''; dotModalError(m, ''); } else { dotModalError(m, x.msg); e.target.select(); }
   });
-  pintarLineas(); pintarReint(); ponModo('COMPRA');
+  pintarLineas(); pintarReint(); ponModo('COMPRA'); pintarArch();
   const ok = m.querySelector('[data-ok]');
   ok.hidden = false; ok.textContent = 'Guardar el ingreso';
   ok.onclick = async () => {
@@ -26831,9 +26936,15 @@ async function dotIngresoAbrir() {
     }
     dotModalError(m, ''); ok.disabled = true; ok.textContent = 'Guardando…';
     try {
+      if (p.tipo === 'COMPRA' && st.archivo) {   // primero el archivo; la base lo deja con la factura
+        ok.textContent = 'Subiendo la factura…';
+        if (!st.archPath) st.archPath = await dotSubirFactura(st.archivo);
+        p.archivo = st.archPath; p.archivo_nombre = st.archivo.name || null;
+        ok.textContent = 'Guardando…';
+      }
       const d = await dotRpc('dot_ingresar', { p });
       m.hidden = true;
-      toast(`✅ Entraron ${dotN(d.unidades)} prenda(s) · ${(d.radicados || []).length} radicado(s)`, 'ok');
+      toast(`✅ Entraron ${dotN(d.unidades)} prenda(s) · ${(d.radicados || []).length} radicado(s)${p.archivo ? ' · con el archivo de la factura' : ''}`, 'ok');
       _dot.mov.d = null;
       await dotCargarPestana(true);
     } catch (e) {
@@ -26888,7 +26999,7 @@ function dotStockGrupoHtml(g, o = {}) {
         <span class="muted">· ${!fs.length ? 'ninguna factura tiene' : fs.length === 1 ? 'en 1 factura' : `en ${dotN(fs.length)} facturas`}</span></span>
       ${sale ? `<span class="dot-stock-q">${quedan < 0 ? `⛔ No alcanza: se piden ${dotN(sale)}` : `Con esta entrega salen ${dotN(sale)} y quedan <b>${dotN(quedan)}</b>`}</span>` : ''}
       ${fs.length ? `<ul class="dot-stock-fact" aria-label="Lo que hay por factura">${fs.map((f) => { const s = Number(salen[f.referencia] || 0);
-        return `<li class="${f.referencia === o.ref ? 'dot-esta' : ''}${s ? ' dot-sale' : ''}"><span>🧾 <b>${esc(f.factura || 'Sin factura')}</b>${f.fecha_factura ? ` <small>${esc(fechaLegible(f.fecha_factura))}</small>` : ''}${f.proveedor ? ` <small class="muted">· ${esc(f.proveedor)}</small>` : ''}</span>
+        return `<li class="${f.referencia === o.ref ? 'dot-esta' : ''}${s ? ' dot-sale' : ''}"><span>🧾 <b>${esc(f.factura || 'Sin factura')}</b>${f.fecha_factura ? ` <small>${esc(fechaLegible(f.fecha_factura))}</small>` : ''}${f.proveedor ? ` <small class="muted">· ${esc(f.proveedor)}</small>` : ''} ${dotVerFacBtn(f.factura, f.proveedor)}</span>
           <span class="dot-sf-n">hay <b>${dotN(f.existencia)}</b>${s ? ` · salen <b>${dotN(s)}</b>` : ''}</span></li>`; }).join('')}</ul>
         <small class="muted">Por factura, de la más vieja a la más nueva. Si la factura escogida no alcanza, sigue con la más vieja que tenga.</small>` : ''}
       ${o.ref ? `<small>${tiene ? 'Leída o escogida:' : '<span class="dot-rojo">Esta factura ya no tiene existencia:</span>'} <span class="dot-id">${esc(o.ref)}</span></small>` : ''}
@@ -26961,7 +27072,7 @@ async function dotEntregaAbrir() {
   const pintarLineas = () => {
     body.querySelector('[data-lineas]').innerHTML = st.lineas.length ? `<ul class="dot-lineas">${st.lineas.map((l, i) => { const { q, cls } = quedanTxt(l);
       return `<li>
-        <span><b>${esc(l.prenda || '')}</b> talla ${esc(l.talla || '')} <small class="muted">· 🧾 factura <b data-fac="${i}">${esc(l.factura || 'sin factura')}</b> · hay <b data-hay="${i}">${dotN(l.hay)}</b> · quedan <b data-quedan="${i}" class="${cls}">${dotN(q)}</b></small><small class="dot-ref">${esc(l.referencia)}</small></span>
+        <span><b>${esc(l.prenda || '')}</b> talla ${esc(l.talla || '')} <small class="muted">· 🧾 factura <b data-fac="${i}">${esc(l.factura || 'sin factura')}</b>${dotVerFacBtn(l.factura, l.proveedor)} · hay <b data-hay="${i}">${dotN(l.hay)}</b> · quedan <b data-quedan="${i}" class="${cls}">${dotN(q)}</b></small><small class="dot-ref">${esc(l.referencia)}</small></span>
         <label>Cantidad <input type="number" min="1" step="1" value="${l.cantidad}" data-cant="${i}" class="dot-in-num"></label>
         <button type="button" class="icon-btn dot-x" data-quitar="${i}" aria-label="Quitar">✕</button></li>`; }).join('')}</ul>
       <div class="dot-totales">Salen <b data-total>${dotN(sumaSalen())}</b> prenda(s) del inventario</div>`
@@ -26997,7 +27108,7 @@ async function dotEntregaAbrir() {
       const otra = st.lineas.find((x) => x.referencia === f.referencia);
       if (otra) otra.cantidad = (Number(otra.cantidad) || 0) + toma;
       else st.lineas.splice(st.lineas.indexOf(l) + 1, 0, { referencia: f.referencia, prenda: l.prenda, talla: l.talla, factura: f.factura,
-        fecha_factura: f.fecha_factura, hay: Number(f.existencia), cantidad: toma });
+        proveedor: f.proveedor, fecha_factura: f.fecha_factura, hay: Number(f.existencia), cantidad: toma });
     });
     l.cantidad = hayAqui;
     if (!(hayAqui > 0)) st.lineas.splice(st.lineas.indexOf(l), 1);
@@ -27061,7 +27172,7 @@ async function dotEntregaAbrir() {
     let l = st.lineas.find((x) => x.referencia === r.referencia);
     const nueva = !l;
     if (nueva) {
-      l = { referencia: r.referencia, prenda: r.prenda, talla: r.talla, factura: r.factura, fecha_factura: r.fecha_factura, hay: Number(r.existencia) || 0, cantidad: 0 };
+      l = { referencia: r.referencia, prenda: r.prenda, talla: r.talla, factura: r.factura, proveedor: r.proveedor, fecha_factura: r.fecha_factura, hay: Number(r.existencia) || 0, cantidad: 0 };
       st.lineas.push(l);
     }
     l.cantidad = (Number(l.cantidad) || 0) + 1;
