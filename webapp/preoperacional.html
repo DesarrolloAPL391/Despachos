@@ -100,6 +100,19 @@
     .req { font-weight: 400; color: var(--mal); }
     .opc { font-weight: 400; color: var(--muted); }
 
+    /* --- 🛰️ Kilometraje desde SONAR (sql/301) --- */
+    .kms-caja { margin: 4px 0 14px; }
+    .kms-sonar { display: flex; gap: 12px; align-items: flex-start; background: #eef4ff;
+                 border: 1px solid #c7d7fb; border-radius: 12px; padding: 12px 14px; }
+    .kms-sonar[hidden] { display: none; }
+    .kms-ic { font-size: 26px; line-height: 1.1; flex: 0 0 auto; }
+    .kms-tx { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .kms-tit { font-size: 12px; font-weight: 800; letter-spacing: .4px; text-transform: uppercase; color: #1d4ed8; }
+    .kms-tx b { font-size: 24px; letter-spacing: .3px; }
+    .kms-cuando { font-size: 13.5px; }
+    .kms-nota { font-size: 12.5px; color: var(--muted); }
+    #kms-manual .hint { margin-top: 6px; }
+
     /* --- Elegir el bus: QR o la lista de vehículos activos --- */
     .btn-qr { background: #1d4ed8; display: flex; align-items: center; justify-content: center; gap: 9px; }
     .o-sep { display: flex; align-items: center; gap: 10px; color: var(--muted);
@@ -394,10 +407,7 @@
         <div class="ini" style="background:#1d4ed8">🚌</div>
         <div><b id="placa-txt">—</b><span>Este es el bus que vas a revisar</span></div>
       </div>
-      <div style="margin-top:14px">
-        <label for="kms">Kilometraje de hoy <span class="opc">(si lo tienes a la mano)</span></label>
-        <input type="tel" id="kms" inputmode="numeric" autocomplete="off" placeholder="Ej. 254300" />
-      </div>
+      <!-- El kilometraje ya no se escribe aquí: sale del odómetro de SONAR y se ve en el paso 4 (sql/301). -->
       <div class="err" id="e2"></div>
       <button class="btn" id="b2" disabled>Primero elige el bus</button>
       <button class="btn btn-sec" id="b2v" style="margin-top:8px">Volver</button>
@@ -434,6 +444,26 @@
         <div class="m"><b id="r-mal">0</b><span>CON NOVEDAD</span></div>
       </div>
       <div id="r-lista"></div>
+      <!-- 🛰️ El kilometraje sale del odómetro de SONAR (sql/301, 29/12/2026): el conductor ya no lo escribe.
+           Va en este paso porque es el único por el que pasan todos (con «Sí, voy en este» el paso 2 no se ve).
+           Solo si el bus no tiene lectura de SONAR de los últimos 3 días sale la casilla, opcional como antes. -->
+      <div class="kms-caja" id="kms-caja">
+        <div class="kms-sonar" id="kms-sonar" hidden>
+          <span class="kms-ic">🛰️</span>
+          <div class="kms-tx">
+            <span class="kms-tit">Kilometraje del bus · SONAR</span>
+            <b id="kms-val">—</b>
+            <span class="kms-cuando" id="kms-cuando"></span>
+            <span class="kms-nota">No tienes que escribirlo: lo trae el GPS del bus.</span>
+          </div>
+        </div>
+        <div id="kms-manual" hidden>
+          <label for="kms">Kilometraje de hoy <span class="opc">(si lo tienes a la mano)</span></label>
+          <input type="tel" id="kms" inputmode="numeric" autocomplete="off" placeholder="Ej. 254300" />
+          <p class="hint" id="kms-por-que"></p>
+        </div>
+        <p class="hint" id="kms-msg" hidden></p>
+      </div>
       <div style="margin-top:6px">
         <label>📸 Foto tuya dentro del bus <span class="req">(obligatoria)</span></label>
         <p class="hint" style="margin:0 0 10px">Tómatela en el puesto del conductor. Es la constancia de que la revisión se hizo en el carro, por eso se toma en el momento y no se pueden subir fotos guardadas.</p>
@@ -851,6 +881,60 @@
         el.classList.add('sel');
         if (!desdeLista) el.scrollIntoView({ block: 'nearest' });
       }
+      cargarOdometro();   // 🛰️ se adelanta: para el paso 4 ya está
+    }
+
+    // ---------- 🛰️ Kilometraje desde SONAR (sql/301, 29/12/2026) ----------
+    // El conductor ya no lo escribe: es el odómetro del GPS del bus. La base lo trae de SONAR en la
+    // madrugada y al mediodía, y lo vuelve a leer al minuto de guardada la revisión; esta página solo
+    // lee lo guardado (nunca llama a SONAR). Al guardar, el servidor pone el de SONAR aunque aquí no
+    // se haya visto. Si el bus no tiene lectura de los últimos 3 días sale la casilla, opcional.
+    let ODO = null, _odoTok = 0;      // { movil, odometro, lectura, fallo }
+    const fmtKm = (n) => new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 }).format(Math.round(Number(n)));
+    function cuandoCol(iso) {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return '';
+      const dia = (x) => x.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });   // aaaa-mm-dd
+      const ahora = new Date();
+      const hora = d.toLocaleTimeString('es-CO', { timeZone: 'America/Bogota', hour: 'numeric', minute: '2-digit' });
+      if (dia(d) === dia(ahora)) return 'hoy, ' + hora;
+      if (dia(d) === dia(new Date(ahora.getTime() - 86400000))) return 'ayer, ' + hora;
+      return d.toLocaleDateString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'long' }) + ', ' + hora;
+    }
+    function pintarKms() {
+      const esDeEste = !!(ODO && MOVIL && ODO.movil === MOVIL);
+      const conSonar = esDeEste && ODO.odometro > 0;
+      const manual = esDeEste && !conSonar;
+      $('kms-sonar').hidden = !conSonar;
+      $('kms-manual').hidden = !manual;
+      const msg = $('kms-msg');
+      msg.hidden = esDeEste;
+      if (!esDeEste) msg.textContent = '🛰️ Buscando el kilometraje del bus en SONAR…';
+      if (conSonar) {
+        $('kms-val').textContent = fmtKm(ODO.odometro) + ' km';
+        const c = ODO.lectura ? cuandoCol(ODO.lectura) : '';
+        $('kms-cuando').textContent = c ? 'Lectura del GPS: ' + c : '';
+      }
+      if (manual) {
+        $('kms-por-que').textContent = ODO.fallo
+          ? 'No se pudo ver el kilometraje de SONAR en este momento. Si lo tienes a la mano, escríbelo; si SONAR lo tiene, queda el de SONAR.'
+          : 'SONAR no tiene el kilometraje de este bus. Si lo tienes a la mano, escríbelo; si no, déjalo así y sigue.';
+      }
+    }
+    async function cargarOdometro() {
+      const mov = MOVIL;
+      if (!mov) return pintarKms();
+      if (ODO && ODO.movil === mov && !ODO.fallo) return pintarKms();
+      const tok = ++_odoTok;
+      ODO = null; pintarKms();
+      let r;
+      try {
+        const { data, error } = await sb.rpc('preop_odometro', { p_cedula: CED, p_movil: mov });
+        if (error || !data || !data.ok) throw error || new Error('sin respuesta');
+        r = { movil: mov, odometro: Number(data.odometro) || 0, lectura: data.lectura || null, fallo: false };
+      } catch (ex) { r = { movil: mov, odometro: 0, lectura: null, fallo: true }; }
+      if (tok !== _odoTok || mov !== MOVIL) return;   // cambió de bus mientras tanto
+      ODO = r; pintarKms();
     }
 
     let _tMovil = null;
@@ -1142,6 +1226,7 @@
         : '';
       estadoFinal();
       if (!SITIO) pedirSitio();
+      cargarOdometro();   // 🛰️ si ya se trajo al escoger el bus, solo lo pinta
       paso(4);
     });
     $('b3v').addEventListener('click', () => paso(2));
@@ -1217,7 +1302,9 @@
       $('b4').disabled = true; $('b4').textContent = 'Enviando…';
       try {
         const { data, error } = await sb.rpc('preop_guardar', {
-          p_cedula: CED, p_movil: MOVIL, p_kms: Number(($('kms').value || '').replace(/\D/g, '')) || null,
+          // 🛰️ Lo escrito solo va si se pidió (el bus no tenía SONAR); igual el servidor pone el de SONAR si lo tiene.
+          p_cedula: CED, p_movil: MOVIL,
+          p_kms: $('kms-manual').hidden ? null : (Number(($('kms').value || '').replace(/\D/g, '')) || null),
           p_items: items, p_foto: FOTO,
           p_lat: SITIO ? SITIO.lat : null, p_lon: SITIO ? SITIO.lon : null,
           p_prec: SITIO ? SITIO.prec : null,
@@ -1230,7 +1317,11 @@
         $('g-txt').innerHTML = mal
           ? 'Reportaste <b>' + mal + ' novedad(es)</b> del bus ' + esc(MOVIL) + '. Taller ya las tiene y te darán respuesta.'
           : 'El bus ' + esc(MOVIL) + ' quedó revisado y sin novedades. Buen viaje.';
-        $('g-lista').innerHTML = '<p class="hint">Inspección N.° ' + esc(String(data.id)) + ' · ' + esc(NOMBRE) + '</p>';
+        const kmsTxt = Number(data.kms) > 0
+          ? '<p class="hint">🛰️ Kilometraje: <b>' + esc(fmtKm(data.kms)) + ' km</b>'
+            + (data.kms_fuente === 'SONAR' ? ' (de SONAR)' : ' (lo escribiste tú)') + '</p>'
+          : '';
+        $('g-lista').innerHTML = '<p class="hint">Inspección N.° ' + esc(String(data.id)) + ' · ' + esc(NOMBRE) + '</p>' + kmsTxt;
         paso(5);
       } catch (ex) { err('e4', 'No se pudo enviar. Revisa la señal e intenta otra vez.'); }
       finally { estadoFinal(); }
