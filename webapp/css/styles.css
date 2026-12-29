@@ -4515,6 +4515,17 @@ tr.qrc-sel td { background: #fff1f1; }
 .corr-aprob .corr-campos { margin-bottom: 10px; }
 .btn.corr-rechazar { color: #b91c1c; border-color: #fecaca; font-weight: 700; }
 .corr-subir { display: grid; gap: 8px; margin-top: 12px; justify-items: start; }
+/* 📎 Radicado sin archivo (sql/294): el recuadro para subirlo y el recordatorio */
+.corr-falta { border: 2px solid #fca5a5; background: #fff7f7; }
+.corr-falta h4 { color: #b91c1c; }
+.corr-rec-card { max-width: 620px; }
+.corr-rec-lead { margin: 0 0 10px; line-height: 1.45; }
+.corr-rec-l { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.corr-rec-l li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--border, #e5e7eb); border-radius: 10px; background: #fff7f7; }
+.corr-rec-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.corr-rec-t small { color: var(--muted); font-size: 12px; }
+.corr-rec-l .btn { flex: 0 0 auto; }
+@media (max-width: 520px) { .corr-rec-l li { flex-direction: column; align-items: stretch; } }
 .corr-subir .corr-drop-wrap { justify-self: stretch; }
 .corr-hist { list-style: none; margin: 0 0 0 6px; padding: 0 0 0 16px; border-left: 3px solid var(--border); display: grid; gap: 12px; }
 .corr-hist li { font-size: 13.5px; position: relative; overflow-wrap: anywhere; }

@@ -767,6 +767,8 @@ async function showApp(user) {
     refrescarAlertasDocs().then(avisarAlEntrar, avisarAlEntrar); // pase lo que pase, sale un aviso: 🧭 recorrido o ✨ novedades
     avisarNovedadDesbloqueos(); // novedad v239: cómo desbloquear un móvil con documento vencido
   });
+  // 📎 sql/294: la correspondencia radicada sin archivo — el número del menú ya, la ventana cuando no haya otra abierta
+  corrRecordatorioArrancar();
 }
 
 $('login-form').addEventListener('submit', async (e) => {
@@ -1102,22 +1104,25 @@ function buildSidebar() {
   if (VAC_AFI) addNavAction(nav, '🏖️', `Vacaciones de mis conductores${VAC_MIOS + VAC_ACU_AFI ? ` <span class="nav-badge">${VAC_MIOS + VAC_ACU_AFI}</span>` : ''}`, openVacaciones, 'nav-vacaciones');
 
   // 📬 Correspondencia: la app de radicados (misma base) dentro del ERP. Solo administración.
+  // 📎 CORR_SIN_ARCH: radicados míos sin archivo (sql/294), en el título del grupo y en Inicio
+  const corrBadge = CORR_SIN_ARCH ? ` <span class="nav-badge" title="Radicados tuyos sin archivo">${CORR_SIN_ARCH}</span>` : '';
   if (isAdmin()) {
-    const gCo = addNavGroup(nav, '📬', 'Correspondencia', 'corr');
-    addNavAction(gCo, '🏠', 'Inicio', () => corrVerInicio(), 'nav-corr-inicio');
+    const gCo = addNavGroup(nav, '📬', 'Correspondencia' + corrBadge, 'corr');
+    addNavAction(gCo, '🏠', 'Inicio' + corrBadge, () => corrVerInicio(), 'nav-corr-inicio');
     addNavAction(gCo, '📥', 'Entradas', () => corrVerLista('entrada'), 'nav-corr-entrada');
     addNavAction(gCo, '📤', 'Salidas', () => corrVerLista('salida'), 'nav-corr-salida');
     addNavAction(gCo, '📣', 'Comunicados', () => corrVerLista('comunicado'), 'nav-corr-comunicado');
     addNavAction(gCo, '🗂️', 'Todos los radicados', () => corrVerLista(''), 'nav-corr-todos');
     addNavAction(gCo, '⚙️', 'Áreas y usuarios', () => corrVerAdmin(), 'nav-corr-admin');
     if (currentView === 'correspondencia' && _corr.nav) $(_corr.nav)?.classList.add('active');
-  } else if (isGhComunicaciones()) {
-    // Gestión Humana y Comunicaciones (sql/244): radica entradas y salidas y los comunicados de su área (sin ⚙️ Áreas y usuarios)
-    const gCo = addNavGroup(nav, '📬', 'Correspondencia', 'corr');
-    addNavAction(gCo, '🏠', 'Inicio', () => corrVerInicio(), 'nav-corr-inicio');
+  } else if (isGestionHumana()) {
+    // Gestión Humana y Comunicaciones (sql/244, 252) y, desde sql/295 (29/12/2026), Gestión Humana: radican entradas y
+    // salidas (sin ⚙️ Áreas y usuarios). 📣 Comunicados de todas las áreas: solo Gestión Humana y Comunicaciones.
+    const gCo = addNavGroup(nav, '📬', 'Correspondencia' + corrBadge, 'corr');
+    addNavAction(gCo, '🏠', 'Inicio' + corrBadge, () => corrVerInicio(), 'nav-corr-inicio');
     addNavAction(gCo, '📥', 'Entradas', () => corrVerLista('entrada'), 'nav-corr-entrada');
     addNavAction(gCo, '📤', 'Salidas', () => corrVerLista('salida'), 'nav-corr-salida');
-    addNavAction(gCo, '📣', 'Comunicados', () => corrVerLista('comunicado'), 'nav-corr-comunicado');
+    if (isGhComunicaciones()) addNavAction(gCo, '📣', 'Comunicados', () => corrVerLista('comunicado'), 'nav-corr-comunicado');
     addNavAction(gCo, '🗂️', 'Todos los radicados', () => corrVerLista(''), 'nav-corr-todos');
     if (currentView === 'correspondencia' && _corr.nav) $(_corr.nav)?.classList.add('active');
   } else if (isCoordinador()) {
@@ -5878,7 +5883,7 @@ function recPasos() {
           que: 'Lo pendiente, los comunicados por aprobar y los correos que no salieron.',
           sirve: 'Usted aprueba o rechaza los comunicados y elige a qué áreas llegan.' },
         { icon: '📥', l: 'Entradas', nav: 'nav-corr-entrada',
-          que: 'Lo que llega a la empresa, radicado siempre con su archivo y entregado al área que lo atiende.',
+          que: 'Lo que llega a la empresa, con su número y su archivo (si el archivo no está todavía, queda pendiente y la app lo recuerda), entregado al área que lo atiende.',
           sirve: 'Al radicar sale un correo de confirmación al remitente, con copia al destinatario.' },
         { icon: '📤', l: 'Salidas', nav: 'nav-corr-salida',
           que: 'Lo que la empresa envía, con su número y su archivo.',
@@ -44665,8 +44670,9 @@ document.addEventListener('click', (e) => { if (e.target.closest('[data-grv-abri
 // reglas de la app: el número lo pone la base al guardar (no se repite ni se salta), el historial lo escribe la base y la
 // base (RLS) decide qué ve cada uno. sql/239 (ajustes tras la socialización, 09/12/2026):
 // · Entradas y salidas: solo las radican (y ven) las cuentas marcadas «📮 Radica entradas y salidas» (por ahora la
-//   Gerencia y Vinculaciones), sin aprobación, y SOLO con archivo: el archivo se sube primero y corr_radicar() crea el
-//   radicado con él; la base envía la confirmación al remitente con copia al destinatario y el enlace al archivo.
+//   Gerencia y Vinculaciones), sin aprobación: el archivo se sube primero y corr_radicar() crea el radicado con él; la base
+//   envía la confirmación al remitente con copia al destinatario y el enlace al archivo. sql/294 (29/12/2026): también
+//   SIN archivo — queda «📎 Falta el archivo», la app se lo recuerda a quien radicó y la confirmación sale al subirlo.
 // · Comunicados: solo los aprueba la GERENCIA (es_aprobador_comunicados); llevan «Áreas alcanzadas» (una, varias o
 //   todas) y, al aprobarlos, la base los envía a los correos de los directores o jefes de esas áreas (⚙️ Áreas y usuarios).
 const CORR_TIPOS = {
@@ -44693,8 +44699,8 @@ const CORR_ROL_ERP = { admin: 'Administrador', despachador: 'Despachador', audit
 const CORR_PAG = 25;
 const CORR_MAX_MB = 50;                     // el tope de Supabase para un archivo
 const CORR_COLS = 'id,numero_radicado,tipo,fecha_radicado,remitente,destinatario,asunto,estado,estado_aprobacion,area_actual_id,'
-  + 'remitente_correo,areas_alcanzadas,correo_enviado_at,creado_por,area:area_actual_id(nombre)';
-const corrFiltroVacio = () => ({ texto: '', tipo: '', estado: '', area: '', aprob: '' });
+  + 'remitente_correo,areas_alcanzadas,correo_enviado_at,creado_por,sin_archivo_desde,area:area_actual_id(nombre)';
+const corrFiltroVacio = () => ({ texto: '', tipo: '', estado: '', area: '', aprob: '', archivo: '' });
 // yo: el perfil de correspondencia de quien mira (undefined = sin leer, null = no tiene)
 const _corr = { vista: 'inicio', tipo: '', id: null, nav: null, tok: 0, yo: undefined, areas: null, f: corrFiltroVacio(), volver: null };
 
@@ -44753,10 +44759,12 @@ async function corrTodo(tabla, cols) {
 // Administración ve toda la correspondencia; el coordinador (sql/233) solo los 📣 comunicados. Lo demás lo decide la base.
 function corrPuede(tipo) { return corrVeTodo() || (isCoordinador() && tipo === 'comunicado'); }
 // Las pantallas de todos los tipos: administración y GH y Comunicaciones (sql/244). Lo que ve cada uno lo decide la base.
-function corrVeTodo() { return isAdmin() || isGhComunicaciones(); }
+// sql/295: también Gestión Humana (isGestionHumana = gestion_humana o gh_comunicaciones)
+function corrVeTodo() { return isAdmin() || isGestionHumana(); }
 // Lo mismo que deja la base (sql/239): radica entradas y salidas quien tiene la marca; aprueba la Gerencia
 // sql/252: el rol Gestión Humana y Comunicaciones radica entradas y salidas por su ROL, sin depender de la marca
-const corrRadica = (yo) => !!(yo && (yo.radica_correspondencia || isGhComunicaciones()));
+// sql/295: también el rol Gestión Humana (corr_radica() = la marca o es_gestion_humana())
+const corrRadica = (yo) => !!(yo && (yo.radica_correspondencia || isGestionHumana()));
 const corrAprueba = (yo) => !!(yo && yo.es_aprobador_comunicados);
 const corrPuedoDecidir = (r, yo) => !!(r && r.tipo === 'comunicado' && corrAprueba(yo));
 function corrSinPerfil() {
@@ -44797,13 +44805,15 @@ function corrChips(r) {
     const [t2, c2] = CORR_APROB[r.estado_aprobacion] || [r.estado_aprobacion, 'chip-gray'];
     h += ` <span class="chip ${c2}">${esc(t2)}</span>`;
   }
+  if (r.sin_archivo_desde) h += ` <span class="chip chip-red" title="Se radicó sin archivo el ${esc(fmtFechaHora(r.sin_archivo_desde))}: ábrelo para subirlo">📎 Falta el archivo</span>`;
   if (corrSinCorreo(r)) h += ' <span class="chip chip-amber" title="El correo no ha salido: ábrelo para reenviarlo">📧 Sin enviar</span>';
   return h;
 }
 // El correo que debía salir y no salió: la confirmación de una entrada o salida, o el comunicado aprobado a las áreas.
 // Los radicados de antes de sql/239 no tienen correo del remitente ni áreas alcanzadas: a esos no se les pide.
+// Radicado sin archivo (sql/294): la confirmación espera el archivo, no es un correo «que no salió».
 function corrSinCorreo(r) {
-  if (!r || r.correo_enviado_at) return false;
+  if (!r || r.correo_enviado_at || r.sin_archivo_desde) return false;
   if (r.tipo === 'comunicado') return r.estado_aprobacion === 'aprobado' && !!(r.areas_alcanzadas && r.areas_alcanzadas.length);
   return !!r.remitente_correo;
 }
@@ -44833,6 +44843,7 @@ async function corrConsulta(f, desde, hasta, conteo = false) {
   if (f.estado) q = q.eq('estado', f.estado);
   if (f.area) q = q.eq('area_actual_id', f.area);
   if (f.aprob) q = q.eq('estado_aprobacion', f.aprob);
+  if (f.archivo === 'falta') q = q.not('sin_archivo_desde', 'is', null);    // 📎 radicados sin archivo (sql/294)
   // Las comas, paréntesis y comodines romperían el filtro «or» del API
   const t = String(f.texto || '').replace(/[,%*()"\\:]/g, ' ').replace(/\s+/g, ' ').trim();
   if (t) q = q.or(['asunto', 'remitente', 'destinatario', 'numero_radicado'].map((c) => `${c}.ilike.%${t}%`).join(','));
@@ -44879,7 +44890,7 @@ async function corrVerInicio() {
     if (yo) {
       await corrAreas();
       const [todas, r] = await Promise.all([
-        corrTodo('radicados', 'tipo,estado,estado_aprobacion,creado_por,remitente_correo,areas_alcanzadas,correo_enviado_at'), corrConsulta({}, 0, 7)]);
+        corrTodo('radicados', 'tipo,estado,estado_aprobacion,creado_por,remitente_correo,areas_alcanzadas,correo_enviado_at,sin_archivo_desde'), corrConsulta({}, 0, 7)]);
       filas = todas; ult = r.filas;
     }
   } catch (e) { corrFalla(body, tok, e); return; }
@@ -44915,6 +44926,16 @@ async function corrVerInicio() {
       : ['los aprueba la Gerencia', misPropios ? `${pstNum(misPropios)} tuyo(s)` : ''].filter(Boolean).join(' · ');
     const t = corrTile('🖊️ Comunicados por aprobar', pend.length, det, () => corrVerLista('comunicado', { filtro: { aprob: 'pendiente' } }));
     if (corrAprueba(yo) && pend.length) t.classList.add('car-t-debe');
+    k1.appendChild(t);
+  }
+  // 📎 Radicados sin archivo (sql/294): quedan pendientes hasta que se suba; la app se los recuerda a quien radicó
+  const sinArch = filas.filter((r) => r.sin_archivo_desde);
+  if (sinArch.length) {
+    const mios = sinArch.filter((r) => r.creado_por === yo.id).length;
+    const t = corrTile('📎 Falta el archivo', sinArch.length,
+      [mios ? `${pstNum(mios)} tuyo(s)` : '', 'súbelo: la confirmación por correo sale al subirlo'].filter(Boolean).join(' · '),
+      () => corrVerLista('', { filtro: { archivo: 'falta' } }));
+    t.classList.add('car-t-debe');
     k1.appendChild(t);
   }
   // 📧 Correos que no salieron (para reenviarlos desde el radicado)
@@ -44962,7 +44983,8 @@ async function corrVerLista(tipo = '', opc = {}) {
       <label class="corr-f-texto">Buscar<input type="search" data-f="texto" placeholder="${esc(conf ? conf.buscar : 'Asunto, remitente, destinatario o número')}" value="${esc(f.texto)}"></label>
       ${conf ? '' : `<label>Tipo<select data-f="tipo"><option value="">Todos</option>${opt(Object.entries(CORR_TIPOS).map(([k, t]) => [k, t.uno]), f.tipo)}</select></label>`}
       <label>Estado<select data-f="estado"><option value="">Todos</option>${opt(Object.entries(CORR_ESTADOS).map(([k, v]) => [k, v[1]]), f.estado)}</select></label>
-      ${tipo === 'comunicado' ? `<label>Aprobación<select data-f="aprob"><option value="">Todas</option>${opt(Object.entries(CORR_APROB).map(([k, v]) => [k, v[0]]), f.aprob)}</select></label>` : ''}
+      ${tipo === 'comunicado' ? `<label>Aprobación<select data-f="aprob"><option value="">Todas</option>${opt(Object.entries(CORR_APROB).map(([k, v]) => [k, v[0]]), f.aprob)}</select></label>`
+        : `<label>Archivo<select data-f="archivo"><option value="">Todos</option>${opt([['falta', '📎 Falta el archivo']], f.archivo)}</select></label>`}
       <label>Área actual<select data-f="area"><option value="">Todas</option>${opt((_corr.areas || []).map((a) => [a.id, a.nombre + (a.activo ? '' : ' (inactiva)')]), f.area)}</select></label>
       <button type="button" class="btn btn-sm" data-limpiar>Limpiar</button>
     </div>`;
@@ -44979,7 +45001,8 @@ async function corrVerLista(tipo = '', opc = {}) {
     if (reset) { desde = 0; tabla.limpiar('Buscando…'); }
     mas.disabled = true;
     let r;
-    try { r = await corrConsulta({ ...f, tipo: tipo || f.tipo, aprob: tipo === 'comunicado' ? f.aprob : '' }, desde, desde + CORR_PAG - 1, reset); }
+    try { r = await corrConsulta({ ...f, tipo: tipo || f.tipo, aprob: tipo === 'comunicado' ? f.aprob : '', archivo: tipo === 'comunicado' ? '' : f.archivo },
+      desde, desde + CORR_PAG - 1, reset); }
     catch (e) { if (corrVivo(tok) && mi === ltok) { tabla.limpiar('No se pudo consultar: ' + ((e && e.message) || e)); mas.hidden = true; } return; }
     if (!corrVivo(tok) || mi !== ltok) return;
     if (reset) total = r.total ?? r.filas.length;
@@ -45127,7 +45150,8 @@ async function corrVerRadicar(tipo) {
     <div class="corr-revisa">${esCom
       ? '🖊️ Lo aprueba <b>la Gerencia</b>. Al aprobarlo, la base lo envía al correo de los directores o jefes de las <b>áreas alcanzadas</b>.'
       : `📧 Al radicar se envía un correo de <b>confirmación al remitente, con copia al destinatario</b>: «el correo y su archivo adjunto
-        fueron enviados», con el enlace al archivo (sirve ${CORR_ENLACE_DIAS} días). <b>Sin archivo adjunto no se puede guardar.</b>`}</div>
+        fueron enviados», con el enlace al archivo (sirve ${CORR_ENLACE_DIAS} días).<br>📎 ¿Todavía no tienes el archivo? <b>Puedes radicar
+        sin él</b>: queda pendiente, la app te lo recuerda hasta que lo subas y la confirmación sale cuando lo subas.`}</div>
     <div class="corr-campos">
       <label class="corr-c-ancho">Asunto *<input type="text" name="asunto" maxlength="500" autocomplete="off"></label>
       ${esCom ? '' : `
@@ -45143,12 +45167,13 @@ async function corrVerRadicar(tipo) {
       </fieldset>` : ''}
       <label class="corr-c-ancho">Observaciones<textarea name="obs" rows="3" maxlength="2000"></textarea></label>
     </div>
-    <div class="corr-adj-t">${esCom ? 'Borrador del comunicado (PDF o Word) *' : 'Archivo adjunto * (el documento que se radica)'}</div>`;
+    <div class="corr-adj-t">${esCom ? 'Borrador del comunicado (PDF o Word) *' : 'Archivo adjunto (el documento que se radica; si todavía no lo tienes, lo subes después)'}</div>`;
   const dz = corrDropzone({ hint: esCom ? 'PDF o Word' : 'PDF, Word o imágenes' });
   card.appendChild(dz.el);
   const pie = pstEl('div', 'corr-pie');
   pie.innerHTML = `<small>${esCom ? 'La Gerencia revisa el borrador, confirma las áreas alcanzadas y monta la versión final. '
-      : 'No requiere aprobación. '}Al guardar, la base le pone el número${esCom ? ' y le avisa a la Gerencia por correo.' : ' y envía la confirmación por correo.'}</small>
+      : 'No requiere aprobación. '}Al guardar, la base le pone el número${esCom ? ' y le avisa a la Gerencia por correo.'
+        : ' y envía la confirmación por correo (si va sin archivo, la envía cuando lo subas).'}</small>
     <span class="corr-pie-acc"><button type="button" class="btn" data-x>Cancelar</button>
       <button type="button" class="btn btn-primary" data-ok>${conf.boton}</button></span>`;
   card.appendChild(pie);
@@ -45184,16 +45209,22 @@ async function corrVerRadicar(tipo) {
     }
     if (!area) mal(q('area'), 'Elige un área.');
     if (esCom && !alcMarcadas().length) mal(alc, 'Marca al menos un área alcanzada (o «Todas las áreas»).');
-    if (!archivos.length) mal(dz.zona, esCom ? 'Adjunta el borrador del comunicado antes de enviarlo.' : 'Adjunta el archivo: sin archivo adjunto no se puede guardar.');
+    // Entradas y salidas pueden ir sin archivo (sql/294): quedan pendientes. El comunicado sí necesita el borrador.
+    if (esCom && !archivos.length) mal(dz.zona, 'Adjunta el borrador del comunicado antes de enviarlo.');
     const primero = card.querySelector('.corr-mal');
     if (primero) { (primero.matches('fieldset') ? primero.querySelector('input') : primero).focus(); return; }
     const nomArea = (areas.find((a) => a.id === area) || {}).nombre || '';
-    const ok = await confirmAction({ title: conf.form, lead: asunto, okLabel: conf.boton,
+    const sinArchivo = !esCom && !archivos.length;
+    const ok = await confirmAction({ title: conf.form, lead: asunto, okLabel: sinArchivo ? 'Radicar sin archivo' : conf.boton,
       message: esCom
         ? `Queda radicado${numero ? ` (si nadie radica antes, con el ${numero})` : ''} en ${nomArea} y pasa a la Gerencia para su aprobación.`
           + ` Áreas alcanzadas: ${corrAlcTxt(alcMarcadas())}. El número no se puede devolver.`
-        : `Queda radicado${numero ? ` (si nadie radica antes, con el ${numero})` : ''} con ${archivos.length} archivo(s), y se envía la confirmación`
-          + ` a ${v('remitente_correo')} con copia a ${v('destinatario_correo')}. El número no se puede devolver.` });
+        : sinArchivo
+          ? `Queda radicado${numero ? ` (si nadie radica antes, con el ${numero})` : ''} SIN archivo: queda pendiente y la app te lo recordará`
+            + ` hasta que lo subas. La confirmación a ${v('remitente_correo')} con copia a ${v('destinatario_correo')} sale cuando lo subas.`
+            + ' El número no se puede devolver.'
+          : `Queda radicado${numero ? ` (si nadie radica antes, con el ${numero})` : ''} con ${archivos.length} archivo(s), y se envía la confirmación`
+            + ` a ${v('remitente_correo')} con copia a ${v('destinatario_correo')}. El número no se puede devolver.` });
     if (!ok || !corrVivo(tok)) return;
     bt.disabled = true;
     if (esCom) {
@@ -45239,8 +45270,13 @@ async function corrVerRadicar(tipo) {
       bt.disabled = false; bt.textContent = conf.boton;
       return;
     }
-    toast(res.enviado ? `Radicado ${res.numero_radicado}: confirmación enviada a ${res.para} con copia a ${res.cc}.`
-      : `Radicado ${res.numero_radicado}, pero la confirmación no salió: reenvíala desde aquí.`, res.enviado ? 'ok' : 'err');
+    if (res.sin_archivo) {
+      toast(`Radicado ${res.numero_radicado} sin archivo: queda pendiente 📎. La app te lo recordará hasta que lo subas.`, 'ok');
+      refrescarCorrPendientes();
+    } else {
+      toast(res.enviado ? `Radicado ${res.numero_radicado}: confirmación enviada a ${res.para} con copia a ${res.cc}.`
+        : `Radicado ${res.numero_radicado}, pero la confirmación no salió: reenvíala desde aquí.`, res.enviado ? 'ok' : 'err');
+    }
     corrVerDetalle(id, { vista: 'lista', tipo });
   });
   setTimeout(() => { if (corrVivo(tok)) q('asunto').focus(); }, 0);
@@ -45290,7 +45326,9 @@ async function corrVerDetalle(id, volver = null) {
   const recargar = () => { if (corrVivo(tok)) corrVerDetalle(id); };
   const dato = (k, val, ancho = false) => `<div${ancho ? ' class="corr-d-ancho"' : ''}><dt>${k}</dt><dd>${val}</dd></div>`;
   const conCorreo = (nom, correo) => esc(nom || '—') + (correo ? ` <small>&lt;${esc(correo)}&gt;</small>` : '');
+  const pendArch = !esCom && !!rad.sin_archivo_desde;      // 📎 radicado sin archivo (sql/294)
   const correoTxt = rad.correo_enviado_at ? `✅ Enviado el ${esc(fmtFechaHora(rad.correo_enviado_at))}`
+    : pendArch ? '⏳ Sale cuando se suba el archivo'
     : corrSinCorreo(rad) ? '⚠️ <b>No ha salido</b>: reenvíalo abajo' : '';
 
   const cab = pstEl('section', 'pst-card corr-cab');
@@ -45313,11 +45351,56 @@ async function corrVerDetalle(id, volver = null) {
     </dl>`;
   body.appendChild(cab);
 
+  // 📎 Falta el archivo (sql/294): arriba, que es lo que hay que hacer. Al subirlo, la base quita la marca y envía la
+  // confirmación si no había salido (corr_subir_pendiente), en una sola operación.
+  if (pendArch) {
+    const dias = Math.max(0, Math.floor((Date.now() - new Date(rad.sin_archivo_desde).getTime()) / 86400000));
+    const cF = pstEl('section', 'pst-card corr-falta');
+    cF.innerHTML = `<div class="pst-card-h"><div><h4>📎 Falta el archivo</h4>
+        <div class="pst-nota">Se radicó sin archivo el <b>${esc(fmtFechaHora(rad.sin_archivo_desde))}</b>${dias ? ` (hace ${dias} día${dias === 1 ? '' : 's'})` : ' (hoy)'}.
+        ${rad.correo_enviado_at ? '' : `Al subirlo se envía la confirmación a <b>${esc(rad.remitente_correo || '—')}</b> con copia a <b>${esc(rad.destinatario_correo || '—')}</b>.`}</div></div></div>`;
+    if (puede) {
+      const dzF = corrDropzone({});
+      const txtF = rad.correo_enviado_at ? 'Subir el archivo' : 'Subir y enviar la confirmación';
+      const bF = pstEl('button', 'btn btn-primary', txtF); bF.type = 'button';
+      const subF = pstEl('div', 'corr-subir'); subF.append(dzF.el, bF); cF.appendChild(subF);
+      bF.addEventListener('click', async () => {
+        const fs = dzF.archivos();
+        if (!fs.length) { toast('Elige primero el archivo.', 'err'); return; }
+        bF.disabled = true;
+        const subidos = [];
+        let res = null, error = null;
+        try {
+          for (const f of fs) {
+            bF.textContent = `Subiendo ${f.name}…`;
+            subidos.push({ ruta: await corrSubirArchivo(id, f), nombre: f.name, mime: f.type || null, tamano: f.size });
+          }
+          bF.textContent = 'Guardando…';
+          const enl = await corrEnlaces(subidos);
+          ({ data: res, error } = await sb.rpc('corr_subir_pendiente', { p_id: id, p_adjuntos: subidos.map((s, i) => ({ ...s, url: enl[i].url })) }));
+        } catch (err) { error = err; }
+        if (error || !res) {
+          if (subidos.length) { try { await sb.storage.from('adjuntos').remove(subidos.map((s) => s.ruta)); } catch (err) { /* quedan sueltos */ } }
+          toast('No se pudo subir: ' + ((error && error.message) || 'la base no respondió'), 'err');
+          bF.disabled = false; bF.textContent = txtF;
+          return;
+        }
+        const c = res.confirmacion;
+        toast(!c ? 'Archivo subido: el radicado ya no está pendiente.'
+          : c.enviado ? `Archivo subido. Confirmación enviada a ${c.para} con copia a ${c.cc}.`
+          : 'Archivo subido, pero la confirmación no salió: reenvíala desde aquí.', c && !c.enviado ? 'err' : 'ok');
+        refrescarCorrPendientes();
+        recargar();
+      });
+    } else cF.appendChild(pstEl('div', 'pst-nota', 'Lo sube quien radica la correspondencia.'));
+    body.appendChild(cF);
+  }
+
   // Los enlaces de los archivos para un correo: los de la versión final si los hay (comunicado), si no, todos
   const enlacesDe = (lista) => corrEnlaces(lista.map((a) => ({ ruta: a.ruta_storage, nombre: a.nombre_archivo })));
 
   // 📧 Confirmación de una entrada o salida: quien radica (o el administrador) la reenvía con enlaces nuevos
-  if (!esCom && rad.remitente_correo && (corrRadica(yo) || yo.rol === 'admin')) {
+  if (!esCom && rad.remitente_correo && adjs.length && (corrRadica(yo) || yo.rol === 'admin')) {   // sin archivo: lo envía «📎 Falta el archivo»
     const cC = pstEl('section', 'pst-card liq-lista-card corr-correo');
     cC.innerHTML = `<div class="pst-card-h"><div><h4>📧 Confirmación por correo</h4>
         <div class="pst-nota">Va a <b>${esc(rad.remitente_correo)}</b> con copia a <b>${esc(rad.destinatario_correo || '—')}</b>:
@@ -45485,7 +45568,7 @@ async function corrVerDetalle(id, volver = null) {
       return `<li><span class="corr-adj-n">${t.icono} <button type="button" class="lnk" data-abrir="${esc(a.id)}">${esc(a.nombre_archivo)}</button>
           <small>${t.etiqueta}${a.tamano_bytes ? ' · ' + corrTamano(a.tamano_bytes) : ''} · ${esc(fmtFechaHora(a.created_at))}</small>${cat}</span>
         ${puede && borrable ? `<button type="button" class="lnk mal" data-borrar="${esc(a.id)}">Eliminar</button>` : ''}</li>`;
-    }).join('')}</ul>` : '<div class="pst-vacio">Sin adjuntos.</div>'}`;
+    }).join('')}</ul>` : `<div class="pst-vacio">${pendArch ? 'Sin adjuntos todavía: súbelo arriba, en «📎 Falta el archivo».' : 'Sin adjuntos.'}</div>`}`;
   cAdj.addEventListener('click', async (e) => {
     const ab = e.target.closest('[data-abrir]');
     if (ab) { const a = adjs.find((x) => x.id === ab.dataset.abrir); if (a) corrAbrirAdjunto(a.ruta_storage); return; }
@@ -45502,7 +45585,7 @@ async function corrVerDetalle(id, volver = null) {
     toast('Adjunto eliminado.', 'ok');
     recargar();
   });
-  if (puede) {
+  if (puede && !pendArch) {   // el que falta se sube arriba (ahí también sale la confirmación)
     const sub = pstEl('div', 'corr-subir');
     const dz = corrDropzone({});
     const b = pstEl('button', 'btn', 'Subir adjunto'); b.type = 'button';
@@ -45810,6 +45893,77 @@ function corrRecargar() {
   if (_corr.vista === 'radicar') return corrVerRadicar(_corr.tipo);
   if (_corr.vista === 'admin') return corrVerAdmin();
   return corrVerInicio();
+}
+
+// ---- 📎 Recordatorio de la correspondencia radicada SIN archivo (sql/294) ----
+// Una entrada o salida se puede radicar sin el archivo: queda «📎 Falta el archivo» hasta que se suba. La app se lo
+// recuerda a quien la radicó: el número en el menú 📬, una ventana al entrar (después de los avisos de siempre) y otra
+// vez cada 2 horas mientras siga pendiente. Administración ve en la lista los de todos, pero la ventana solo le muestra
+// los suyos. La lista la da la base (corr_pendientes_archivo): solo a quien radica la correspondencia o administra.
+let CORR_SIN_ARCH = 0;                       // los MÍOS: el número rojo del menú 📬
+const CORR_REC_CADA = 2 * 60 * 60 * 1000;    // cada cuánto se vuelve a recordar
+const _corrRec = { lista: [], timer: null, esperando: false };
+const corrRecuerda = () => isAdmin() || isGestionHumana();   // las cuentas que ven 📬 Correspondencia en el ERP (sql/295)
+async function refrescarCorrPendientes(rebuild = true) {
+  if (!corrRecuerda()) { _corrRec.lista = []; CORR_SIN_ARCH = 0; return []; }
+  try {
+    const { data, error } = await sb.rpc('corr_pendientes_archivo');
+    if (error) throw error;
+    _corrRec.lista = Array.isArray(data) ? data : [];
+  } catch { return _corrRec.lista; }         // si la base no responde, queda lo último que se supo
+  const n = _corrRec.lista.filter((x) => x.mio).length;
+  if (n !== CORR_SIN_ARCH) { CORR_SIN_ARCH = n; if (rebuild && sessionUser) buildSidebar(); }
+  return _corrRec.lista;
+}
+const corrHaceDias = (v) => {
+  const d = Math.max(0, Math.floor((Date.now() - new Date(v).getTime()) / 86400000));
+  return d ? `hace ${d} día${d === 1 ? '' : 's'}` : 'hoy';
+};
+function corrMostrarRecordatorio() {
+  const mios = _corrRec.lista.filter((x) => x.mio);
+  if (!mios.length || !sessionUser) return;
+  const m = dcModal('corr-rec-modal', `📎 Correspondencia sin archivo (${mios.length})`, 'corr-rec-card');
+  m.querySelector('.iv-modal-body').innerHTML = `<p class="corr-rec-lead">${mios.length === 1 ? 'Tienes <b>1 radicado</b>' : `Tienes <b>${mios.length} radicados</b>`}
+      sin archivo. Súbelo apenas lo tengas: la confirmación por correo al remitente sale cuando lo subas.</p>
+    <ul class="corr-rec-l">${mios.map((x) => {
+      const tp = CORR_TIPOS[x.tipo] || { icon: '📬', uno: x.tipo };
+      return `<li><span class="corr-rec-t"><span><b>${tp.icon} ${esc(x.numero_radicado || '')}</b> · ${esc(x.asunto || '')}</span>
+          <small>${esc(tp.uno)} radicada sin archivo el ${esc(fmtFechaHora(x.desde))} (${corrHaceDias(x.desde)})</small></span>
+        <button type="button" class="btn btn-sm btn-primary" data-rec-ir="${esc(x.id)}">Subir el archivo</button></li>`;
+    }).join('')}</ul>`;
+  const foot = m.querySelector('.modal-foot');
+  foot.querySelector('.btn[data-x]').textContent = 'Recordármelo más tarde';
+  const ok = foot.querySelector('[data-ok]');
+  ok.hidden = mios.length < 2; ok.textContent = 'Ver todos';
+  ok.onclick = () => { m.hidden = true; closeMenu(); corrVerLista('', { filtro: { archivo: 'falta' } }); };
+  m.querySelector('.iv-modal-body').onclick = (e) => {
+    const b = e.target.closest('[data-rec-ir]'); if (!b) return;
+    m.hidden = true; closeMenu();
+    corrVerDetalle(b.dataset.recIr, { vista: 'lista', tipo: '' });
+  };
+  m.hidden = false;
+}
+// Espera a que no haya otra ventana abierta (los avisos de entrada, la Navidad…): revisa cada 5 s, hasta 15 min
+function corrRecordarCuandoSePueda() {
+  if (_corrRec.esperando) return;
+  _corrRec.esperando = true;
+  const hasta = Date.now() + 15 * 60 * 1000;
+  const mirar = () => {
+    if (!sessionUser || !_corrRec.lista.some((x) => x.mio)) { _corrRec.esperando = false; return; }
+    const ocupado = document.querySelector('.modal:not([hidden]), .nvd-ov');
+    if (!ocupado) { _corrRec.esperando = false; corrMostrarRecordatorio(); return; }
+    if (Date.now() < hasta) setTimeout(mirar, 5000); else _corrRec.esperando = false;
+  };
+  setTimeout(mirar, 4000);
+}
+function corrRecordatorioArrancar() {
+  if (_corrRec.timer) { clearInterval(_corrRec.timer); _corrRec.timer = null; }
+  if (!corrRecuerda()) { CORR_SIN_ARCH = 0; return; }
+  refrescarCorrPendientes().then(() => corrRecordarCuandoSePueda());
+  _corrRec.timer = setInterval(() => {
+    if (!sessionUser || !corrRecuerda()) return;
+    refrescarCorrPendientes().then(() => corrRecordarCuandoSePueda());
+  }, CORR_REC_CADA);
 }
 
 
