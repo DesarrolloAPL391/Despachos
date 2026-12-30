@@ -10,7 +10,7 @@ export const TOMTOM_KEY = '465FQuidHJ1iGwmTWyGQJOkuXO1JF9MU';
 export const PAGE_SIZE = 50;
 
 // Versión visible del aplicativo (mantener igual al número de caché en sw.js)
-export const APP_VERSION = 'v452';
+export const APP_VERSION = 'v453';
 
 // Etiqueta para opciones de un FK (string = columna, función = formato libre)
 const labelVeh = (r) => `${r.numero ?? ''}${r.placa ? ' · ' + r.placa : ''}`;
@@ -593,6 +593,17 @@ function aniosEntre(desde, hasta) {
 }
 export const edadPerfil = (r) => aniosEntre(r.fecha_nacimiento);
 export const antiguedadPerfil = (r) => aniosEntre(r.fecha_ingreso, r.fecha_retiro);
+
+// 🚫 Etapa de una restricción (sql/303). No se guarda: sale de la fecha. VIGENTE con fecha de mañana en adelante =
+// PRELIMINAR (avisa, no bloquea); VIGENTE de hoy o antes = DEFINITIVA (ese día bloquea sola). CONGELADA y CANCELADA no
+// bloquean. «hoy» es el de Colombia.
+export const hoyColombia = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+export const restrEtapa = (r, hoy) => {
+  const e = String((r && r.estado) || 'VIGENTE').toUpperCase();
+  if (e !== 'VIGENTE') return e;
+  const dia = r && r.fecha_restriccion ? String(r.fecha_restriccion).slice(0, 10) : '';
+  return dia && dia > (hoy || hoyColombia()) ? 'PRELIMINAR' : 'DEFINITIVA';
+};
 // Campos de la ficha del empleado (se reutilizan para exportar TODO a Excel)
 const PERFIL_FIELDS = [
   { key: 'cedula', label: 'Cédula', type: 'text', required: true, section: 'Identificación', hint: 'Solo números. Es la llave de la persona: no se repite.' },
@@ -1369,10 +1380,13 @@ export const TABLES = {
     select: '*',
     searchCols: ['vehiculo', 'conductor', 'ruta', 'novedad', 'propietario'],
     privateCols: ['propietario'],
-    selectSinPrivados: 'id,key_origen,ruta,fecha_novedad,fecha_restriccion,vehiculo,novedad,conductor,viajes_hora,hora_inicial,hora_finalizacion,estado,observaciones,usuario,accion_usuario,despachador_am,numero_am,despachador_pm,numero_pm,creado_en,ruta_restringida,modo,tabla,hora_viaje,levantada_en,levantada_por,levantada_motivo',
+    selectSinPrivados: 'id,key_origen,ruta,fecha_novedad,fecha_restriccion,vehiculo,novedad,conductor,viajes_hora,hora_inicial,hora_finalizacion,estado,observaciones,usuario,accion_usuario,despachador_am,numero_am,despachador_pm,numero_pm,creado_en,ruta_restringida,modo,tabla,hora_viaje,levantada_en,levantada_por,levantada_motivo,creado_por_uid',
     defaultOrder: { col: 'id', asc: false },   // la ultima que se monto, de primera (creado_en empata en las 815 del CSV)
     filters: [
-      { col: 'estado', label: 'Estado', options: ['VIGENTE', 'CANCELADA'] },
+      // sql/303: la etapa sale de la fecha (applyQueryFilters arma la consulta de «etapa_restr»)
+      { col: 'etapa_restr', label: 'Estado', chips: true, options: [
+        { value: 'PRELIMINAR', label: '⚠️ Preliminar' }, { value: 'DEFINITIVA', label: '🚫 Definitiva' },
+        { value: 'CONGELADA', label: '❄️ Congelada' }, { value: 'CANCELADA', label: '✖ Cancelada' }] },
     ],
     columns: [
       { key: 'fecha_novedad', label: 'F. novedad', m: true },
@@ -1383,7 +1397,7 @@ export const TABLES = {
       { key: 'fecha_restriccion', label: 'F. restricción', m: true },
       { key: 'viajes_hora', label: 'Detalle' },
       { key: 'novedad', label: 'Novedad' },
-      { key: 'estado', label: 'Estado', badge: true, m: true },
+      { key: 'estado', label: 'Estado', badge: true, m: true, calc: (r) => restrEtapa(r) },
     ],
     fields: [
       { key: 'fecha_novedad', label: 'Fecha novedad', type: 'date', section: 'General' },
@@ -1392,14 +1406,14 @@ export const TABLES = {
       { key: 'conductor', label: 'Conductor', type: 'textsel', optionsFrom: { table: 'conductores_sonar', col: 'nombre', where: ['status', 'ENABLED'] }, section: 'General', requiredWhen: { field: 'tabla', in: ['despachos'] }, hint: 'Con «despachos» la restricción es del CONDUCTOR: no lo deja despachar en ninguna tabla, ruta ni móvil dentro de la franja (obligatorio ahí). Elígelo de la lista para que coincida EXACTO con el despacho.' },
       { key: 'novedad', label: 'Novedad (qué incumplió)', type: 'text', section: 'General' },
       { key: 'tabla', label: 'Tabla / puesto donde aplica', type: 'enum', options: [...PUESTO_TABLE_KEYS, 'despachos'], required: true, default: 'despachos', section: 'Restricción', hint: '«despachos» = POR CONDUCTOR: no lo deja despachar en NINGUNA tabla, ruta ni móvil dentro de la franja horaria (sql/210). Una tabla de puesto (laureles, t_130, …) = bloquea un MÓVIL en una RUTA, solo en esa tabla.' },
-      { key: 'fecha_restriccion', label: 'Fecha en que se cumple la restricción', type: 'date', required: true, section: 'Restricción', hint: 'Día en que el móvil queda restringido (se usa para bloquear el despacho).' },
+      { key: 'fecha_restriccion', label: 'Fecha en que se cumple la restricción', type: 'date', required: true, section: 'Restricción', hint: 'Se monta como PRELIMINAR, de 1 a 3 días antes: avisa al despachador y al conductor y todavía no bloquea. Ese día pasa sola a DEFINITIVA y bloquea. La fecha debe ser de mañana en adelante (una para hoy solo la monta el líder de control).' },
       { key: 'ruta_restringida', label: 'Ruta a restringir', type: 'textsel', optionsFrom: { table: 'itinerarios', col: 'nombre' }, section: 'Restricción', showWhen: { field: 'tabla', in: PUESTO_TABLE_KEYS }, requiredWhen: { field: 'tabla', in: PUESTO_TABLE_KEYS }, hint: 'Ruta del viaje castigado (p. ej. 192). Elígela de la lista. Solo para tablas de puesto.' },
       { key: 'modo', label: 'Tipo de restricción', type: 'enum', options: ['VIAJE', 'HORA'], section: 'Restricción', showWhen: { field: 'tabla', in: PUESTO_TABLE_KEYS }, requiredWhen: { field: 'tabla', in: PUESTO_TABLE_KEYS }, hint: 'VIAJE = un viaje puntual (ruta + hora de salida). HORA = una franja. Solo para tablas de puesto.' },
       { key: 'hora_viaje', label: 'Hora del viaje a restringir', type: 'time', section: 'Restricción', showWhen: { field: 'modo', in: ['VIAJE'] }, hint: 'Hora de salida del viaje castigado. Se bloquea ±30 min alrededor.' },
       { key: 'hora_inicial', label: 'Hora inicial (franja)', type: 'time', section: 'Restricción', hint: 'Franja bloqueada: para la restricción por conductor o para tipo HORA (puesto). Sin franja, queda restringido todo el día.' },
       { key: 'hora_finalizacion', label: 'Hora finalización (franja)', type: 'time', section: 'Restricción' },
       { key: 'viajes_hora', label: 'Detalle (texto libre)', type: 'text', section: 'Restricción', hint: 'Opcional, p. ej. "se restringe viaje 10:45 ruta 192".' },
-      { key: 'estado', label: 'Estado', type: 'enum', options: ['VIGENTE', 'CANCELADA'], required: true, section: 'Restricción' },
+      // El estado ya no se escribe aquí (sql/303): se cancela, se congela o se reprograma con los botones de la fila
       { key: 'observaciones', label: 'Observaciones', type: 'text', section: 'Restricción' },
       { key: 'propietario', label: 'Propietario', type: 'text', section: 'Propietario', privado: true },
       { key: 'correo_propietario', label: 'Correo propietario', type: 'text', section: 'Propietario', privado: true },

@@ -5501,6 +5501,20 @@ span.ghi-rep { font-size: 11px; }
 
 /* 🔓 Levantar la restricción al pie de su ficha (rol coordinador, sql/233) */
 .restr-lev-pie { display: flex; justify-content: flex-end; margin: 14px 0 4px; }
+/* 🚫 Preliminar → definitiva (sql/303): botones del pie, congelada, aviso de la preliminar al despachar y la bitácora */
+.restr-lev-pie { flex-wrap: wrap; gap: 8px; }
+.pf-aviso.azul { background: #e0f2fe; color: #075985; border-color: #bae6fd; }
+.sonar-info.restr-prelim { background: #fffbeb; color: #92400e; border-radius: 8px; padding: 9px 11px; font-size: 13px; font-weight: 700;
+  box-shadow: inset 0 0 0 1px #fcd34d; line-height: 1.55; }
+.restr-prelim-av { color: #92400e; }
+.sonar-info.docblk .restr-prelim-av { margin-top: 8px; padding: 7px 9px; border-radius: 6px; background: #fffbeb; box-shadow: inset 0 0 0 1px #fcd34d; }
+.restr-hist { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border, #e2e8f0); border-radius: 10px; background: #f8fafc; }
+.restr-hist h4 { margin: 0 0 6px; font-size: 14px; }
+.restr-hist-l { margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.55; }
+.restr-hist-l li + li { margin-top: 4px; }
+.restr-hist-m { color: #475569; font-style: italic; }
+.usr-afil-lider { padding: 5px 12px; font-size: 12.5px; }
+.usr-afil-lider.con { border-color: #fcd34d; background: #fffbeb; color: #92400e; font-weight: 700; }
 .ctu-quien { margin: 0 0 10px; line-height: 1.5; }
 
 /* 💬 Mensajes a personas (sql/234): botón con contador, ventanitas, bandeja, página de administración y formulario */

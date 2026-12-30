@@ -2,7 +2,7 @@
 // antes de este módulo). Antes venía de esm.sh sin versión fija: 13 archivos encadenados (28 s con la red lenta) y
 // cualquier versión nueva de la librería entraba sola a la app.
 const { createClient } = window.supabase;
-import { SUPABASE_URL, SUPABASE_ANON_KEY, TABLES, TABLE_ORDER, PAGE_SIZE, APP_VERSION, TOMTOM_KEY, configTablaPuesto, PERFIL_LISTAS, CENTROS_COSTO_ADMIN, edadPerfil, antiguedadPerfil, ASPIRANTE_LISTAS, ASPIRANTE_ETAPAS, ASPIRANTE_CAMPOS, ASPIRANTE_FILTROS, ASPIRANTE_ORIGENES, PERMISO_TIPOS, permisoReglas, permisoVence, montarReemplazo, reemplazoValor, HV_LISTAS, hvFilaTexto, hvListaTexto, hojaVidaFaltantes, PERFIL_SELECCION, ANTECEDENTES_DESDE, ANTECEDENTES_ENT, antecedentesObligatoria, antecedentesEsConductor, antecedentesFaltan, ingresoRequisitos, tiempoEntre } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, TABLES, TABLE_ORDER, PAGE_SIZE, APP_VERSION, TOMTOM_KEY, configTablaPuesto, PERFIL_LISTAS, CENTROS_COSTO_ADMIN, edadPerfil, antiguedadPerfil, ASPIRANTE_LISTAS, ASPIRANTE_ETAPAS, ASPIRANTE_CAMPOS, ASPIRANTE_FILTROS, ASPIRANTE_ORIGENES, PERMISO_TIPOS, permisoReglas, permisoVence, montarReemplazo, reemplazoValor, HV_LISTAS, hvFilaTexto, hvListaTexto, hojaVidaFaltantes, PERFIL_SELECCION, ANTECEDENTES_DESDE, ANTECEDENTES_ENT, antecedentesObligatoria, antecedentesEsConductor, antecedentesFaltan, ingresoRequisitos, tiempoEntre, restrEtapa } from './config.js';
 import { listaEditor, leerLista } from './hoja-vida.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -516,6 +516,10 @@ function chipClass(v) {
   const s = String(v || '').toUpperCase().trim();
   if (s === 'TABLA') return 'chip chip-indigo';
   if (s === 'LIBRE') return 'chip chip-violet';
+  // 🚫 Restricciones (sql/303): la preliminar avisa, la definitiva bloquea, la congelada espera la fecha nueva
+  if (s === 'PRELIMINAR') return 'chip chip-amber';
+  if (s === 'DEFINITIVA') return 'chip chip-red';
+  if (s === 'CONGELADA') return 'chip chip-blue';
   // Perfil sociodemográfico
   if (s === 'ACTIVO' || s === 'OK') return 'chip chip-green';
   if (s === 'POR CORREGIR' || s === 'REINGRESO') return 'chip chip-amber';
@@ -716,6 +720,11 @@ async function showApp(user) {
   await registerPuestoTables();
   // Auditor: descubre en qué tablas de puesto tiene despachos de sus rutas (para el menú)
   if (CTX?.rol === 'auditor') { try { CTX.auditTables = await tablasAuditablesDePuesto(); } catch { CTX.auditTables = []; } }
+  // 🚫 ¿Es el líder de control? (sql/303: cancela, congela y reprograma restricciones). Sin la base nueva, no lo es.
+  if (CTX?.rol === 'auditor') {
+    try { const { data, error } = await sb.rpc('restr_es_lider_control'); CTX.liderControl = !error && data === true; }
+    catch { CTX.liderControl = false; }
+  }
   // Afiliado: ve TODOS los despachos en vivo (solo lectura), así que descubre las tablas de
   // puesto con datos para listarlas en el menú (reusa el mismo conteo del auditor).
   if (CTX?.rol === 'afiliado') { try { CTX.afilTables = await tablasAuditablesDePuesto(); } catch { CTX.afilTables = []; } }
@@ -1853,7 +1862,12 @@ function applyQueryFilters(qy, opts = {}) {
     if (safe && buscables.length) qy = qy.or(buscables.map((c) => `${c}.ilike.%${safe}%`).join(','));
   }
   for (const [key, val] of Object.entries(filters)) { // eq, rango de fecha (::gte/::lte) o lista (::in)
-    if (key.endsWith('::gte')) {
+    if (key === 'etapa_restr') {
+      // 🚫 Restricciones (sql/303): la etapa no es una columna, sale de la fecha (VIGENTE de mañana en adelante = preliminar)
+      if (val === 'PRELIMINAR') qy = qy.eq('estado', 'VIGENTE').gt('fecha_restriccion', hoyServidor());
+      else if (val === 'DEFINITIVA') qy = qy.eq('estado', 'VIGENTE').lte('fecha_restriccion', hoyServidor());
+      else qy = qy.eq('estado', val);
+    } else if (key.endsWith('::gte')) {
       qy = qy.gte(key.slice(0, -5), val);
     } else if (key.endsWith('::lte')) {
       qy = qy.lte(key.slice(0, -5), val);
@@ -6951,12 +6965,16 @@ function renderTable(cfg, rows, count, diaSel = false) {
           vr.onclick = () => openRestriccion(row);
           act.appendChild(vr);
         }
-        // 🔓 Levantar (sql/233): el coordinador y administración, mientras todavía pueda bloquear
-        if (current === 'restricciones_rutas' && puedeLevantarRestr() && restrLevantable(row)) {
-          const lv = Object.assign(document.createElement('button'),
-            { className: 'act act-ver', innerHTML: '🔓', title: 'Levantar la restricción' });
-          lv.onclick = () => restrLevantar(row);
-          act.appendChild(lv);
+        // ✖ Cancelar · ❄️ Congelar · 📅 Reprogramar (sql/303): el líder de control y administración; el monitor solo
+        // cancela SU preliminar. El coordinador de rutas ya no levanta.
+        if (current === 'restricciones_rutas') {
+          const mk = (ico, tit, fn) => {
+            const b = Object.assign(document.createElement('button'), { className: 'act act-ver', innerHTML: ico, title: tit });
+            b.onclick = () => fn(row); act.appendChild(b);
+          };
+          if (restrPuedeCancelar(row)) mk('✖', 'Cancelar la restricción', restrLevantar);
+          if (restrPuedeCongelar(row)) mk('❄️', 'Congelar (queda en espera de una fecha nueva)', restrCongelar);
+          if (restrPuedeReprogramar(row)) mk('📅', 'Reprogramar: ponerle la fecha nueva', restrReprogramar);
         }
         // 🕒 Horas del turno (sql/233): el coordinador cambia SOLO la entrada y la salida, de hoy en adelante
         if (current === 'horarios' && isCoordinador()) {
@@ -6995,7 +7013,11 @@ function renderTable(cfg, rows, count, diaSel = false) {
             || (isGestionHumana() && (current === 'perfilsociodemografico' || current === 'perfil_vinculaciones')))) {
           const ed = Object.assign(document.createElement('button'), { className: 'act act-edit', innerHTML: ICON.edit });
           // No se edita una fecha adelantada (futura). El auditor sí audita días anteriores.
-          if (esFutura) {
+          if (current === 'restricciones_rutas' && !restrPuedeEditar(row)) {
+            // sql/303: el monitor corrige solo SU preliminar; lo demás es del líder de control
+            ed.title = restrPorQueNoEdita(row);
+            ed.disabled = true;
+          } else if (esFutura) {
             ed.title = 'Fecha adelantada: aún no se puede editar';
             ed.disabled = true;
           } else if (esPasada && !isAuditor()) {
@@ -8712,7 +8734,15 @@ async function _openEditorInterno(row, inicial = null) {
   // "Cambio" se recalcula solo al elegir un móvil distinto al programado
   setupCambioAuto(form, cfg);
   // Restricciones: al elegir el móvil, trae propietario/correo/celular del parque (base del admin)
-  if (current === 'restricciones_rutas') setupRestriccionAutofill(form);
+  if (current === 'restricciones_rutas') {
+    setupRestriccionAutofill(form);
+    // sql/303: el monitor la monta (y la corrige) como PRELIMINAR, de mañana en adelante. La base frena lo mismo.
+    const fr = form.querySelector('[data-key="fecha_restriccion"]');
+    if (fr && !restrManda()) {
+      const d = new Date(hoyServidor() + 'T12:00:00'); d.setDate(d.getDate() + 1);
+      fr.min = d.toISOString().slice(0, 10);
+    }
+  }
 
   $('modal').hidden = false;
 }
@@ -17800,41 +17830,63 @@ function restriccionBloqueoMsg(b) {
   if (esDespachos) {
     // Restricción del CONDUCTOR (tabla «despachos»): desde sql/210 frena en TODAS las tablas, rutas y móviles.
     return `🚫 <b>CONDUCTOR RESTRINGIDO</b> · ${esc(String(b.conductor || '').trim())}<br>`
-      + `Tiene una <b>restricción vigente</b>${cuando} (${esc(b.fecha || '')}). No puede despacharse en <b>ninguna ruta ni móvil</b>.<br>`
+      + `Tiene una <b>restricción definitiva</b>${cuando} (${esc(b.fecha || '')}). No puede despacharse en <b>ninguna ruta ni móvil</b>.<br>`
       + (b.viaje ? `Detalle: ${esc(b.viaje)}.<br>` : '')
-      + 'El auditor debe <b>cancelar</b> la restricción para levantarla.';
+      + 'Solo el <b>líder de control</b> la puede cancelar o congelar.';
   }
   return `🚫 <b>MÓVIL RESTRINGIDO</b> · ${esc(String(b.movil || '').trim())}<br>`
-    + `Tiene una <b>restricción vigente</b> en la ruta <b>${esc(b.ruta || '')}</b>${cuando} (${esc(b.fecha || '')}).<br>`
+    + `Tiene una <b>restricción definitiva</b> en la ruta <b>${esc(b.ruta || '')}</b>${cuando} (${esc(b.fecha || '')}).<br>`
     + (b.viaje ? `Detalle: ${esc(b.viaje)}.<br>` : '')
-    + 'No se puede despachar. El auditor debe <b>cancelar</b> la restricción para levantarla.';
+    + 'No se puede despachar. Solo el <b>líder de control</b> la puede cancelar o congelar.';
 }
-// Aviso informativo al elegir el móvil: restricciones VIGENTES de HOY para ese móvil.
+// Aviso informativo al elegir el móvil o el conductor: las DEFINITIVAS de HOY (rojo: en esa franja no se despacha) y,
+// desde sql/303, las PRELIMINARES que vienen (amarillo: hoy sí se despacha; es el aviso de que ese día no).
+const _restrAvisoTok = {};
 async function avisarRestriccionMovil(numero, conductor, boxId) {
   const box = $(boxId); if (!box) return;
+  const tok = (_restrAvisoTok[boxId] = (_restrAvisoTok[boxId] || 0) + 1);
   box.hidden = true; box.innerHTML = ''; box.className = 'field full';
   const mov = String(numero || '').trim();
   const cond = String(conductor || '').trim();
   if (!mov && !cond) return;
+  const lineaQuien = (esDesp, conductorTxt, movilTxt, rutaTxt) => (esDesp
+    ? `Conductor <b>${esc(conductorTxt || '?')}</b> (en cualquier ruta y móvil)`
+    : `Móvil <b>${esc(movilTxt || '?')}</b> · ruta <b>${esc(rutaTxt || '?')}</b>`);
+  const ventana = (esDesp, modo, ini, fin, viaje) => {
+    const franja = (ini && fin) ? ` ${String(ini).slice(0, 5)}–${String(fin).slice(0, 5)}` : ' todo el día';
+    return esDesp ? franja : (modo === 'VIAJE' ? (viaje ? ` viaje ${String(viaje).slice(0, 5)}` : '') : franja);
+  };
   try {
     // Despachos avisa por CONDUCTOR (cualquier móvil); puesto avisa por MÓVIL.
-    const { data } = await sb.rpc('restricciones_movil_dia', { p_movil: mov, p_conductor: cond });
-    const rows = data || [];
-    if (!rows.length) return;
-    box.className = 'field full sonar-info docblk';
-    box.innerHTML = '🚫 <b>Restricción(es) vigente(s) HOY</b><br>'
-      + rows.map((r) => {
-        const esDesp = String(r.tabla || '').toLowerCase() === 'despachos';
-        const franja = (r.hora_inicial && r.hora_finalizacion)
-          ? ` ${String(r.hora_inicial).slice(0, 5)}–${String(r.hora_finalizacion).slice(0, 5)}` : '';
-        const win = esDesp ? franja
-          : (r.modo === 'VIAJE' ? (r.hora_viaje ? ` viaje ${String(r.hora_viaje).slice(0, 5)}` : '') : franja);
-        const quien = esDesp
-          ? `Conductor <b>${esc(r.conductor || '?')}</b> (en cualquier ruta y móvil)`
-          : `Móvil <b>${esc(r.vehiculo || '?')}</b> · ruta <b>${esc(r.ruta_restringida || '?')}</b>`;
-        return `• ${quien}${win}${r.viajes_hora ? ' — ' + esc(r.viajes_hora) : ''}`;
-      }).join('<br>')
-      + '<br>No se puede despachar en ese horario.';
+    const [hoyR, preR] = await Promise.all([
+      sb.rpc('restricciones_movil_dia', { p_movil: mov, p_conductor: cond }),
+      sb.rpc('restricciones_preliminares', { p_movil: mov, p_conductor: cond }).then((x) => x, () => ({ data: [] })),
+    ]);
+    if (tok !== _restrAvisoTok[boxId]) return;   // ya escogieron otro móvil o conductor
+    const rows = hoyR.data || [];
+    const pre = (!preR.error && Array.isArray(preR.data)) ? preR.data : [];   // sin sql/303: solo lo de hoy
+    if (!rows.length && !pre.length) return;
+    let html = '';
+    if (rows.length) {
+      html += '🚫 <b>Restricción definitiva HOY</b><br>'
+        + rows.map((r) => {
+          const esDesp = String(r.tabla || '').toLowerCase() === 'despachos';
+          return `• ${lineaQuien(esDesp, r.conductor, r.vehiculo, r.ruta_restringida)}${ventana(esDesp, r.modo, r.hora_inicial, r.hora_finalizacion, r.hora_viaje)}`
+            + `${r.viajes_hora ? ' — ' + esc(r.viajes_hora) : ''}`;
+        }).join('<br>')
+        + '<br>No se puede despachar en ese horario.';
+    }
+    if (pre.length) {
+      html += `<div class="restr-prelim-av">⚠️ <b>Restricción preliminar (aviso)</b>: hoy <b>sí</b> se puede despachar.<br>`
+        + pre.map((p) => {
+          const esDesp = String(p.tabla || '').toLowerCase() === 'despachos';
+          return `• El <b>${esc(fechaLegible(String(p.fecha || '').slice(0, 10)))}</b>${ventana(esDesp, p.modo, p.hora_ini, p.hora_fin, p.hora_viaje)}: `
+            + `${lineaQuien(esDesp, p.conductor, p.movil, p.ruta)}${p.viaje ? ' — ' + esc(p.viaje) : ''}`;
+        }).join('<br>')
+        + '<br>Ese día pasa sola a definitiva y no se podrá despachar. Avísele al conductor.</div>';
+    }
+    box.className = rows.length ? 'field full sonar-info docblk' : 'field full sonar-info restr-prelim';
+    box.innerHTML = html;
     box.hidden = false;
   } catch (e) { /* informativo */ }
 }
@@ -17891,16 +17943,23 @@ function openRestriccion(r) {
     const t = String(tel || '').replace(/\D/g, '');
     return t.length === 10 ? `${esc(tel)} <a href="https://wa.me/57${t}" target="_blank" rel="noopener" title="WhatsApp">💬</a>` : esc(tel || '');
   };
-  const cancelada = String(r.estado || '') === 'CANCELADA';
+  // sql/303: PRELIMINAR (avisa) → DEFINITIVA (ese día bloquea, sola); CONGELADA espera la fecha nueva
+  const etapa = restrEtapa(r, hoyServidor());
   const dia = r.fecha_restriccion ? String(r.fecha_restriccion).slice(0, 10) : '';
-  const pasada = !cancelada && dia && dia < hoyServidor();
-  const aviso = cancelada
+  const pasada = etapa === 'DEFINITIVA' && dia && dia < hoyServidor();
+  const aviso = etapa === 'CANCELADA'
     ? `<div class="pf-aviso gris">✅ <b>Cancelada</b> — ya no bloquea nada. Bloqueaba esto: ${restrFrase(r, true)}</div>`
-    : (pasada
-      ? `<div class="pf-aviso ambar">🕓 <b>Ya pasó el día:</b> hoy no bloquea. ${restrFrase(r)}</div>`
-      : `<div class="pf-aviso rojo">🚫 ${restrFrase(r)}</div>`);
+    : etapa === 'CONGELADA'
+      ? `<div class="pf-aviso azul">❄️ <b>Congelada</b> — no bloquea mientras tanto: el líder de control la tiene que <b>reprogramar</b>`
+        + ` con la fecha nueva. Era esto: ${restrFrase(r, true)}</div>`
+      : etapa === 'PRELIMINAR'
+        ? `<div class="pf-aviso ambar">⚠️ <b>Preliminar (aviso)</b> — todavía no bloquea: le sale al despachador y al conductor.`
+          + ` El <b>${esc(fechaLegible(dia))}</b> pasa sola a <b>definitiva</b>: ${restrFrase(r)}</div>`
+        : (pasada
+          ? `<div class="pf-aviso ambar">🕓 <b>Definitiva, ya pasó el día:</b> hoy no bloquea. ${restrFrase(r, true)}</div>`
+          : `<div class="pf-aviso rojo">🚫 <b>Definitiva:</b> ${restrFrase(r)}</div>`);
   const chips = [
-    `<span class="chip ${cancelada ? 'chip-gray' : (pasada ? 'chip-amber' : 'chip-red')}">${esc(r.estado || 'VIGENTE')}</span>`,
+    `<span class="${chipClass(etapa)}">${esc(etapa)}</span>`,
     r.modo ? `<span class="chip chip-blue">${r.modo === 'HORA' ? 'Por franja de hora' : 'Por viaje'}</span>` : '',
     restrDonde(r) ? `<span class="chip chip-gray">${esc(restrDonde(r))}</span>` : '',
   ].filter(Boolean).join(' ');
@@ -17950,58 +18009,177 @@ function openRestriccion(r) {
     ['Montada el', esc(fmtFechaHora(r.creado_en || ''))],
     ['N.º interno', String(r.id || '')],
     ['Origen (hoja)', esc(r.key_origen || '')]])}
-      ${sinBloque('🔓 Levantada', [
+      ${sinBloque('✖ Cancelada', [
     ['Cuándo', esc(fmtFechaHora(r.levantada_en || ''))],
     ['Quién', esc(r.levantada_por || '')],
     ['Por qué', esc(r.levantada_motivo || '')]])}
+      <div class="restr-hist" data-hist hidden></div>
     </div>`;
-  if (puedeLevantarRestr() && restrLevantable(r)) {
+  // Los botones de lo que esta cuenta puede hacer con ella (la base valida lo mismo)
+  const btns = [];
+  if (current === 'restricciones_rutas' && restrPuedeEditar(r)) btns.push(['✏️ Corregir', () => { m.hidden = true; openEditor(r); }, 'btn']);
+  if (restrPuedeCancelar(r)) btns.push(['✖ Cancelar la restricción', () => restrLevantar(r), 'btn']);
+  if (restrPuedeCongelar(r)) btns.push(['❄️ Congelar', () => restrCongelar(r), 'btn']);
+  if (restrPuedeReprogramar(r)) btns.push(['📅 Reprogramar', () => restrReprogramar(r), 'btn btn-primary']);
+  if (btns.length) {
     const pie = document.createElement('div'); pie.className = 'restr-lev-pie';
-    pie.innerHTML = '<button type="button" class="btn btn-primary">🔓 Levantar la restricción</button>';
-    pie.querySelector('button').onclick = () => restrLevantar(r);
+    btns.forEach(([txt, fn, cls]) => {
+      const b = Object.assign(document.createElement('button'), { type: 'button', className: cls, textContent: txt });
+      b.onclick = fn; pie.appendChild(b);
+    });
     body.appendChild(pie);
   }
   m.hidden = false;
+  restrPintarHistorial(r, body.querySelector('[data-hist]'));
 }
 
-// 🔓 LEVANTAR una restricción (sql/233): pasa a CANCELADA y deja de bloquear de inmediato, con quién, cuándo y por qué.
-// La base (restriccion_levantar) lo deja al coordinador, a administración y al monitor (que ya podía editarla entera);
-// el botón sale al coordinador y a administración. No se ofrece si ya no bloquea (cancelada o de un día pasado).
-function puedeLevantarRestr() { return isCoordinador() || efIsAdmin(); }
-function restrLevantable(r) {
-  const e = String((r && r.estado) || 'VIGENTE');
-  if (e === 'CANCELADA') return false;
-  if (e === 'CONGELADA') return true;          // en espera: se puede dejar sin efecto
-  const dia = r && r.fecha_restriccion ? String(r.fecha_restriccion).slice(0, 10) : '';
-  return !dia || dia >= hoyServidor();
+// 🗂️ La bitácora de la restricción (sql/303): quién la montó, la corrigió, la canceló, la congeló o la reprogramó.
+const _RR_ACC = { MONTADA: '📝 Montada', CORREGIDA: '✏️ Corregida', CANCELADA: '✖ Cancelada', CONGELADA: '❄️ Congelada', REPROGRAMADA: '📅 Reprogramada' };
+async function restrPintarHistorial(r, cont) {
+  if (!cont || !r || !r.id) return;
+  try {
+    const { data, error } = await sb.from('restricciones_historial')
+      .select('accion,estado_antes,estado_despues,fecha_antes,fecha_despues,detalle,motivo,por_nombre,en')
+      .eq('restriccion_id', r.id).order('en', { ascending: true }).limit(50);
+    if (error || !data || !data.length) return;   // sin sql/303 o sin nada que contar
+    cont.innerHTML = `<h4>🗂️ Lo que ha pasado con ella</h4><ol class="restr-hist-l">`
+      + data.map((h) => {
+        const mov = h.fecha_antes && h.fecha_despues && h.fecha_antes !== h.fecha_despues
+          ? ` · del ${esc(fechaLegible(h.fecha_antes))} al <b>${esc(fechaLegible(h.fecha_despues))}</b>` : '';
+        return `<li><b>${esc(_RR_ACC[h.accion] || h.accion)}</b> · ${esc(fmtFechaHora(h.en))} · ${esc(h.por_nombre || '—')}${mov}`
+          + (h.detalle ? ` · ${esc(h.detalle)}` : '')
+          + (h.motivo ? `<br><span class="restr-hist-m">«${esc(h.motivo)}»</span>` : '') + '</li>';
+      }).join('') + '</ol>';
+    cont.hidden = false;
+  } catch { /* informativo */ }
 }
-function restrLevantar(r) {
-  if (!r || !puedeLevantarRestr()) return;
-  const m = dcModal('restr-lev-modal', '🔓 Levantar la restricción', '');
-  m.querySelector('.iv-modal-body').innerHTML = `<div class="pf-aviso rojo">🚫 ${restrFrase(r)}</div>
-    <p class="dc-nota">Al levantarla deja de bloquear de inmediato y queda <b>CANCELADA</b>, con quién la levantó, cuándo y por qué.
-      No se borra.</p>
-    <div class="iv-form"><label class="field full"><span>¿Por qué se levanta?</span>
-    <textarea id="rlv-motivo" rows="2" maxlength="500" placeholder="Ej.: el monitor confirmó que el viaje sí se hizo"></textarea></label></div>`;
+
+// ✖ CANCELAR · ❄️ CONGELAR · 📅 REPROGRAMAR (sql/303). Quién puede (la base valida lo mismo):
+//   · el LÍDER DE CONTROL (monitor con la marca, 👤 Usuarios) y administración: cancelan y congelan mientras la restricción
+//     todavía pueda bloquear, y reprograman las congeladas (vuelven a preliminar con la fecha nueva);
+//   · el MONITOR: corrige y cancela solo SU preliminar, antes de su fecha. El coordinador de rutas ya no levanta.
+function esLiderControl() { return !PREVIEW && isAuditor() && CTX?.liderControl === true; }
+function restrManda() { return efIsAdmin() || esLiderControl(); }
+function restrMia(r) { return !!(r && r.creado_por_uid && sessionUser && r.creado_por_uid === sessionUser.id); }
+function restrDia(r) { return r && r.fecha_restriccion ? String(r.fecha_restriccion).slice(0, 10) : ''; }
+function restrPuedeEditar(r) {
+  if (!r || !puedeGestionarRestricciones()) return false;
+  if (efIsAdmin()) return true;
+  const e = restrEtapa(r, hoyServidor());
+  if (esLiderControl()) return e === 'PRELIMINAR' || e === 'DEFINITIVA';
+  return e === 'PRELIMINAR' && restrMia(r);
+}
+function restrPorQueNoEdita(r) {
+  const e = restrEtapa(r, hoyServidor());
+  if (e === 'PRELIMINAR') return 'La montó otro monitor: solo la corrige él o el líder de control';
+  if (e === 'DEFINITIVA') return 'Ya es definitiva: solo el líder de control la cancela o la congela';
+  if (e === 'CONGELADA') return 'Congelada: el líder de control la reprograma';
+  return 'Cancelada: ya no se corrige';
+}
+function restrPuedeCancelar(r) {
+  if (!r) return false;
+  const e = restrEtapa(r, hoyServidor());
+  if (e === 'CANCELADA') return false;
+  if (restrManda()) return e === 'CONGELADA' || e === 'PRELIMINAR' || restrDia(r) >= hoyServidor();
+  return isAuditor() && !PREVIEW && e === 'PRELIMINAR' && restrMia(r);
+}
+function restrPuedeCongelar(r) {
+  return !!r && restrManda() && String(r.estado || 'VIGENTE') === 'VIGENTE' && restrDia(r) >= hoyServidor();
+}
+function restrPuedeReprogramar(r) { return !!r && restrManda() && String(r.estado || '') === 'CONGELADA'; }
+function restrRecargar() {
+  const f = $('restr-modal'); if (f) f.hidden = true;
+  if (current === 'restricciones_rutas' && currentView === 'tabla') loadData();
+}
+// Ventana con el motivo, para cancelar o congelar
+function restrConMotivo(r, cfgv) {
+  const m = dcModal('restr-lev-modal', cfgv.titulo, '');
+  m.querySelector('.iv-modal-body').innerHTML = `<div class="pf-aviso ${cfgv.color}">${restrFrase(r)}</div>
+    <p class="dc-nota">${cfgv.nota}</p>
+    <div class="iv-form"><label class="field full"><span>${cfgv.pregunta}</span>
+    <textarea id="rlv-motivo" rows="2" maxlength="500" placeholder="${esc(cfgv.ejemplo)}"></textarea></label></div>`;
   const ok = m.querySelector('[data-ok]'); const err = m.querySelector('[data-err]');
-  err.hidden = true; ok.hidden = false; ok.disabled = false; ok.textContent = '🔓 Levantar'; ok.className = 'btn btn-primary';
+  err.hidden = true; ok.hidden = false; ok.disabled = false; ok.textContent = cfgv.boton; ok.className = 'btn btn-primary';
   ok.onclick = async () => {
     const motivo = $('rlv-motivo').value.replace(/\s+/g, ' ').trim();
-    if (motivo.length < 10) { err.textContent = 'Escribe por qué se levanta (mínimo 10 letras).'; err.hidden = false; return; }
-    err.hidden = true; ok.disabled = true; ok.textContent = 'Levantando…';
+    if (motivo.length < 10) { err.textContent = 'Escribe el motivo (mínimo 10 letras).'; err.hidden = false; return; }
+    err.hidden = true; ok.disabled = true; ok.textContent = 'Guardando…';
     try {
-      const { data, error } = await sb.rpc('restriccion_levantar', { p_id: r.id, p_motivo: motivo });
+      const { data, error } = await sb.rpc(cfgv.rpc, { p_id: r.id, p_motivo: motivo });
       if (error) throw error;
-      if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo levantar.');
+      if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo guardar.');
       m.hidden = true;
-      const f = $('restr-modal'); if (f) f.hidden = true;
-      toast('Restricción levantada: ya no bloquea.', 'ok');
-      if (current === 'restricciones_rutas' && currentView === 'tabla') loadData();
-    } catch (e) { err.textContent = e.message || 'No se pudo levantar.'; err.hidden = false; }
-    finally { ok.disabled = false; ok.textContent = '🔓 Levantar'; }
+      toast(cfgv.listo, 'ok');
+      restrRecargar();
+    } catch (e) { err.textContent = e.message || 'No se pudo guardar.'; err.hidden = false; }
+    finally { ok.disabled = false; ok.textContent = cfgv.boton; }
   };
   m.hidden = false;
   setTimeout(() => { const t = $('rlv-motivo'); if (t) t.focus(); }, 0);
+}
+// ✖ Cancelar (la base sigue llamando restriccion_levantar, como el 🔓 de sql/233)
+function restrLevantar(r) {
+  if (!restrPuedeCancelar(r)) return;
+  const prelim = restrEtapa(r, hoyServidor()) === 'PRELIMINAR';
+  restrConMotivo(r, {
+    titulo: '✖ Cancelar la restricción', color: prelim ? 'ambar' : 'rojo', rpc: 'restriccion_levantar',
+    nota: 'Al cancelarla deja de avisar y de bloquear de inmediato y queda <b>CANCELADA</b>, con quién, cuándo y por qué. No se borra.',
+    pregunta: '¿Por qué se cancela?', ejemplo: prelim ? 'Ej.: me equivoqué de conductor' : 'Ej.: el monitor confirmó que el viaje sí se hizo',
+    boton: '✖ Cancelarla', listo: 'Restricción cancelada: ya no avisa ni bloquea.',
+  });
+}
+// ❄️ Congelar: queda en espera, sin bloquear, hasta que la reprogramen
+function restrCongelar(r) {
+  if (!restrPuedeCongelar(r)) return;
+  restrConMotivo(r, {
+    titulo: '❄️ Congelar la restricción', color: 'azul', rpc: 'restriccion_congelar',
+    nota: 'Al congelarla <b>no bloquea</b> mientras tanto. Queda pendiente de <b>reprogramar</b>: con 📅 se le pone la fecha nueva'
+      + ' y vuelve a ser preliminar (avisa otra vez y ese día bloquea sola).',
+    pregunta: '¿Por qué se congela?', ejemplo: 'Ej.: el conductor está incapacitado esa semana',
+    boton: '❄️ Congelarla', listo: 'Restricción congelada: falta reprogramarla.',
+  });
+}
+// 📅 Reprogramar una congelada: fecha nueva (de mañana en adelante) y, si se quiere, otra franja u otra hora de viaje
+function restrReprogramar(r) {
+  if (!restrPuedeReprogramar(r)) return;
+  const viaje = String(r.tabla || '') !== 'despachos' && r.modo === 'VIAJE';
+  const manana = (() => { const d = new Date(hoyServidor() + 'T12:00:00'); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); })();
+  const m = dcModal('restr-rep-modal', '📅 Reprogramar la restricción', '');
+  m.querySelector('.iv-modal-body').innerHTML = `<div class="pf-aviso azul">❄️ ${restrFrase(r, true)}</div>
+    <p class="dc-nota">Con la fecha nueva vuelve a ser <b>PRELIMINAR</b>: le avisa otra vez al despachador y al conductor, y ese día pasa
+      sola a definitiva y bloquea.</p>
+    <div class="iv-form">
+      <label class="field"><span>Fecha nueva</span><input type="date" id="rrp-fecha" min="${manana}" value="${manana}"></label>
+      ${viaje
+    ? `<label class="field"><span>Hora del viaje</span><input type="time" id="rrp-viaje" value="${esc(_rsHm(r.hora_viaje))}"></label>`
+    : `<label class="field"><span>Desde</span><input type="time" id="rrp-ini" value="${esc(_rsHm(r.hora_inicial))}"></label>
+         <label class="field"><span>Hasta</span><input type="time" id="rrp-fin" value="${esc(_rsHm(r.hora_finalizacion))}"></label>`}
+      <label class="field full"><span>Nota (opcional)</span>
+        <textarea id="rrp-motivo" rows="2" maxlength="500" placeholder="Ej.: se pasa para cuando vuelva de la incapacidad"></textarea></label>
+    </div>`;
+  const ok = m.querySelector('[data-ok]'); const err = m.querySelector('[data-err]');
+  err.hidden = true; ok.hidden = false; ok.disabled = false; ok.textContent = '📅 Reprogramar'; ok.className = 'btn btn-primary';
+  ok.onclick = async () => {
+    const f = $('rrp-fecha').value;
+    if (!f || f <= hoyServidor()) { err.textContent = 'La fecha nueva debe ser de mañana en adelante.'; err.hidden = false; return; }
+    const ini = viaje ? null : ($('rrp-ini').value || null), fin = viaje ? null : ($('rrp-fin').value || null);
+    if (ini && fin && fin <= ini) { err.textContent = 'La hora final debe ser después de la hora inicial.'; err.hidden = false; return; }
+    err.hidden = true; ok.disabled = true; ok.textContent = 'Guardando…';
+    try {
+      const { data, error } = await sb.rpc('restriccion_reprogramar', {
+        p_id: r.id, p_fecha: f, p_hora_ini: ini, p_hora_fin: fin,
+        p_hora_viaje: viaje ? ($('rrp-viaje').value || null) : null,
+        p_motivo: $('rrp-motivo').value.replace(/\s+/g, ' ').trim() || null,
+      });
+      if (error) throw error;
+      if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo reprogramar.');
+      m.hidden = true;
+      toast(`Reprogramada para el ${fechaLegible(f)}: vuelve a ser preliminar y avisa.`, 'ok');
+      restrRecargar();
+    } catch (e) { err.textContent = e.message || 'No se pudo reprogramar.'; err.hidden = false; }
+    finally { ok.disabled = false; ok.textContent = '📅 Reprogramar'; }
+  };
+  m.hidden = false;
 }
 
 // 🕒 HORAS DE UN TURNO (sql/233): el coordinador cambia SOLO la entrada y la salida de un turno de despachador, de hoy en
@@ -36936,6 +37114,11 @@ async function cargarUsuarios() {
       + `<span class="usr-afil-e">${esc(u.email)}</span>`
       + (esAfi ? `<span class="usr-afil-v">🚗 ${u.vehiculos || 0}</span>` : '<span class="usr-afil-v"></span>')
       + (esAfi ? `<button class="btn usr-afil-edit" data-email="${esc(u.email)}" data-nombre="${esc(u.nombre || '')}">Editar vehículos</button>` : '')
+      // 🚫 Líder de control (sql/303): el monitor que cancela, congela y reprograma restricciones. Solo administración.
+      + ((isAdmin() && u.rol === 'auditor' && 'lider_control' in u)
+        ? `<button class="btn usr-afil-lider${u.lider_control ? ' con' : ''}" data-email="${esc(u.email)}" data-nombre="${esc(u.nombre || '')}"`
+          + ` data-lider="${u.lider_control ? '1' : '0'}" title="Cancela, congela y reprograma las restricciones">`
+          + `${u.lider_control ? '🎖️ Líder de control' : '🎖️ Hacer líder de control'}</button>` : '')
       + (permPuede(u.rol) ? (() => { const n = permDe(u.email).length;
           return `<button class="btn usr-afil-perm${n ? ' con' : ''}" data-email="${esc(u.email)}" data-nombre="${esc(u.nombre || '')}" data-activo="${u.activo === false ? '0' : '1'}"`
             + ` title="Tablas de la operación que puede ver o descargar en Excel">🔐 Permisos${n ? ' · ' + n : ''}</button>`; })() : '')
@@ -36945,6 +37128,23 @@ async function cargarUsuarios() {
   cont.querySelectorAll('.usr-afil-edit').forEach((b) => b.addEventListener('click', () => abrirEdicionAfiliado(b.dataset.email, b.dataset.nombre)));
   cont.querySelectorAll('.usr-afil-del').forEach((b) => b.addEventListener('click', () => eliminarUsuario(b.dataset.email, b.dataset.nombre)));
   cont.querySelectorAll('.usr-afil-perm').forEach((b) => b.addEventListener('click', () => permAbrir(b.dataset.email, b.dataset.nombre, b.dataset.activo === '1')));
+  cont.querySelectorAll('.usr-afil-lider').forEach((b) => b.addEventListener('click', () => usrMarcarLider(b.dataset.email, b.dataset.nombre, b.dataset.lider !== '1')));
+}
+// 🎖️ Marcar o quitar al LÍDER DE CONTROL (sql/303). La persona lo ve la próxima vez que entre o recargue la app.
+async function usrMarcarLider(email, nombre, valor) {
+  if (!isAdmin()) return;
+  const quien = nombre || email;
+  const txt = valor
+    ? `¿Hacer a ${quien} LÍDER DE CONTROL?\n\nPodrá cancelar, congelar y reprogramar cualquier restricción, y montar una para hoy.`
+    : `¿Quitarle a ${quien} la marca de LÍDER DE CONTROL?\n\nSeguirá como monitor: solo corrige y cancela sus preliminares.`;
+  if (!confirm(txt)) return;
+  try {
+    const { data, error } = await sb.rpc('restr_lider_marcar', { p_email: email, p_valor: valor });
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || 'No se pudo guardar.');
+    toast(valor ? `✓ ${quien} es líder de control. Lo ve al recargar la app.` : `✓ ${quien} ya no es líder de control.`, 'ok');
+    await cargarUsuarios();
+  } catch (e) { toast(e.message || 'No se pudo guardar.', 'err'); }
 }
 
 // 🔐 PERMISOS POR USUARIO (sql/260, 18/12/2026): qué tablas de la operación le presta el administrador a una cuenta, para

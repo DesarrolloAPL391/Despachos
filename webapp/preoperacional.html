@@ -266,6 +266,15 @@
     .mop.alerta { border-color: #f59e0b; background: #fffbeb; box-shadow: 0 0 0 2px rgba(245,158,11,.18); }
     .mop.alerta small { color: #92400e; font-weight: 700; }
     .m-nota { font-size: 12.5px; color: var(--muted); margin: 12px 2px 0; line-height: 1.45; }
+    /* 🚫 Sus restricciones (sql/303): la de hoy en rojo (no lo despachan en esa franja) y las preliminares en amarillo (aviso) */
+    .m-restr { margin: 12px 0 4px; display: grid; gap: 8px; }
+    .m-restr[hidden] { display: none; }
+    .rst { border-radius: 12px; padding: 11px 13px; font-size: 14.5px; line-height: 1.45; }
+    .rst b { font-weight: 800; }
+    .rst .rst-t { display: block; font-size: 12px; font-weight: 800; letter-spacing: .03em; text-transform: uppercase; margin-bottom: 2px; }
+    .rst small { display: block; margin-top: 4px; font-size: 12.5px; }
+    .rst.def { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+    .rst.pre { background: #fffbeb; color: #92400e; border: 1px solid #fcd34d; }
     .m-salir { display: block; margin: 14px auto 0; background: none; border: 0; padding: 8px;
                color: var(--muted); font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; }
 
@@ -326,6 +335,8 @@
     <!-- MENÚ DEL CONDUCTOR (sql/200). El preoperacional va primero y grande: es lo de todos los días. -->
     <section class="card" id="pm" hidden>
       <div class="hola"><div class="ini" id="m-ini">—</div><div><b id="m-nom">—</b><span>Conductor identificado</span></div></div>
+      <!-- 🚫 Sus restricciones de hoy y las que vienen (sql/303) -->
+      <div class="m-restr" id="m-restr" hidden aria-live="polite"></div>
       <h2>¿Qué vas a hacer?</h2>
       <div class="menu-ops">
         <button type="button" class="mop prin" id="m-preop">
@@ -655,6 +666,40 @@
       $('m-docs-est').textContent = (SUG ? 'Bus ' + SUG.movil + ': ' : '')
         + 'SOAT, técnico-mecánica, tarjeta de operación y preventiva';
       revisarAcuerdo();
+      revisarRestricciones();
+    }
+    // 🚫 Sus restricciones (sql/303): la DEFINITIVA de hoy (en esa franja no lo despachan) y las PRELIMINARES que vienen
+    // (el aviso que monta el monitor 1 a 3 días antes). Si la base no contesta, no sale nada: es un aviso.
+    const _fmtDia = (iso) => {
+      const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+      const d = new Date(String(iso).slice(0, 10) + 'T12:00:00');
+      const man = new Date(hoy + 'T12:00:00'); man.setDate(man.getDate() + 1);
+      const txt = d.toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', '');   // «miércoles 30 de diciembre»
+      return (String(iso).slice(0, 10) === man.toISOString().slice(0, 10) ? 'mañana ' : 'el ') + txt;
+    };
+    const _franja = (r) => (r.hora_ini && r.hora_fin)
+      ? 'de ' + String(r.hora_ini).slice(0, 5) + ' a ' + String(r.hora_fin).slice(0, 5)
+      : 'todo el día';
+    let _rstTok = 0;
+    async function revisarRestricciones() {
+      const box = $('m-restr'), tok = ++_rstTok;
+      box.hidden = true; box.innerHTML = '';
+      try {
+        const { data, error } = await sb.rpc('preop_mis_restricciones', { p_cedula: CED });
+        if (tok !== _rstTok) return;
+        const lista = (!error && data && data.ok && Array.isArray(data.restricciones)) ? data.restricciones : [];
+        if (!lista.length) return;
+        box.innerHTML = lista.map((r) => {
+          const nov = r.novedad ? '<small>Motivo: ' + esc(r.novedad) + '</small>' : '';
+          return r.etapa === 'DEFINITIVA'
+            ? '<div class="rst def"><span class="rst-t">🚫 Restricción de hoy</span>Hoy <b>' + esc(_franja(r))
+              + '</b> no te pueden despachar en ninguna ruta ni bus.' + nov + '</div>'
+            : '<div class="rst pre"><span class="rst-t">⚠️ Aviso de restricción</span>' + esc(_fmtDia(r.fecha)).replace(/^./, (c) => c.toUpperCase())
+              + ', <b>' + esc(_franja(r)) + '</b>, no te van a poder despachar. Si tienes algo que aclarar, habla con tu monitor antes de ese día.'
+              + nov + '</div>';
+        }).join('');
+        box.hidden = false;
+      } catch (e) { /* es un aviso: si no hay señal, no sale */ }
     }
     // ✍️ Acuerdo de vacaciones fraccionadas (sql/225): el botón sale solo si Gestión Humana le armó uno, y se
     // resalta mientras tenga uno por responder. La base solo dice cuántos, sin datos.
