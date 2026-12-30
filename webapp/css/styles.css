@@ -3544,6 +3544,9 @@ input.pqr-dest { width: 100%; min-width: 150px; font: inherit; font-size: 13px; 
 .pr-tabla td { padding: 9px 8px; border-bottom: 1px solid #f0f0f3; vertical-align: top; }
 .pr-nota { font-size: 13px; color: #b91c1c; background: #fff5f5; border-radius: 8px;
   padding: 6px 9px; margin-top: 5px; }
+/* 🟡 REGULAR del preoperacional (sql/306): en ámbar, para que el taller lo verifique */
+.pr-nota.pr-nota-reg { color: #92400e; background: #fffbeb; }
+.pr-alerta.pr-alerta-reg { background: #fffbeb; border-color: #f3d89a; color: #92400e; }
 .pr-firma { margin-top: 14px; }
 .pr-firma span { display: block; font-size: 12.5px; font-weight: 700; color: var(--muted); margin-bottom: 5px; }
 .pr-firma img { max-width: 100%; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
@@ -3576,6 +3579,8 @@ input.pqr-dest { width: 100%; min-width: 150px; font: inherit; font-size: 13px; 
 .pp-inc-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
 .pp-inc-cond { color: var(--muted); font-size: 13px; }
 .pp-punto { font-size: 13px; margin-top: 5px; padding-left: 4px; color: #7f1d1d; }
+.pp-punto.pp-punto-reg { color: #92400e; }
+.pp-punto-reg small { font-weight: 700; }
 .pp-tabs { display: flex; gap: 8px; margin-bottom: 10px; }
 .pp-tabs button { flex: 1; padding: 10px; border: 1px solid var(--border); background: var(--surface);
                   border-radius: 10px; font-size: 13.5px; font-weight: 700; cursor: pointer;
@@ -6367,6 +6372,9 @@ body:has(#msj-panel:not([hidden])) #msj-pila { display: none; }
 .tc-pre-card[data-tc-ficha] { cursor: pointer; }
 .tc-pre-card:not([data-tc-ficha]):hover { border-color: var(--border); box-shadow: none; }
 .tc-fallas { font-size: 12.5px; padding-left: 16px; line-height: 1.4; color: #3f3e3b; }
+.tc-fallas .tc-reg-chip, .tc-fallas .tc-mal-chip { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 0 5px; }
+.tc-fallas .tc-reg-chip { background: #fef3c7; color: #92400e; }
+.tc-fallas .tc-mal-chip { background: #fde2e2; color: #b91c1c; }
 .tc-c-PRE_POR_REVISAR { border-left-color: #dc2626; }
 .tc-c-PRE_ESPERA { border-left-color: #ca8a04; }
 .tc-c-PRE_EN_TALLER { border-left-color: #0284c7; }

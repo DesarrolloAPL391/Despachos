@@ -24,12 +24,16 @@
     propietario), o ir a permisos / vacaciones / ¿cómo va mi solicitud?, que son páginas aparte y
     siguen pidiendo la fecha de nacimiento (ahí se ven datos personales). La cédula viaja en
     sessionStorage ('preop_ced') solo dentro de la pestaña.
+    🟡 REGULAR (sql/306, 30/12/2026): cada punto se responde Bien, Regular o Mal. En Mal la nota es
+    obligatoria; en Regular es opcional. Lo Regular y lo Mal le llegan al taller (la inspección queda
+    PENDIENTE); al despachador solo le sale lo que está en Mal.
   -->
   <style>
     :root {
       --rojo: #ED1C24; --rojo2: #B70E14; --txt: #1c1c1c; --muted: #6b6b6b;
       --borde: #e6dada; --fondo: #f6f5f5; --ok: #16a34a; --okbg: #e9f8ee;
       --mal: #dc2626; --malbg: #fdecec; --na: #94a3b8;
+      --reg: #d97706; --regbg: #fef6e4;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -81,18 +85,23 @@
          margin-bottom: 10px; }
     .q.resp-bien { border-color: #bfe6cb; background: linear-gradient(0deg, #fbfffc, #fff); }
     .q.resp-mal  { border-color: #f3c0c0; background: linear-gradient(0deg, #fffbfb, #fff); }
+    .q.resp-reg  { border-color: #f3d89a; background: linear-gradient(0deg, #fffdf5, #fff); }
     .q-top { display: flex; gap: 11px; align-items: flex-start; }
     .q-ico { font-size: 26px; line-height: 1; flex: 0 0 auto; }
     .q-tit { font-weight: 800; font-size: 16px; }
     .q-txt { font-size: 13.5px; color: var(--muted); margin-top: 3px; line-height: 1.35; }
-    .q-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
-    .rb { padding: 13px 8px; border-radius: 12px; border: 2px solid var(--borde); background: #fff;
-          font-size: 15px; font-weight: 800; cursor: pointer; color: var(--muted); }
+    .q-btns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 7px; margin-top: 12px; }
+    .rb { padding: 9px 4px 10px; border-radius: 12px; border: 2px solid var(--borde); background: #fff;
+          font-size: 14.5px; font-weight: 800; cursor: pointer; color: var(--muted); line-height: 1.15; }
+    .rb-ic { display: block; font-size: 21px; margin-bottom: 3px; }
     .rb.bien.on { background: var(--ok); border-color: var(--ok); color: #fff; }
+    .rb.reg.on  { background: var(--reg); border-color: var(--reg); color: #fff; }
     .rb.mal.on  { background: var(--mal); border-color: var(--mal); color: #fff; }
-    /* No hay "no aplica": cada punto se responde Bien o Mal (regla del 22/10/2026). */
+    /* No hay "no aplica": cada punto se responde Bien, Regular o Mal (Bien/Mal desde el 22/10/2026; Regular desde
+       el 30/12/2026, sql/306). En Mal la nota es obligatoria; en Regular es opcional. Los dos le llegan al taller. */
     .q-com { margin-top: 11px; display: none; }
-    .q.resp-mal .q-com { display: block; }
+    .q.resp-mal .q-com, .q.resp-reg .q-com { display: block; }
+    .q-com .opc { font-weight: 400; color: var(--muted); }
     .q-com textarea { min-height: 72px; font-size: 15px; }
 
     /* --- Foto (no hay firma: la quitó el usuario el 22/10/2026) --- */
@@ -221,9 +230,10 @@
              padding: 4px 10px 10px; }
 
     /* --- Resumen y gracias --- */
-    .res { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
-    .res div { border-radius: 12px; padding: 12px; text-align: center; }
+    .res { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+    .res div { border-radius: 12px; padding: 12px 6px; text-align: center; }
     .res .b { background: var(--okbg); color: #15803d; }
+    .res .r { background: var(--regbg); color: #b45309; }
     .res .m { background: var(--malbg); color: #b91c1c; }
     .res b { display: block; font-size: 26px; }
     .res span { font-size: 12.5px; font-weight: 700; }
@@ -247,6 +257,9 @@
                  margin-top: 14px; font-size: 14px; }
     .lista-mal b { display: block; margin-bottom: 6px; color: #b91c1c; }
     .lista-mal ul { margin: 0; padding-left: 20px; }
+    .lista-mal.lista-reg { background: var(--regbg); }
+    .lista-mal.lista-reg b { color: #b45309; }
+    .lista-mal .sin-nota { color: var(--muted); font-style: italic; }
 
     /* --- Menú del conductor (sql/200) --- */
     .menu-ops { display: grid; gap: 10px; margin-top: 12px; }
@@ -432,7 +445,7 @@
       </div>
       <div class="guia">
         <span class="ic">3️⃣</span>
-        <div><b>Revisa el bus punto por punto.</b>Marca <b style="display:inline">Bien</b> o <b style="display:inline">Mal</b> en cada uno. Si marcas Mal, cuéntanos qué pasa: eso es lo que lee el taller.</div>
+        <div><b>Revisa el bus punto por punto.</b>Marca <b style="display:inline">Bien</b>, <b style="display:inline">Regular</b> o <b style="display:inline">Mal</b> en cada uno. Si marcas Mal, cuéntanos qué pasa; si marcas Regular, puedes contarlo si quieres. El taller revisa lo Regular y lo Mal.</div>
       </div>
       <div id="preguntas"></div>
       <div class="err" id="e3" style="padding:0 4px"></div>
@@ -451,8 +464,9 @@
         </div>
       </div>
       <div class="res">
-        <div class="b"><b id="r-bien">0</b><span>EN BUEN ESTADO</span></div>
-        <div class="m"><b id="r-mal">0</b><span>CON NOVEDAD</span></div>
+        <div class="b"><b id="r-bien">0</b><span>BIEN</span></div>
+        <div class="r"><b id="r-reg">0</b><span>REGULAR</span></div>
+        <div class="m"><b id="r-mal">0</b><span>MAL</span></div>
       </div>
       <div id="r-lista"></div>
       <!-- 🛰️ El kilometraje sale del odómetro de SONAR (sql/301, 29/12/2026): el conductor ya no lo escribe.
@@ -1187,11 +1201,12 @@
             </div>
           </div>
           <div class="q-btns">
-            <button type="button" class="rb bien" data-r="BIEN">✅ Bien</button>
-            <button type="button" class="rb mal"  data-r="MAL">⚠️ Mal</button>
+            <button type="button" class="rb bien" data-r="BIEN"><span class="rb-ic">✅</span>Bien</button>
+            <button type="button" class="rb reg"  data-r="REGULAR"><span class="rb-ic">🟡</span>Regular</button>
+            <button type="button" class="rb mal"  data-r="MAL"><span class="rb-ic">⚠️</span>Mal</button>
           </div>
           <div class="q-com">
-            <label>¿Qué le pasa? <span style="font-weight:400;color:var(--muted)">(lo lee el taller)</span></label>
+            <label><span class="q-com-t">¿Qué le pasa?</span> <span class="opc">(lo lee el taller)</span></label>
             <textarea placeholder="Describe la falla con el mayor detalle que puedas"></textarea>
           </div>`;
         d.querySelectorAll('[data-r]').forEach((b) => {
@@ -1210,10 +1225,20 @@
       const prev = RESP.get(orden) || {};
       RESP.set(orden, { respuesta: r, comentario: prev.comentario || '' });
       div.classList.toggle('resp-bien', r === 'BIEN');
+      div.classList.toggle('resp-reg', r === 'REGULAR');
       div.classList.toggle('resp-mal', r === 'MAL');
       div.querySelectorAll('.rb').forEach((b) => b.classList.toggle('on', b.dataset.r === r));
+      // 🟡 Regular (sql/306): la nota es opcional, así que no se abre el teclado; Mal sí la pide.
+      const reg = r === 'REGULAR';
+      div.querySelector('.q-com-t').textContent = reg ? '¿Qué notas?' : '¿Qué le pasa?';
+      div.querySelector('.q-com .opc').textContent = reg ? '(opcional, lo lee el taller)' : '(lo lee el taller)';
+      div.querySelector('textarea').placeholder = reg
+        ? 'Si quieres, cuéntale al taller qué viste (no es obligatorio)'
+        : 'Describe la falla con el mayor detalle que puedas';
       if (r === 'MAL') {
         setTimeout(() => div.querySelector('textarea').focus(), 120);
+      } else if (reg) {
+        // se queda en el punto: la casilla opcional queda a la vista por si quiere escribir
       } else {
         // Al dejar un punto en orden, la página lleva sola al siguiente que falta.
         div.classList.remove('late'); void div.offsetWidth; div.classList.add('late');
@@ -1234,8 +1259,10 @@
       $('pg-barra').style.width = Math.round((n / t) * 100) + '%';
       const vals = [...RESP.values()];
       const mal = vals.filter((x) => x.respuesta === 'MAL').length;
-      const sinCom = vals.filter((x) => x.respuesta === 'MAL' && !String(x.comentario || '').trim()).length;
-      $('pg-sub').textContent = n < t ? 'Faltan ' + (t - n) : (mal ? mal + ' con novedad' : 'Todo en orden');
+      const reg = vals.filter((x) => x.respuesta === 'REGULAR').length;
+      const sinCom = vals.filter((x) => x.respuesta === 'MAL' && !String(x.comentario || '').trim()).length;   // en Regular la nota es opcional
+      $('pg-sub').textContent = n < t ? 'Faltan ' + (t - n)
+        : (mal || reg) ? [mal ? mal + ' mal' : '', reg ? reg + ' regular' : ''].filter(Boolean).join(' · ') : 'Todo en orden';
       const b = $('b3');
       b.disabled = n < t || sinCom > 0;
       b.textContent = n < t ? 'Te faltan ' + (t - n) + ' punto' + (t - n === 1 ? '' : 's') + ' por marcar'
@@ -1262,13 +1289,24 @@
       }
       err('e3', '');
       const mal = PREGUNTAS.filter((q) => RESP.get(q.orden).respuesta === 'MAL');
+      const reg = PREGUNTAS.filter((q) => RESP.get(q.orden).respuesta === 'REGULAR');
       $('r-bien').textContent = PREGUNTAS.filter((q) => RESP.get(q.orden).respuesta === 'BIEN').length;
+      $('r-reg').textContent = reg.length;
       $('r-mal').textContent = mal.length;
-      $('r-lista').innerHTML = mal.length
-        ? '<div class="lista-mal"><b>Lo que reportas con novedad</b><ul>'
-          + mal.map((q) => '<li>' + esc(q.corto) + ' — ' + esc(RESP.get(q.orden).comentario) + '</li>').join('')
+      const nota = (q) => {
+        const c = String(RESP.get(q.orden).comentario || '').trim();
+        return c ? ' — ' + esc(c) : ' <span class="sin-nota">(sin nota)</span>';
+      };
+      $('r-lista').innerHTML = (mal.length
+        ? '<div class="lista-mal"><b>⚠️ Lo que reportas en mal estado</b><ul>'
+          + mal.map((q) => '<li>' + esc(q.corto) + nota(q) + '</li>').join('')
           + '</ul></div>'
-        : '';
+        : '')
+        + (reg.length
+        ? '<div class="lista-mal lista-reg"><b>🟡 Lo que reportas regular · el taller lo revisa</b><ul>'
+          + reg.map((q) => '<li>' + esc(q.corto) + nota(q) + '</li>').join('')
+          + '</ul></div>'
+        : '');
       estadoFinal();
       if (!SITIO) pedirSitio();
       cargarOdometro();   // 🛰️ si ya se trajo al escoger el bus, solo lo pinta
@@ -1342,7 +1380,8 @@
       err('e4', '');
       const items = PREGUNTAS.map((q) => {
         const r = RESP.get(q.orden);
-        return { orden: q.orden, respuesta: r.respuesta, comentario: r.comentario || null };
+        // la nota solo va con Mal o Regular (si cambió a Bien después de escribir, no se manda)
+        return { orden: q.orden, respuesta: r.respuesta, comentario: r.respuesta === 'BIEN' ? null : (r.comentario || null) };
       });
       $('b4').disabled = true; $('b4').textContent = 'Enviando…';
       try {
@@ -1356,11 +1395,15 @@
         });
         if (error) throw error;
         if (!data || !data.ok) { err('e4', (data && data.error) || 'No se pudo enviar.'); return; }
-        const mal = Number(data.novedades || 0);
-        $('g-ico').textContent = mal ? '🛠️' : '✅';
-        $('g-tit').textContent = mal ? 'Reporte enviado al taller' : '¡Todo en orden!';
-        $('g-txt').innerHTML = mal
-          ? 'Reportaste <b>' + mal + ' novedad(es)</b> del bus ' + esc(MOVIL) + '. Taller ya las tiene y te darán respuesta.'
+        const nov = Number(data.novedades || 0);
+        // sql/306: la base dice cuántos fueron Mal y cuántos Regular (los dos le llegan al taller)
+        const nReg = Number(data.regulares || 0), nMal = data.malos != null ? Number(data.malos) : nov - nReg;
+        const partes = [nMal ? '<b>' + nMal + ' punto' + (nMal === 1 ? '' : 's') + ' en mal estado</b>' : '',
+                        nReg ? '<b>' + nReg + ' regular' + (nReg === 1 ? '' : 'es') + '</b>' : ''].filter(Boolean);
+        $('g-ico').textContent = nov ? '🛠️' : '✅';
+        $('g-tit').textContent = nov ? 'Reporte enviado al taller' : '¡Todo en orden!';
+        $('g-txt').innerHTML = nov
+          ? 'Reportaste ' + partes.join(' y ') + ' del bus ' + esc(MOVIL) + '. Taller ya lo tiene para revisarlo.'
           : 'El bus ' + esc(MOVIL) + ' quedó revisado y sin novedades. Buen viaje.';
         const kmsTxt = Number(data.kms) > 0
           ? '<p class="hint">🛰️ Kilometraje: <b>' + esc(fmtKm(data.kms)) + ' km</b>'

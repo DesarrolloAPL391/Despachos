@@ -10,7 +10,7 @@ export const TOMTOM_KEY = '465FQuidHJ1iGwmTWyGQJOkuXO1JF9MU';
 export const PAGE_SIZE = 50;
 
 // Versión visible del aplicativo (mantener igual al número de caché en sw.js)
-export const APP_VERSION = 'v454';
+export const APP_VERSION = 'v455';
 
 // Etiqueta para opciones de un FK (string = columna, función = formato libre)
 const labelVeh = (r) => `${r.numero ?? ''}${r.placa ? ' · ' + r.placa : ''}`;
@@ -1082,7 +1082,8 @@ export const TABLES = {
       { key: 'placa', label: 'Placa' },
       { key: 'nombre', label: 'Conductor', m: true },
       { key: 'kms', label: 'Kilometraje' },
-      { key: 'novedades', label: 'Novedades', m: true },
+      { key: 'novedades', label: 'Novedades', m: true },   // sql/306: Mal + Regular (lo que mira el taller)
+      { key: 'regulares', label: 'De ellas, regulares' },  // 🟡 sql/306
       { key: 'estado', label: 'Estado', badge: true, m: true },
       { key: 'atendido_por', label: 'Atendido por' },
     ],

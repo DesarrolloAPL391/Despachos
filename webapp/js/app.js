@@ -2966,14 +2966,16 @@ async function openPreop(row) {
   const chipEstado = row.estado === 'PENDIENTE' ? 'chip chip-red'
     : row.estado === 'ATENDIDO' ? 'chip chip-green' : 'chip chip-gray';
   const fila = (it) => {
-    const mal = it.respuesta === 'MAL';
-    const cls = mal ? 'chip chip-red' : it.respuesta === 'NO APLICA' ? 'chip chip-gray' : 'chip chip-green';
-    const ico = mal ? '⚠️ ' : it.respuesta === 'NO APLICA' ? '' : '✅ ';
+    const mal = it.respuesta === 'MAL', reg = it.respuesta === 'REGULAR';   // 🟡 REGULAR desde sql/306 (30/12/2026)
+    const cls = mal ? 'chip chip-red' : reg ? 'chip chip-amber' : it.respuesta === 'NO APLICA' ? 'chip chip-gray' : 'chip chip-green';
+    const ico = mal ? '⚠️ ' : reg ? '🟡 ' : it.respuesta === 'NO APLICA' ? '' : '✅ ';
     return '<tr><td style="width:34px;text-align:center;color:#999">' + it.orden + '</td>'
-      + '<td>' + esc(it.pregunta) + (it.comentario ? '<div class="pr-nota">🛠️ ' + esc(it.comentario) + '</div>' : '') + '</td>'
+      + '<td>' + esc(it.pregunta) + (it.comentario ? '<div class="pr-nota' + (reg ? ' pr-nota-reg' : '') + '">🛠️ ' + esc(it.comentario) + '</div>' : '') + '</td>'
       + '<td style="white-space:nowrap"><span class="' + cls + '">' + ico + esc(it.respuesta) + '</span></td></tr>';
   };
-  const malas = items.filter((i) => i.respuesta === 'MAL');
+  const malas = items.filter((i) => i.respuesta === 'MAL'), regs = items.filter((i) => i.respuesta === 'REGULAR');
+  const nov = [malas.length ? '<b>' + malas.length + ' en mal estado</b>' : '',
+               regs.length ? '<b>' + regs.length + ' regular' + (regs.length === 1 ? '' : 'es') + '</b>' : ''].filter(Boolean).join(' y ');
 
   body.innerHTML = `
     <header class="pf-top">
@@ -2982,7 +2984,8 @@ async function openPreop(row) {
       <span class="${chipEstado}">${esc(row.estado)}</span>
     </header>
     ${malas.length
-      ? '<div class="pr-alerta">⚠️ <b>' + malas.length + ' novedad(es)</b> reportada(s) por el conductor</div>'
+      ? '<div class="pr-alerta">⚠️ El conductor reportó ' + nov + '</div>'
+      : regs.length ? '<div class="pr-alerta pr-alerta-reg">🟡 El conductor reportó ' + nov + ': el taller lo revisa</div>'
       : '<div class="pr-ok">✅ El conductor no reportó novedades</div>'}
     <table class="pr-tabla">${items.map(fila).join('')}</table>
     ${row.firma ? '<div class="pr-firma"><span>Firma del conductor</span><img src="' + esc(row.firma) + '" alt="Firma" /></div>' : ''}
@@ -5066,7 +5069,7 @@ function pintarPreopPanel() {
           <span class="pp-inc-cond">${esc(x.conductor || '')}</span>
           <span class="chip ${x.estado === 'ATENDIDO' ? 'chip-green' : 'chip-red'}">${esc(x.estado)}</span>
           <button type="button" class="btn btn-sm" data-ficha="${x.id}">Ver ficha</button></div>
-        ${(x.puntos || []).map((p) => `<div class="pp-punto">⚠️ <b>${esc(p.pregunta)}</b>${p.comentario ? ' — ' + esc(p.comentario) : ''}</div>`).join('')}
+        ${(x.puntos || []).map((p) => `<div class="pp-punto${p.respuesta === 'REGULAR' ? ' pp-punto-reg' : ''}">${p.respuesta === 'REGULAR' ? '🟡 <small>Regular</small>' : '⚠️'} <b>${esc(p.pregunta)}</b>${p.comentario ? ' — ' + esc(p.comentario) : ''}</div>`).join('')}
       </div>`).join('')}
     </div>` : '<div class="pr-ok">✅ Ningún vehículo reportó novedades ese día</div>';
 
@@ -51134,12 +51137,12 @@ function tcSemilla() {
         trabajos: [t(3, 'Ajustar los frenos', 'FRENOS', { por: TC_MEC[1], en: tcAhora(200) }), t(4, 'Engrasar la suspensión', 'SUSPENSION')] } },
   ] };
   // ⚠️ Incidencias del preoperacional de ejemplo (sql/275): una de un bus que ya está en el taller, una para mandar y una que se resuelve sin entrar
-  const f = (pregunta, comentario) => ({ pregunta, comentario });
+  const f = (pregunta, comentario, respuesta = 'MAL') => ({ pregunta, comentario, respuesta });
   const p = (id, min, bus, cond, kms, fallas) => ({ id, fecha: hoyServidor(), en: tcAhora(min), movil: bus[0], placa: bus[1], conductor: cond, kms, estado: 'PENDIENTE', fallas,
     decision: null, comentario: null, caso_id: null, pegada_en: null, cerrada_en: null, decidio: null });
   _tc.ej.pre = [
     p(-1, 25, TC_BUSES[6], TC_COND[2], 398870, [f('Botiquín', 'No tiene el botiquín completo')]),
-    p(-2, 70, TC_BUSES[5], TC_COND[3], 455210, [f('Luces delanteras', 'No prende la luz alta del lado derecho'), f('Pito', 'Suena muy bajito')]),
+    p(-2, 70, TC_BUSES[5], TC_COND[3], 455210, [f('Luces delanteras', 'No prende la luz alta del lado derecho'), f('Pito', 'Suena muy bajito', 'REGULAR'), f('Llantas', null, 'REGULAR')]),
     p(-3, 95, TC_BUSES[2], TC_COND[0], 412560, [f('Frenos', 'El pedal se va al fondo')]),
   ];
   _tc.mec = '';
@@ -51226,7 +51229,8 @@ function tcPortNota(c) {
 const tpreBus = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');   // = _tpreop_bus en la base
 // El caso abierto del mismo bus (en el ejemplo se calcula; en la base lo trae la lista)
 const tpreCasoAb = (i) => (_tc.demo ? (tcLista().find((c) => !c.salida && tpreBus(c.movil) === tpreBus(i.movil)) || {}).id : i.caso_abierto);
-const tpreFallas = (i) => `<ul class="tc-lista tc-fallas">${(i.fallas || []).map((f) => `<li><b>${esc(f.pregunta)}</b>${f.comentario ? ` — ${esc(f.comentario)}` : ''}</li>`).join('') || '<li>Sin detalle de los puntos en MAL</li>'}</ul>`;
+// 🟡 sql/306: también llegan los puntos en REGULAR (la nota es opcional); primero vienen los de MAL
+const tpreFallas = (i) => `<ul class="tc-lista tc-fallas">${(i.fallas || []).map((f) => `<li${f.respuesta === 'REGULAR' ? ' class="tc-reg"' : ''}>${f.respuesta === 'REGULAR' ? '<span class="tc-reg-chip">🟡 Regular</span> ' : f.respuesta === 'MAL' ? '<span class="tc-mal-chip">⚠️ Mal</span> ' : ''}<b>${esc(f.pregunta)}</b>${f.comentario ? ` — ${esc(f.comentario)}` : f.respuesta === 'REGULAR' ? ' <small class="muted">(sin nota)</small>' : ''}</li>`).join('') || '<li>Sin detalle de los puntos</li>'}</ul>`;
 function tpreComoSeCerro(i) {
   if (i.decision === 'RESUELTA') return `✅ Resuelta sin entrar al taller${i.comentario ? `: ${i.comentario}` : ''}${i.decidio && i.decidio.nombre ? ` · ${i.decidio.nombre}` : ''}`;
   if (i.decision === 'AL_TALLER' && i.caso_id != null) return `🔧 Atendida en el taller (caso ${i.caso_id})${i.atendido_en ? ` · salió ${prvFH(i.atendido_en)}` : ''}`;
@@ -51262,7 +51266,7 @@ function tpreSeccion() {
   const desde = _tc.demo ? '' : bitDia(_tpre.D.desde);
   const cards = (X) => `<div class="tc-cards">${X.map(tpreCard).join('')}</div>`;
   return `<div class="rcu-box tc-sec tc-pre"><h4>⚠️ Incidencias del preoperacional por revisar <span class="tc-n${rev.length ? ' tc-n-rojo' : ''}">${rev.length}</span></h4>
-    <div class="rcu-nota">El conductor hace el preoperacional antes de salir y estos buses marcaron puntos en MAL. Decida si el bus entra al taller o si se resolvió sin entrar${desde ? `. Llegan las del ${esc(desde)} en adelante; las de antes se quedan como están` : ''}.</div>
+    <div class="rcu-nota">El conductor hace el preoperacional antes de salir y estos buses marcaron puntos en MAL o en REGULAR (🟡: hay que verificarlo). Decida si el bus entra al taller o si se resolvió sin entrar${desde ? `. Llegan las del ${esc(desde)} en adelante; las de antes se quedan como están` : ''}.</div>
     ${rev.length ? cards(rev) : '<p class="rcu-nota">✅ No hay incidencias por revisar.</p>'}
     ${_tpre.err && !_tc.demo ? `<p class="rcu-nota tc-ojo">⚠️ No se pudo actualizar la lista: ${esc(_tpre.err)}</p>` : ''}
     ${ab.length ? `<h5 class="tc-pre-h">🔧 Mandadas al taller <span class="tc-n">${ab.length}</span></h5>${cards(ab)}` : ''}
@@ -51300,7 +51304,7 @@ function tpreForm(dec, id) {
   ok.textContent = alTaller ? '🔧 Que entre al taller' : '✅ Marcarla resuelta';
   b.innerHTML = `<div class="bit-form">
     <p class="rcu-nota bit-a-cab">🚌 ${esc(i.movil || '')} ${esc(i.placa || '')} · preoperacional ${esc(prvFH(i.en || i.fecha))}${i.conductor ? ' · ' + esc(i.conductor) : ''}</p>
-    <div class="bit-texto"><span>Lo que marcó en MAL</span>${tpreFallas(i)}</div>
+    <div class="bit-texto"><span>Lo que marcó en MAL o REGULAR</span>${tpreFallas(i)}</div>
     ${alTaller ? `<p>${caso ? `El bus ya está en el taller (caso ${esc(caso)}): la incidencia se junta con ese caso` : 'Queda esperando: cuando portería registre la llegada del bus, se junta sola con su caso'} y queda atendida en el preoperacional cuando el bus salga del taller.</p>
       <label class="field"><span>Comentario <small>(opcional)</small></span><textarea rows="2" maxlength="500" data-f="com" placeholder="Por ejemplo: que lo traigan al terminar la jornada"></textarea></label>`
     : `<label class="field"><span>¿Qué se hizo para resolverla? *</span><textarea rows="3" maxlength="500" data-f="com" placeholder="Por ejemplo: se cambió el bombillo en el patio"></textarea></label>
@@ -51765,7 +51769,7 @@ function tcForm(acc, id) {
   } else if (acc === 'DIAGNOSTICO') {
     const d = c.diag || {}, PRE = tpreDelCaso(c.id);
     // si entró por una incidencia del preoperacional, sale marcado «Preoperacional» y con lo que marcó en MAL
-    html = `${resumen}${PRE.length ? `<div class="bit-texto"><span>⚠️ Lo que marcó en MAL en el preoperacional</span>${PRE.map(tpreFallas).join('')}</div>` : ''}
+    html = `${resumen}${PRE.length ? `<div class="bit-texto"><span>⚠️ Lo que marcó en MAL o REGULAR en el preoperacional</span>${PRE.map(tpreFallas).join('')}</div>` : ''}
       ${grupo('¿Por qué se revisa? *', opc('rev', TC_REV, d.revision || (PRE.length ? 'PREOPERACIONAL' : '')))}
       ${grupo('Tipo de mantenimiento *', opc('tipo', TC_TIPO, d.tipo))}
       ${grupo('Sistemas del vehículo * <small>(uno o varios)</small>', opc('sis', TC_SIS, d.sistemas || [], 'checkbox'))}
