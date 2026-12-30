@@ -885,6 +885,9 @@ function buildSidebar() {
   // 📊 Cumplimiento de revisiones (09/12, LOCAL): ¿los monitores revisan lo que les toca y a tiempo? Solo administración.
   if (efIsAdmin()) addNavAction(gDe, '📊', 'Cumplimiento de revisiones', openRevCumplimiento, 'nav-revcump');
   if (currentView === 'revcump') $('nav-revcump')?.classList.add('active');
+  // 🎖️ El líder de control audita a los monitores (sql/304): las revisiones que contradicen al GPS del vigilante
+  if (puedeAuditarRevisiones()) addNavAction(gDe, '🎖️', 'Auditar las revisiones', openRevLider, 'nav-revlider');
+  if (currentView === 'revlider') $('nav-revlider')?.classList.add('active');
   // 📘 Cómo revisar los viajes (09/12, LOCAL): la guía paso a paso, para volverla a consultar. Administración y monitores.
   if (puedeVerRevision()) addNavAction(gDe, '📘', 'Cómo revisar los viajes', () => grvAbrir(), 'nav-grv');
   // acciones especiales (no son tablas), organizadas en SUBMENÚS plegables
@@ -4160,6 +4163,7 @@ const VIG_RUIDO = {
   ESPERA: 'Sitio de espera: ahí se detienen muchos buses, muchos días',
   JUNTOS: 'Salieron con menos de 5 min de diferencia',
   CORTO: 'Duró menos de 10 min',
+  VARIOS: 'Tramo que varios buses tampoco hacen (del 40 al 70 %): puede ser el trazo',
   FINAL: 'Llegando al final del recorrido',
   SIN_GPS: 'El de adelante no tenía GPS',
 };
@@ -4191,6 +4195,8 @@ function vigRuido(c) {
   const fin = !!c.par_total && c.punto_desde != null && Number(c.punto_desde) >= Number(c.par_total) - 3;
   if (c.tipo === 'FUERA_RUTA') return c.punto_desde == null ? 'SIN_PUNTO' : Number(c.punto_desde) === 0 ? 'SALIDA' : fin ? 'TERMINO' : null;
   if (c.tipo === 'APAGADO' || c.tipo === 'PARADO') return c.espera ? 'ESPERA' : null;
+  // sql/304 (la misma regla en _vig_ruido): el tramo que varios buses tampoco hacen puede ser el trazo; el que casi todos hacen, no
+  if (c.tipo === 'TRAMO_NO_RECORRIDO') return c.causa === 'VARIOS_LO_SALTAN' ? 'VARIOS' : null;
   if (VIG_AL_TERMINAR.includes(c.tipo) || c.tipo === 'SIN_DESPACHO') return null;   // sql/217-219: ya vienen filtrados en la base
   const a = vigMinDe(c.sale), b = vigMinDe(c.sale_rel);
   return c.causa === 'ADELANTE_SIN_GPS' ? 'SIN_GPS' : (a != null && b != null && a - b < 5) ? 'JUNTOS'
@@ -36368,10 +36374,10 @@ async function sinExportarLista(titulo, filas) {
 ['pst-estado', 'pst-tipo', 'pst-area'].forEach((id) => $(id)?.addEventListener('change', renderPerfilStats));
 ['sst-anio', 'sst-mes', 'sst-gravedad', 'sst-resp'].forEach((id) => $(id)?.addEventListener('change', renderSiniestrosStats));
 $('pst-recargar')?.addEventListener('click', () => (currentView === 'alertasgps' ? algCargar() : currentView === 'alertastab' ? algTabCargar() : currentView === 'revviajes' ? revRecargar() : currentView === 'revcump' ? rcuCargar() : currentView === 'correspondencia' ? corrRecargar() : currentView === 'liquidaciones' ? liqRecargar()
-  : currentView === 'mora' ? (_liqCarCache.clear(), cargarMora()) : currentView === 'cartera' ? cargarCartera() : currentView === 'pqrstats' ? cargarPqrsfStats()
+  : currentView === 'revlider' ? rlCargar() : currentView === 'mora' ? (_liqCarCache.clear(), cargarMora()) : currentView === 'cartera' ? cargarCartera() : currentView === 'pqrstats' ? cargarPqrsfStats()
   : currentView === 'sinstats' ? cargarSiniestrosStats() : cargarPerfilStats()));
 $('pst-excel')?.addEventListener('click', () => (currentView === 'alertasgps' ? algExcel() : currentView === 'alertastab' ? algTabExcel() : currentView === 'revviajes' ? revExcel() : currentView === 'revcump' ? rcuExcel() : currentView === 'mora' ? exportarMora() : currentView === 'cartera' ? exportarCartera() : currentView === 'pqrstats' ? exportarPqrsfStats()
-  : currentView === 'sinstats' ? exportarSiniestrosStats() : exportarPerfilStats()));
+  : currentView === 'revlider' ? rlExcel() : currentView === 'sinstats' ? exportarSiniestrosStats() : exportarPerfilStats()));
 // Cambiar de año o de mes vuelve a pedir el resumen: el recorte lo hace el servidor
 ['pqs-anio', 'pqs-mes'].forEach((id) => $(id)?.addEventListener('change', () => {
   if ($('pqs-anio')) { const m = $('pqs-mes'); if (m) { m.disabled = !$('pqs-anio').value; if (!$('pqs-anio').value) m.value = ''; } }
@@ -43445,7 +43451,8 @@ function revPintarViaje() {
   const m = revRaiz(), v = _rev.v, body = m.querySelector('.revc-body');
   if (!v || !body) return;
   const enFila = revEnFila();   // desplegado en la pantalla (la fila de arriba ya dice hora, ruta, móvil y conductor)
-  const admin = efIsAdmin();   // en «Ver como auditor», como lo ve el monitor
+  // corrige una revisión hecha: administración y el líder de control (sql/304); en «Ver como auditor», como lo ve el monitor
+  const admin = efIsAdmin() || esLiderControl();
   const editable = v.revision === 'PENDIENTE' || (admin && v.revision === 'REVISADO' && _rev.corregir);
   const tit = m.querySelector('[data-tit]');
   if (tit) tit.textContent = `${v.ruta || '—'} · móvil ${v.movil || '—'} · ${v.hora || ''}`;
@@ -44594,6 +44601,196 @@ const RCU_DOW = ['do', 'lu', 'ma', 'mi', 'ju', 'vi', 'sá'];
 const RCU_DOW_L = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 const RCU_COLS = 'itl_id,fecha,hora_inicio,ruta,revision,revision_por,auditor_email,auditado_en,decision,motivo,observacion';
 const _rcu = { per: '14', desde: '', hasta: '', ruta: '', tok: 0, d: null, S: null, rutasTodas: false, orden: 'n' };
+
+// ---------- 🎖️ Auditar las revisiones (sql/304): el líder de control audita a los monitores ----------
+// Pedido 29/12/2026 («haz los arreglos»): las revisiones que contradicen al GPS del vigilante —«Falla de GPS», u «Otro»
+// como falsa alarma, cuando el GPS sí funcionó y muestra que el bus se saltó parte de la ruta, se devolvió, no llegó o no
+// hizo la ruta— para que el líder de control (o administración) las dé por buenas («✅ Está bien») o las corrija (✏️ en el
+// viaje). La corrección queda con lo que había respondido el monitor (revision_lider), así que sigue contando como suya.
+const _rl = { tok: 0, per: '7', mon: '', estado: 'POR', d: null, bien: null };
+const RL_GPS = { SE_SALTO: '🧭 Se saltó parte de la ruta', SE_DEVOLVIO: '↩️ Se devolvió antes de terminar',
+  NO_LLEGO: '🏁 No llegó al final', NO_HIZO: '🚫 No hizo la ruta' };
+const RL_ESTADOS = [['POR', '📝 Por auditar'], ['BIEN', '✅ Está bien'], ['CORREGIDO', '✏️ Corregidas'], ['', 'Todas']];
+const RL_PERIODOS = [['7', 'Últimos 7 días'], ['14', 'Últimos 14 días'], ['30', 'Últimos 30 días'], ['60', 'Últimos 60 días']];
+function puedeAuditarRevisiones() { return efIsAdmin() || esLiderControl(); }
+// El % con coma, como se escribe aquí (0,8 %)
+const rlPct = (a, b) => (b ? `${(Math.round((1000 * a) / b) / 10).toLocaleString('es-CO')} %` : '—');
+async function openRevLider() {
+  if (!puedeAuditarRevisiones()) return;
+  currentView = 'revlider';
+  statsPrepararVista();
+  $('pst-fl-perfil').hidden = true; $('pst-fl-sin').hidden = true; $('pst-fl-pqr').hidden = true;
+  $('nav-revlider')?.classList.add('active');
+  buildBottomNav();
+  const tit = $('pst-title'); if (tit) tit.textContent = '🎖️ Auditar las revisiones';
+  window.scrollTo(0, 0);
+  await rlCargar();
+}
+function rlRango() {
+  const hoy = hoyServidor(), n = Number(_rl.per) || 7;
+  return { desde: vigDia(hoy, -(n - 1)), hasta: hoy };
+}
+async function rlCargar() {
+  const body = $('pst-body'), tok = ++_rl.tok, R = rlRango();
+  const vivo = () => currentView === 'revlider' && tok === _rl.tok;
+  body.innerHTML = '<div class="loading">Buscando las revisiones que contradicen al GPS…</div>';
+  $('pst-sub').textContent = '';
+  try {
+    const { data, error } = await sb.rpc('revision_contra_gps', { p_desde: R.desde, p_hasta: R.hasta });
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+    if (!vivo()) return;
+    _rl.d = { R, filas: data.filas || [], mons: data.monitores || [] };
+    _rl.bien = null;
+    rlPintar();
+  } catch (e) { if (vivo()) body.innerHTML = `<div class="cump-empty">No se pudo consultar: ${esc(e.message || e)}</div>`; }
+}
+// El nombre del monitor: el de la lista de monitores; si no está, la cuenta
+function rlNombre(email) {
+  const m = (_rl.d?.mons || []).find((x) => x.monitor === email);
+  return (m && m.nombre) || String(email || '—').split('@')[0];
+}
+const rlEstado = (f) => f.resultado || 'POR';
+function rlPorMonitor() {
+  const M = new Map((_rl.d.mons || []).map((m) => [m.monitor, { k: m.monitor, rev: Number(m.revisados) || 0, n: 0, por: 0, bien: 0, corr: 0 }]));
+  for (const f of _rl.d.filas) {
+    let m = M.get(f.monitor);
+    if (!m) M.set(f.monitor, m = { k: f.monitor, rev: 0, n: 0, por: 0, bien: 0, corr: 0 });
+    m.n++;
+    const e = rlEstado(f);
+    if (e === 'POR') m.por++; else if (e === 'BIEN') m.bien++; else m.corr++;
+  }
+  return [...M.values()].filter((m) => m.n > 0 || m.rev > 0).sort((a, b) => b.n - a.n || b.rev - a.rev);
+}
+function rlPintar() {
+  const body = $('pst-body'), d = _rl.d;
+  $('pst-sub').textContent = 'Revisiones que dicen «Falla de GPS» (u «Otro» como falsa alarma) cuando el GPS del vigilante sí funcionó y muestra otra cosa';
+  const filas = d.filas, mons = rlPorMonitor();
+  const totRev = mons.reduce((a, m) => a + m.rev, 0);
+  const cuenta = (e) => filas.filter((f) => rlEstado(f) === e).length;
+  body.innerHTML = '';
+  const kpis = pstEl('div', 'pst-kpis');
+  const tPor = pstTile('📝 Por auditar', pstNum(cuenta('POR')), cuenta('POR') ? 'revísalas y dales el visto bueno o corrígelas' : 'nada pendiente');
+  tPor.classList.add(cuenta('POR') ? 'car-t-debe' : 'car-t-ok');
+  kpis.append(
+    pstTile('Contradicen al GPS', pstNum(filas.length), totRev ? `${rlPct(filas.length, totRev)} de ${pstNum(totRev)} revisiones` : 'de las revisiones del periodo'),
+    tPor,
+    pstTile('✅ Está bien', pstNum(cuenta('BIEN')), 'la respuesta del monitor se deja como está'),
+    pstTile('✏️ Corregidas', pstNum(cuenta('CORREGIDO')), 'quedan con lo que había respondido el monitor'));
+  body.appendChild(kpis);
+
+  const card = pstEl('section', 'pst-card pst-ancha rl-card');
+  const lista = filas.filter((f) => (!_rl.mon || f.monitor === _rl.mon) && (!_rl.estado || rlEstado(f) === _rl.estado));
+  card.innerHTML = `
+    <div class="rev-barra">
+      <label class="rev-f">Periodo <select id="rl-per">${RL_PERIODOS.map(([k, t]) => `<option value="${k}"${_rl.per === k ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+      <label class="rev-f">Monitor <select id="rl-mon"><option value="">Todos</option>${mons.map((m) =>
+    `<option value="${esc(m.k)}"${_rl.mon === m.k ? ' selected' : ''}>${esc(rlNombre(m.k))}</option>`).join('')}</select></label>
+    </div>
+    <h4 class="rl-h">Por monitor <small>(toca uno para ver solo los suyos)</small></h4>
+    <div class="pst-tabla-wrap"><table class="pst-tabla rl-tabla"><thead><tr><th>Monitor</th><th>Revisó</th><th>Contradicen al GPS</th><th>%</th>
+      <th>📝 Por auditar</th><th>✏️ Corregidas</th><th>✅ Está bien</th></tr></thead><tbody>
+      ${mons.map((m) => `<tr class="rl-mon${_rl.mon === m.k ? ' on' : ''}" data-rl-mon="${esc(m.k)}" tabindex="0"><td>${esc(rlNombre(m.k))}</td><td>${pstNum(m.rev)}</td>
+        <td><b>${pstNum(m.n)}</b></td><td>${rlPct(m.n, m.rev)}</td><td>${m.por ? `<b>${pstNum(m.por)}</b>` : '0'}</td>
+        <td>${pstNum(m.corr)}</td><td>${pstNum(m.bien)}</td></tr>`).join('') || '<tr><td colspan="7">Nadie revisó viajes en estos días.</td></tr>'}
+    </tbody></table></div>
+    <div class="rev-tabs" role="tablist">${RL_ESTADOS.map(([k, t]) =>
+    `<button type="button" class="rev-tab${_rl.estado === k ? ' on' : ''}" data-rl-est="${k}" role="tab" aria-selected="${_rl.estado === k}">${esc(t)} <b>${pstNum(k ? filas.filter((f) => (!_rl.mon || f.monitor === _rl.mon) && rlEstado(f) === k).length : filas.filter((f) => !_rl.mon || f.monitor === _rl.mon).length)}</b></button>`).join('')}</div>
+    <div class="rl-lista">${lista.length ? lista.map(rlItemHtml).join('')
+    : `<div class="cump-empty">${_rl.estado === 'POR' ? '🎉 No hay revisiones por auditar con estos filtros.' : 'No hay revisiones con estos filtros.'}</div>`}</div>
+    <div class="pst-nota">Solo entran los viajes que el vigilante pudo comparar con su GPS (las rutas con KMZ). «✏️ Corregir» está dentro del viaje:
+      la revisión queda a tu nombre y aquí sigue saliendo con lo que había respondido el monitor.</div>`;
+  body.appendChild(card);
+  card.addEventListener('change', (e) => {
+    if (e.target.id === 'rl-per') { _rl.per = e.target.value; rlCargar(); }
+    else if (e.target.id === 'rl-mon') { _rl.mon = e.target.value; rlPintar(); }
+  });
+  card.addEventListener('click', (e) => {
+    const est = e.target.closest('[data-rl-est]');
+    if (est) { _rl.estado = est.dataset.rlEst; rlPintar(); return; }
+    const mon = e.target.closest('[data-rl-mon]');
+    if (mon) { _rl.mon = _rl.mon === mon.dataset.rlMon ? '' : mon.dataset.rlMon; rlPintar(); return; }
+    const ver = e.target.closest('[data-rl-ver]');
+    if (ver) { rlVer(ver.dataset.rlVer, ver); return; }
+    const bien = e.target.closest('[data-rl-bien]');
+    if (bien) { _rl.bien = _rl.bien === bien.dataset.rlBien ? null : bien.dataset.rlBien; rlPintar(); return; }
+    const ok = e.target.closest('[data-rl-ok]');
+    if (ok) rlBien(ok.dataset.rlOk, card.querySelector(`[data-rl-nota="${ok.dataset.rlOk}"]`)?.value || '', ok);
+  });
+  card.addEventListener('keydown', (e) => {
+    const mon = e.target.closest('[data-rl-mon]');
+    if (mon && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); mon.click(); }
+  });
+  if (_rl.bien) card.querySelector(`[data-rl-nota="${_rl.bien}"]`)?.focus();
+}
+function rlItemHtml(f) {
+  const dd = REV_DECISION[f.decision], e = rlEstado(f);
+  const ahora = REV_DECISION[f.ahora_decision];
+  const quedo = e === 'BIEN'
+    ? `<div class="rl-quedo rl-ok">✅ <b>Está bien</b> · ${esc(f.lider_por || '')}${f.lider_en ? ' · ' + esc(fmtFechaHora(f.lider_en)) : ''}${f.lider_nota ? `<br>${esc(f.lider_nota)}` : ''}</div>`
+    : e === 'CORREGIDO'
+      ? `<div class="rl-quedo rl-corr">✏️ <b>Corregida:</b> ahora «${esc(REV_MOTIVO_TXT[f.ahora_motivo] || f.ahora_motivo || '—')}»${ahora ? ` · <span class="chip ${ahora[2]}">${ahora[0]} ${esc(ahora[1])}</span>` : ''}
+        · ${esc(f.lider_por || '')}${f.lider_en ? ' · ' + esc(fmtFechaHora(f.lider_en)) : ''}${f.lider_nota ? `<br>${esc(f.lider_nota)}` : ''}</div>` : '';
+  return `<article class="rl-it rl-e-${e.toLowerCase()}">
+    <div class="rl-cab"><b>${esc(fechaLegible(f.fecha))} · ${esc(f.hora || '—')}</b> · ruta ${esc(f.ruta || '—')} · móvil <b>${esc(f.movil || '—')}</b>
+      <span class="spacer"></span><span class="rl-quien">${esc(rlNombre(f.monitor))}${f.revisado_en ? ' · ' + esc(fmtFechaHora(f.revisado_en)) : ''}</span></div>
+    <div class="rl-dos">
+      <div><h5>Respondió el monitor</h5><b>${esc(REV_MOTIVO_TXT[f.motivo] || f.motivo || '—')}</b>${dd ? ` · <span class="chip ${dd[2]}">${dd[0]} ${esc(dd[1])}</span>` : ''}
+        ${f.nota ? `<div class="rl-nota">${esc(f.nota)}</div>` : ''}</div>
+      <div><h5>Lo que muestra el GPS del vigilante</h5><b>${esc(RL_GPS[f.gps_causa] || f.gps_corto || f.gps_causa || '—')}</b>
+        ${f.gps_texto ? `<div class="rl-nota">${esc(f.gps_texto)}</div>` : ''}</div>
+    </div>
+    ${quedo}
+    <div class="rl-pie">
+      <button type="button" class="btn btn-sm" data-rl-ver="${esc(f.id)}">🔎 Ver el viaje${e === 'POR' ? ' y corregir' : ''}</button>
+      ${e === 'POR' ? `<button type="button" class="btn btn-sm" data-rl-bien="${esc(f.id)}">✅ Está bien</button>` : ''}
+    </div>
+    ${e === 'POR' && _rl.bien === String(f.id) ? `<div class="rl-conf">
+      <input type="text" maxlength="300" data-rl-nota="${esc(f.id)}" placeholder="Nota (opcional): qué verificaste">
+      <button type="button" class="btn btn-sm btn-primary" data-rl-ok="${esc(f.id)}">Confirmar: la respuesta está bien</button></div>` : ''}
+  </article>`;
+}
+// Abre el viaje en la misma ventana de la revisión; el líder corrige con «✏️ Corregir» y al guardar se recarga esta lista
+async function rlVer(id, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const { data, error } = await sb.rpc('revision_por_viajes', { p_regids: [String(id)] });
+    if (error) throw error;
+    const v = data?.ok ? (data.viajes || [])[0] : null;
+    if (!v) throw new Error(data?.error || 'No se encontró el viaje.');
+    revAbrirViaje(v, async () => { await rlCargar(); });
+  } catch (e) { toast('No se pudo abrir el viaje: ' + (e.message || e), 'err'); }
+  finally { if (btn) btn.disabled = false; }
+}
+async function rlBien(id, nota, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const { data, error } = await sb.rpc('revision_lider_bien', { p_itl_id: Number(id), p_nota: String(nota || '').trim() || null });
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || 'no se pudo');
+    toast('Listo: la respuesta del monitor queda como está y a tu nombre la auditoría.', 'ok');
+    await rlCargar();
+  } catch (e) { toast('No se pudo: ' + (e.message || e), 'err'); if (btn) btn.disabled = false; }
+}
+async function rlExcel() {
+  const d = _rl.d; if (!d) return;
+  const btn = $('pst-excel'); const prev = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Generando…'; }
+  try {
+    const EST = { POR: 'Por auditar', BIEN: 'Está bien', CORREGIDO: 'Corregida' };
+    await _xlsxDescargar([
+      { name: 'Contradicen al GPS', aoa: [['Fecha', 'Hora', 'Ruta', 'Móvil', 'Monitor', 'Revisó el', 'Respondió', '¿Falta del conductor?', 'Nota del monitor',
+        'Lo que muestra el GPS', 'Detalle del GPS', 'Auditoría', 'Ahora dice', 'Auditó', 'Cuándo', 'Nota del líder', 'Viaje (regId)'],
+        ...d.filas.map((f) => [fechaLegible(f.fecha), f.hora || '', f.ruta || '', f.movil || '', rlNombre(f.monitor), f.revisado_en ? fmtFechaHora(f.revisado_en) : '',
+          REV_MOTIVO_TXT[f.motivo] || f.motivo || '', (REV_DECISION[f.decision] || ['', f.decision || ''])[1], f.nota || '',
+          RL_GPS[f.gps_causa] || f.gps_causa || '', f.gps_texto || '', EST[rlEstado(f)],
+          f.ahora_motivo ? (REV_MOTIVO_TXT[f.ahora_motivo] || f.ahora_motivo) : '', f.lider_por || '', f.lider_en ? fmtFechaHora(f.lider_en) : '', f.lider_nota || '', f.id])] },
+      { name: 'Por monitor', aoa: [['Monitor', 'Revisó', 'Contradicen al GPS', '%', 'Por auditar', 'Corregidas', 'Está bien'],
+        ...rlPorMonitor().map((m) => [rlNombre(m.k), m.rev, m.n, m.rev ? Math.round((1000 * m.n) / m.rev) / 10 : '', m.por, m.corr, m.bien])] },
+    ], `auditoria_revisiones_${d.R.desde}_a_${d.R.hasta}.xlsx`);
+  } catch (e) { toast('No se pudo generar el Excel: ' + (e.message || e), 'err'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
+}
 
 async function openRevCumplimiento() {
   if (!efIsAdmin()) return;

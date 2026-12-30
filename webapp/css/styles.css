@@ -5516,6 +5516,34 @@ span.ghi-rep { font-size: 11px; }
 .usr-afil-lider { padding: 5px 12px; font-size: 12.5px; }
 .usr-afil-lider.con { border-color: #fcd34d; background: #fffbeb; color: #92400e; font-weight: 700; }
 .ctu-quien { margin: 0 0 10px; line-height: 1.5; }
+/* 🎖️ Auditar las revisiones (sql/304): la respuesta del monitor frente a lo que muestra el GPS del vigilante */
+.rl-h { margin: 8px 0 6px; font-size: 14px; }
+.rl-h small { font-weight: 400; color: var(--muted); }
+.rl-tabla { table-layout: auto; width: max-content; min-width: 100%; }
+.rl-tabla th, .rl-tabla td { white-space: nowrap; }
+.rl-tabla tr.rl-mon { cursor: pointer; }
+.rl-tabla tr.rl-mon:hover td { background: #f8fafc; }
+.rl-tabla tr.rl-mon.on td { background: #fff5f5; font-weight: 600; }
+.rl-tabla tr.rl-mon.on td:first-child { box-shadow: inset 4px 0 0 var(--primary); }
+.rl-tabla tr.rl-mon:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.rl-card .rev-tabs { margin-top: 14px; }
+.rl-lista { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
+.rl-it { border: 1px solid var(--border); border-left: 4px solid #d97706; border-radius: 12px; padding: 10px 12px; background: #fff; }
+.rl-it.rl-e-bien { border-left-color: #15803d; }
+.rl-it.rl-e-corregido { border-left-color: #2563eb; }
+.rl-cab { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 13.5px; }
+.rl-quien { color: var(--muted); font-size: 12.5px; }
+.rl-dos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+.rl-dos > div { background: #f8fafc; border-radius: 8px; padding: 8px 10px; font-size: 13px; line-height: 1.45; min-width: 0; }
+.rl-dos > div + div { background: #fff7ed; }
+.rl-dos h5 { margin: 0 0 3px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; color: #64748b; }
+.rl-nota { margin-top: 4px; color: #475569; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rl-quedo { margin-top: 8px; font-size: 13px; padding: 7px 10px; border-radius: 8px; line-height: 1.5; }
+.rl-quedo.rl-ok { background: #f0fdf4; color: #14532d; }
+.rl-quedo.rl-corr { background: #eff6ff; color: #1e3a8a; }
+.rl-pie, .rl-conf { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.rl-conf input { flex: 1 1 260px; min-width: 0; font: inherit; font-size: 13px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; }
+@media (max-width: 680px) { .rl-dos { grid-template-columns: 1fr; } }
 
 /* 💬 Mensajes a personas (sql/234): botón con contador, ventanitas, bandeja, página de administración y formulario */
 .msj-btn { position: relative; }
